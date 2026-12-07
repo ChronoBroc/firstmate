@@ -2788,6 +2788,47 @@ test_claude_worker_autocompact_window_reaches_ship_and_scout() {
   pass "Claude ship and scout launches compact at a 250k window"
 }
 
+# A raw Claude launch is still a Claude worker this fleet runs: the staged
+# launch hands a ship or scout's claude process the 250k window and leaves a
+# secondmate's claude on Claude's own window. The stand-in claude reports the
+# window its own environment received.
+test_raw_claude_launch_autocompact_window_follows_kind() {
+  local rec id out status launch kind want agentbin result sm
+  for kind in 'ship|250000' 'scout|250000' 'secondmate|unset'; do
+    want=${kind#*|}
+    kind=${kind%|*}
+    id="raw-autocompact-$kind-z22"
+    rec=$(make_spawn_case "raw-autocompact-$kind" claude "$id")
+    read_case_record "$rec"
+    agentbin="$CASE_DIR/agentbin"
+    mkdir -p "$agentbin"
+    cat > "$agentbin/claude" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] && { echo "2.1.316 (Claude Code)"; exit 0; }
+echo "WINDOW=${CLAUDE_CODE_AUTO_COMPACT_WINDOW-unset}"
+SH
+    chmod +x "$agentbin/claude"
+    case "$kind" in
+      ship) out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" "claude --flag") ;;
+      scout) out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" "claude --flag" --scout) ;;
+      secondmate)
+        sm="$CASE_DIR/secondmate-home"
+        make_seeded_secondmate_home "$sm" "$id"
+        out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$sm" "claude --flag" --secondmate)
+        ;;
+    esac
+    status=$?
+    expect_code 0 "$status" "raw claude $kind spawn should succeed: $out"
+    launch=$(cat "$LAUNCH_LOG")
+    result=$(cd "$CASE_DIR" && unset CLAUDE_CODE_AUTO_COMPACT_WINDOW && isolated_pane_env REX_BLOCK=b1 \
+      PATH="$agentbin:$PATH" /bin/sh -c "$launch" 2>&1)
+    status=$?
+    expect_code 0 "$status" "staged raw claude $kind launch failed: $result"
+    assert_contains "$result" "WINDOW=$want" "raw claude $kind worker received the wrong auto-compact window: $result"
+  done
+  pass "a raw Claude ship or scout worker receives the 250k window and a raw secondmate does not"
+}
+
 test_non_claude_worker_launch_omits_autocompact_window() {
   local rec id out status launch
   id=autocompact-codex-z21
@@ -3143,6 +3184,7 @@ test_lavish_absent_config_preserves_destination_ambient
 test_claude_omits_config_dir_prefix_when_unset
 test_claude_worker_autocompact_window_reaches_ship_and_scout
 test_non_claude_worker_launch_omits_autocompact_window
+test_raw_claude_launch_autocompact_window_follows_kind
 test_claude_permission_mode_absent_defaults_to_bypass
 test_claude_permission_mode_auto_opts_into_model_reviewed_launch
 test_claude_permission_mode_bypass_swaps_only_the_permission_flag

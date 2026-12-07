@@ -3004,16 +3004,12 @@ spawn_claude_task_channel_statement() {
 
 # The auto-compact window for a Claude ship or scout worker, as the NAME=VALUE
 # assignment both carriers use: the pane launch prefixes it to the claude
-# command (launch_template), and t3code writes it into the worktree's
-# .claude/settings.local.json env block (spawn_t3code_env_install). Builders
-# otherwise compact near Claude's default of about 365k tokens, and every turn
-# above 300k replays that context at full price; 250k keeps most of that saving
-# while adding few compactions. The environment variable is the per-process
-# control Claude Code gives precedence over the autoCompactWindow setting and
-# --autocompact (its /config says so), so a captain's own settings never change
-# a worker's window. Secondmates and the primary session keep Claude's own
-# window: their long-lived context loses more to a compaction's replay than the
-# lower window saves.
+# command, template or raw, once the harness and kind are resolved, and t3code
+# writes it into the worktree's .claude/settings.local.json env block
+# (spawn_t3code_env_install). Claude Code gives this per-process variable
+# precedence over the autoCompactWindow setting and --autocompact, so the
+# captain's own settings never change a worker's window. A secondmate keeps
+# Claude's own window.
 spawn_claude_worker_autocompact_env() {
   printf '%s' 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000'
 }
@@ -3073,10 +3069,7 @@ launch_template() {
   # Claude's system-prompt carrier while preserving the normal distrust of
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
-  # A ship or scout worker also carries spawn_claude_worker_autocompact_env
-  # (below) as its first assignment; a secondmate keeps Claude's own window.
   claude)
-    [ "$kind" = secondmate ] || printf '%s ' "$(spawn_claude_worker_autocompact_env)"
     printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
       printf '%s' '__CLAUDEEXCLUDE__'
@@ -7939,6 +7932,9 @@ case "$LAUNCH" in
   LAUNCH=${LAUNCH//__CLAUDEADDDIRS__/$CLAUDE_ADD_DIRS}
   ;;
 esac
+if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ]; then
+  LAUNCH="$(spawn_claude_worker_autocompact_env) $LAUNCH"
+fi
 case "$HARNESS" in
 claude | codex | opencode | pi | pi-signed | grok | kimi | gemini | muse | rovo | agy | devin | commandcode | cortex | kiro | hermes)
   LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
