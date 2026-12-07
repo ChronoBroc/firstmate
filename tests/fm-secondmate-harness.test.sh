@@ -993,6 +993,8 @@ test_spawn_bare_harness_no_model_effort_flag() {
   launch=$(cat "$launchlog")
   assert_contains "$launch" "CLAUDE_CODE_SEND_FEEDBACK=0 claude" \
     "bare-tokens: Claude secondmate launch did not disable feedback drafts"
+  assert_not_contains "$launch" "CLAUDE_CODE_AUTO_COMPACT_WINDOW" \
+    "bare-tokens: a Claude secondmate keeps Claude's own auto-compact window"
   assert_not_contains "$launch" "--model" "bare-tokens: launch must not carry a --model flag"
   assert_not_contains "$launch" "--effort" "bare-tokens: launch must not carry an --effort flag"
   pass "C2 spawn: a bare harness-only secondmate-harness file launches with no model/effort flag (backward-compat)"

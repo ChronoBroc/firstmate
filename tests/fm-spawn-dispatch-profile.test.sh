@@ -2149,7 +2149,7 @@ test_claude_forwards_firstmate_config_dir_when_set() {
   status=$?
   expect_code 0 "$status" "claude spawn with CLAUDE_CONFIG_DIR set should succeed"
   launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
-  assert_contains "$launch" "CLAUDE_CONFIG_DIR='$CASE_DIR/claude-work' env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude --dangerously-skip-permissions $(claude_worker_add_dirs "$HOME_DIR" "$id")--settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}'" \
+  assert_contains "$launch" "CLAUDE_CONFIG_DIR='$CASE_DIR/claude-work' env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude --dangerously-skip-permissions $(claude_worker_add_dirs "$HOME_DIR" "$id")--settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}'" \
     "claude launch did not forward firstmate's CLAUDE_CONFIG_DIR to the crewmate pane"
   pass "claude forwards firstmate's CLAUDE_CONFIG_DIR so the crewmate uses the same credential store"
 }
@@ -2763,7 +2763,84 @@ claude_expected_launch() {  # <launch> <home> <id> <permission-flag>
   [ "$(printf '%s' "$doorbell" | "$ROOT/bin/fm-operational-input.sh" doorbell-kind)" = launch-brief ] \
     || doorbell="not a launch-brief doorbell"
   quoted="'$(printf '%s' "$doorbell" | sed "s/'/'\\\\''/g")'"
-  printf '%s' "export COMPACT_ADVISER_DISABLE=1; $(task_inbox_export "$2" "$3")$(fm_test_launch_git_prefix "$1")export FM_HOME='$2'; env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude $4 $(claude_worker_add_dirs "$2" "$3")--settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}' $CLAUDE_CONTROL_CHANNEL_FLAG $quoted"
+  printf '%s' "export COMPACT_ADVISER_DISABLE=1; $(task_inbox_export "$2" "$3")$(fm_test_launch_git_prefix "$1")export FM_HOME='$2'; env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude $4 $(claude_worker_add_dirs "$2" "$3")--settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}' $CLAUDE_CONTROL_CHANNEL_FLAG $quoted"
+}
+
+# Builders compact at 250k instead of Claude's default window; the per-process
+# environment variable is the control, so the captain's settings stay untouched.
+test_claude_worker_autocompact_window_reaches_ship_and_scout() {
+  local rec id out status launch kindflag
+  for kindflag in --ship --scout; do
+    id="autocompact-${kindflag#--}-z20"
+    rec=$(make_spawn_case "autocompact-${kindflag#--}" claude "$id")
+    read_case_record "$rec"
+    if [ "$kindflag" = --scout ]; then
+      out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --scout)
+    else
+      out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+    fi
+    status=$?
+    expect_code 0 "$status" "claude $kindflag spawn should succeed"$'\n'"$out"
+    launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
+    assert_contains "$launch" "CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude " \
+      "claude $kindflag launch must set the 250k auto-compact window on the claude process"
+  done
+  pass "Claude ship and scout launches compact at a 250k window"
+}
+
+# A raw Claude launch is still a Claude worker this fleet runs: the staged
+# launch hands a ship or scout's claude process the 250k window and leaves a
+# secondmate's claude on Claude's own window. The stand-in claude reports the
+# window its own environment received.
+test_raw_claude_launch_autocompact_window_follows_kind() {
+  local rec id out status launch kind want agentbin result sm
+  for kind in 'ship|250000' 'scout|250000' 'secondmate|unset'; do
+    want=${kind#*|}
+    kind=${kind%|*}
+    id="raw-autocompact-$kind-z22"
+    rec=$(make_spawn_case "raw-autocompact-$kind" claude "$id")
+    read_case_record "$rec"
+    agentbin="$CASE_DIR/agentbin"
+    mkdir -p "$agentbin"
+    cat > "$agentbin/claude" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] && { echo "2.1.316 (Claude Code)"; exit 0; }
+echo "WINDOW=${CLAUDE_CODE_AUTO_COMPACT_WINDOW-unset}"
+SH
+    chmod +x "$agentbin/claude"
+    case "$kind" in
+      ship) out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" "claude --flag") ;;
+      scout) out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" "claude --flag" --scout) ;;
+      secondmate)
+        sm="$CASE_DIR/secondmate-home"
+        make_seeded_secondmate_home "$sm" "$id"
+        out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$sm" "claude --flag" --secondmate)
+        ;;
+    esac
+    status=$?
+    expect_code 0 "$status" "raw claude $kind spawn should succeed: $out"
+    launch=$(cat "$LAUNCH_LOG")
+    result=$(cd "$CASE_DIR" && unset CLAUDE_CODE_AUTO_COMPACT_WINDOW && isolated_pane_env REX_BLOCK=b1 \
+      PATH="$agentbin:$PATH" /bin/sh -c "$launch" 2>&1)
+    status=$?
+    expect_code 0 "$status" "staged raw claude $kind launch failed: $result"
+    assert_contains "$result" "WINDOW=$want" "raw claude $kind worker received the wrong auto-compact window: $result"
+  done
+  pass "a raw Claude ship or scout worker receives the 250k window and a raw secondmate does not"
+}
+
+test_non_claude_worker_launch_omits_autocompact_window() {
+  local rec id out status launch
+  id=autocompact-codex-z21
+  rec=$(make_spawn_case autocompact-codex codex "$id")
+  read_case_record "$rec"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "codex spawn should succeed"$'\n'"$out"
+  launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
+  assert_contains "$launch" "codex" "the codex case must launch codex"
+  assert_not_contains "$launch" "CLAUDE_CODE_AUTO_COMPACT_WINDOW" "a non-Claude launch must not carry Claude's auto-compact window"
+  pass "a non-Claude worker launch carries no Claude auto-compact window"
 }
 
 test_claude_permission_mode_absent_defaults_to_bypass() {
@@ -3105,6 +3182,9 @@ test_claude_forwards_firstmate_config_dir_when_set
 test_lavish_server_address_is_exported_to_worker_launch
 test_lavish_absent_config_preserves_destination_ambient
 test_claude_omits_config_dir_prefix_when_unset
+test_claude_worker_autocompact_window_reaches_ship_and_scout
+test_non_claude_worker_launch_omits_autocompact_window
+test_raw_claude_launch_autocompact_window_follows_kind
 test_claude_permission_mode_absent_defaults_to_bypass
 test_claude_permission_mode_auto_opts_into_model_reviewed_launch
 test_claude_permission_mode_bypass_swaps_only_the_permission_flag
