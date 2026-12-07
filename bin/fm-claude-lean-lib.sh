@@ -216,19 +216,19 @@ _fm_claude_lean_plugin_ids() {
   done
 }
 
-# fm_claude_lean_settings <config-dir> <claude-folder> <worktree>: print the
+# fm_claude_lean_settings <allowlist> <claude-folder> <worktree>: print the
 # lean settings as one compact JSON object (enabledPlugins,
 # disableBundledSkills, skillOverrides) for the caller to merge into the
-# worker's --settings file. Non-zero when the allowlist is invalid or jq fails.
+# worker's --settings file. <allowlist> is the comma-joined list
+# fm_claude_lean_allowlist validated. Non-zero when jq fails.
 fm_claude_lean_settings() {
-  local config=$1 root=$2 wt=$3 allow
-  allow=$(fm_claude_lean_allowlist "$config") || return 1
+  local allow=$1 root=$2 wt=$3
   jq -cn \
     --arg allow "$allow" \
     --arg skills "$(_fm_claude_lean_skill_names "$root" "$wt")" \
     --arg plugins "$(_fm_claude_lean_plugin_ids "$root" "$wt")" '
     def lines: split("\n") | map(select(length > 0)) | unique;
-    ($allow | lines) as $allow
+    ($allow | split(",") | map(select(length > 0))) as $allow
     | {enabledPlugins: (reduce ($plugins | lines)[] as $p ({}; .[$p] = false)),
        disableBundledSkills: true,
        skillOverrides: (reduce ($skills | lines | map(select(. as $s | $allow | index($s) | not)))[] as $s ({}; .[$s] = "off"))}'

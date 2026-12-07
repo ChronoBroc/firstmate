@@ -962,7 +962,7 @@ test_pi_exclude_tools_follow_the_relaunch() {
 }
 
 test_claude_lean_session_follows_the_relaunch() {
-  local dir out rc id=rl-claude-lean settings
+  local dir out rc id=rl-claude-lean settings literal removed
   dir=$(new_case claude-lean "$id")
   add_ship_task "$dir" "$id" claude
   printf claude > "$dir/fake/command"
@@ -970,9 +970,15 @@ test_claude_lean_session_follows_the_relaunch() {
   out=$(run_control "$dir" "$id" relaunch --note "keep lean"); rc=$?
   expect_code 0 "$rc" "a Claude relaunch should succeed"$'\n'"$out"
   settings="$(cd "$dir/home/state" && pwd -P)/$id.claude-settings.json"
-  assert_contains "$(cat "$dir/fake/literal")" "--settings '$settings' --strict-mcp-config --disallowedTools 'AskUserQuestion," \
+  literal=$(cat "$dir/fake/literal")
+  assert_contains "$literal" "--settings '$settings' --strict-mcp-config " \
     "the relaunched Claude worker must keep the lean session"
-  assert_contains "$(cat "$dir/fake/literal")" "/bin/fm-claude-lean-launch.sh' " \
+  removed=$(printf '%s' "$literal" | sed -n "s/.* --disallowedTools '\([^']*\)' .*/\1/p")
+  case ",$removed," in
+  *,AskUserQuestion,*) ;;
+  *) fail "the relaunched Claude worker must keep the lean removed tools: $removed" ;;
+  esac
+  assert_contains "$literal" "/bin/fm-claude-lean-launch.sh' " \
     "the relaunched Claude worker must build its lean settings in its own pane"
   jq -e '.feedbackDrafts == "off"' "$settings" >/dev/null \
     || fail "the relaunch did not write the Claude settings file"
@@ -984,6 +990,7 @@ test_claude_lean_session_follows_the_relaunch() {
   [ "$rc" -ne 0 ] || fail "a malformed allowlist did not refuse the relaunch"
   assert_contains "$out" "config/crew-skill-allowlist has a malformed entry 'bad entry'" \
     "the relaunch refusal does not name the malformed entry"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "a malformed allowlist stopped the running agent"
   [ ! -s "$dir/fake/literal" ] || fail "a refused relaunch still launched a replacement"
   pass "fm-control relaunch: a Claude replacement keeps the lean session and refuses a malformed allowlist first"
 }

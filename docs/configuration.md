@@ -1723,7 +1723,7 @@ Each relaunch installs a fresh worker extension with the home's current list, so
 ## Lean Claude worker sessions
 
 Every Claude ship and scout launch, and its relaunch, starts a lean session so the fixed prefix each model request carries holds only what a worker uses.
-A lean launch loads no MCP server (`--strict-mcp-config`), removes the built-in tools no worker flow uses (`--disallowedTools`), turns off every plugin, and lists only the skills on the allowlist.
+A lean launch loads no MCP server (`--strict-mcp-config`), removes the built-in tools no worker flow uses (`--disallowedTools`), turns off every marketplace and built-in plugin, and lists only the skills on the allowlist.
 Secondmates, the primary session, every other runtime, a raw launch command, and a Claude worker on the T3 Code backend, which starts Claude without Firstmate's launch command, are unchanged.
 The busy hooks in the worktree's `.claude/settings.local.json` are untouched; the lean settings travel in the firstmate-owned `state/<task-id>.claude-settings.json`, passed as the launch's one `--settings` value together with the session keys every Claude launch carries.
 
@@ -1731,9 +1731,9 @@ The default allowlist is `no-mistakes`, `lavish`, `firstmate-coding-guidelines`,
 [`bin/fm-claude-lean-lib.sh`](../bin/fm-claude-lean-lib.sh) owns that list with the reason for each entry, the removed built-in tools with the reason for each, and how the settings are built.
 Every other skill or legacy command found in the worker's Claude folder (its own skills, commands, and claude.ai synced skills), in `.claude/skills/` or `.claude/commands/` of the worktree and every directory above it up to its git root, and in the main checkout's `.claude/skills/` when the worktree has none is turned off; a command in a subdirectory, such as `.claude/commands/frontend/component.md`, is named `frontend:component`, and Claude Code's bundled skills are turned off with `disableBundledSkills`.
 A turned-off skill is gone for the worker, both from the listing and as a slash command, while its files stay readable by path.
-The worker's Claude folder is the one it actually starts with: [`bin/fm-claude-lean-launch.sh`](../bin/fm-claude-lean-launch.sh) runs as the last step of the launch, in the worker's final environment, so a `CLAUDE_CONFIG_DIR` or `HOME` from an account pin, the spawning session, `config/launch-env-allowlist`, or the pane itself is the one read; it writes the lean settings into the state file and then starts Claude.
+The worker's Claude folder is the one it actually starts with: [`bin/fm-claude-lean-launch.sh`](../bin/fm-claude-lean-launch.sh) runs as the last step of the launch, in the worker's final environment, so a `CLAUDE_CONFIG_DIR` or `HOME` from an account pin, the spawning session, `config/launch-env-allowlist`, or the pane itself is the one read; it writes the lean settings for the allowlist the spawn validated into the state file and then starts Claude.
 The allowlist applies to skills discoverable at launch; skills Claude discovers later from nested project folders or a post-launch account sync are not overridden.
-Plugins are turned off whole: their skills, agents, hooks, and MCP servers.
+Marketplace and built-in plugins are turned off whole: their skills, agents, hooks, and MCP servers.
 A plugin loaded through the `CLAUDE_CODE_PLUGIN_DIRS` environment variable is not a marketplace plugin and stays loaded.
 [`config/crew-exclude-tools`](#worker-tool-exclusions-configcrew-exclude-tools) still applies and adds its names to the removed tools.
 
@@ -1743,14 +1743,14 @@ The optional local, gitignored `config/crew-skill-allowlist` replaces the defaul
 List one skill name per line; blank lines and lines beginning with `#` are allowed, and surrounding whitespace is trimmed.
 An entry may use only `A-Z`, `a-z`, `0-9`, `_`, `.`, `:`, and `-`; any other character refuses the launch and names the entry, before the worker's endpoint, local copy, or task record is created, and a relaunch refuses before the running worker stops.
 The file replaces the default rather than adding to it, so copy the default entries a home still wants; an empty file allows no skill.
-A bundled Claude Code skill or a plugin cannot be kept through the file, because bundled skills are off as a group and plugins are always off.
-A worker that needs a skill the lean session drops must be given it here; a worker that needs a removed built-in tool, a plugin, or an MCP server needs the opt-out below, which restores the full session.
+A bundled Claude Code skill or a marketplace or built-in plugin cannot be kept through the file, because bundled skills are off as a group and those plugins are always off.
+A worker that needs a skill the lean session drops must be given it here; a plugin it needs can be supplied through `CLAUDE_CODE_PLUGIN_DIRS`, which a lean session leaves loaded; a worker that needs a removed built-in tool, a marketplace or built-in plugin, or an MCP server needs the opt-out below, which restores the full session.
 
 ### Opting out
 
 The optional local, gitignored `config/keep-full-claude-workers` presence flag launches this home's Claude ship and scout workers with their full skill listing, plugins, MCP servers, and built-in tools, exactly as before lean sessions.
 
-Both files are read on every launch, so a change reaches the next worker or relaunch without a restart.
+Both files are read on every spawn and relaunch, so a change reaches the next worker or relaunch without a restart; a worker already launched keeps the allowlist its spawn validated.
 They are not in the inherited configuration set, so a secondmate home that wants either creates its own.
 Confirm the effect from a worker's first request or `/context`; the measured effect is recorded in [`docs/verification/runtime-backends.md`](verification/runtime-backends.md#lean-claude-worker-sessions).
 

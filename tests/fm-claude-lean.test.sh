@@ -82,66 +82,52 @@ launch() {
 
 # run_pane <launch> [NAME=value...]: run the launch command as the worker's pane
 # would, in the worktree with the spawn's HOME plus the given pane environment,
-# with a stand-in claude that records that it started.
+# with a stand-in claude that records the arguments it receives, one per line,
+# in $CASE_DIR/claude-argv.
 run_pane() {
   local command
   command=$(fm_test_launch_command "$1")
   shift
   mkdir -p "$CASE_DIR/pane-bin"
-  printf '#!/bin/sh\ntouch "%s"\n' "$CASE_DIR/claude-started" > "$CASE_DIR/pane-bin/claude"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\n' "$CASE_DIR/claude-argv" > "$CASE_DIR/pane-bin/claude"
   chmod +x "$CASE_DIR/pane-bin/claude"
-  rm -f "$CASE_DIR/claude-started"
+  rm -f "$CASE_DIR/claude-argv"
   (
     cd "$WT_DIR" || exit 1
     eval "env -i PATH=\"\$CASE_DIR/pane-bin:\$PATH\" HOME=\"\$HOME_DIR/user-home\" \"\$@\" $command"
-  ) >"$CASE_DIR/pane.out" 2>&1
+  ) >"$CASE_DIR/pane.out" 2>&1 || fail "the launch did not start claude in its pane: $(cat "$CASE_DIR/pane.out")"
+  assert_present "$CASE_DIR/claude-argv" "the launch did not start claude in its pane"
 }
 
-# settings_arg <launch> [NAME=value...]: run the launch in its pane (run_pane),
-# then print the one --settings value it hands claude, read as a file when it
-# is a path.
+# claude_arg_after <flag>: the argument after <flag> in what the pane handed
+# claude, empty when the flag is absent.
+claude_arg_after() {
+  awk -v f="$1" 'next_one { print; exit } $0 == f { next_one = 1 }' "$CASE_DIR/claude-argv"
+}
+
+# settings_arg <launch> [NAME=value...]: run the launch in its pane, then print
+# the one --settings value claude received, read as a file when it is a path.
 settings_arg() {
-  local command
-  run_pane "$@" || fail "the launch did not start claude in its pane: $(cat "$CASE_DIR/pane.out")"
-  assert_present "$CASE_DIR/claude-started" "the launch did not start claude in its pane"
-  command=$(fm_test_launch_command "$1")
-  eval "set -- $command"
-  while [ "$#" -gt 0 ]; do
-    if [ "$1" = --settings ]; then
-      case "$2" in
-      \{*) printf '%s' "$2" ;;
-      *) cat "$2" ;;
-      esac
-      return 0
-    fi
-    shift
-  done
-  fail "launch has no --settings value: $1"
+  local value
+  run_pane "$@"
+  value=$(claude_arg_after --settings)
+  case "$value" in
+  '') fail "claude received no --settings value" ;;
+  \{*) printf '%s' "$value" ;;
+  *) cat "$value" ;;
+  esac
 }
 
-# disallowed_arg <launch>: the --disallowedTools value, empty when absent.
+# disallowed_arg <launch>: the --disallowedTools value claude received, empty
+# when absent.
 disallowed_arg() {
-  local command
-  command=$(fm_test_launch_command "$1")
-  eval "set -- $command"
-  while [ "$#" -gt 0 ]; do
-    if [ "$1" = --disallowedTools ]; then
-      printf '%s' "$2"
-      return 0
-    fi
-    shift
-  done
+  run_pane "$1"
+  claude_arg_after --disallowedTools
 }
 
-has_arg() {  # <launch> <arg>
-  local command want=$2
-  command=$(fm_test_launch_command "$1")
-  eval "set -- $command"
-  while [ "$#" -gt 0 ]; do
-    [ "$1" = "$want" ] && return 0
-    shift
-  done
-  return 1
+has_arg() {  # <launch> <arg>: claude received <arg>
+  run_pane "$1"
+  grep -qxF -- "$2" "$CASE_DIR/claude-argv"
 }
 
 jq_true() {  # <json> <filter> <message>
@@ -323,16 +309,16 @@ test_pane_config_folder_is_the_one_enumerated() {
   pass "lean settings enumerate the Claude folder the worker's own pane environment selects"
 }
 
-test_pane_refuses_a_malformed_allowlist_before_claude() {
-  local out rc
-  make_case panebad claude
+test_launched_worker_keeps_the_allowlist_its_spawn_validated() {
+  local out rc s
+  make_case panekeep claude
   out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
   expect_code 0 "$rc" "claude spawn should succeed"$'\n'"$out"
   printf '%s\n' 'bad entry' > "$HOME_DIR/config/crew-skill-allowlist"
-  run_pane "$(launch)" && fail "a pane with a malformed allowlist still ran the launch"
-  assert_absent "$CASE_DIR/claude-started" "a pane with a malformed allowlist still started claude"
-  assert_contains "$(cat "$CASE_DIR/pane.out")" "malformed entry 'bad entry'" "the pane refusal does not name the malformed entry"
-  pass "a lean launch refuses in its pane, before claude starts, when the allowlist became malformed"
+  s=$(settings_arg "$(launch)")
+  jq_true "$s" '(.skillOverrides | has("no-mistakes") | not) and .skillOverrides["user-extra"] == "off"' \
+    "a launched worker did not keep the default allowlist its spawn validated"
+  pass "a launched worker keeps the allowlist its spawn validated, whatever the home file says later"
 }
 
 test_trailer_opt_in_keeps_attribution_off_the_lean_settings() {
@@ -368,6 +354,6 @@ test_malformed_allowlist_refuses_before_provisioning
 test_opt_out_keeps_the_full_session
 test_pinned_config_folder_is_the_one_enumerated
 test_pane_config_folder_is_the_one_enumerated
-test_pane_refuses_a_malformed_allowlist_before_claude
+test_launched_worker_keeps_the_allowlist_its_spawn_validated
 test_trailer_opt_in_keeps_attribution_off_the_lean_settings
 test_other_runtime_is_unchanged

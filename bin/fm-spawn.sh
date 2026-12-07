@@ -525,9 +525,10 @@
 #   bin/fm-claude-lean-lib.sh owns the allowlist, removed tools, and settings.
 #   A Claude ship or scout launch without config/keep-full-claude-workers is
 #   lean: the allowlist is validated before provisioning, and the launch carries
-#   __CLAUDESTRICTMCP__, the removed tools in __CLAUDEEXCLUDE__, and
-#   __CLAUDELEANLAUNCH__, which adds the lean settings for the worker's own
-#   Claude folder to its state/<task-id>.claude-settings.json as it starts.
+#   __CLAUDESTRICTMCP__, the removed tools in __CLAUDEEXCLUDE__, and a
+#   __CLAUDECOMMAND__ that adds the lean settings for the validated allowlist
+#   and the worker's own Claude folder to its
+#   state/<task-id>.claude-settings.json as it starts.
 # Worker account pin (config/claude-account, config/codex-account,
 # config/pi-account):
 #   Opt-in. docs/configuration.md's "Worker account pin" section owns unpinned
@@ -574,11 +575,11 @@
 #     __CLAUDESTRICTMCP__ `--strict-mcp-config ` on a lean Claude ship or scout
 #                  launch, so no MCP server loads (supplies its own trailing
 #                  space, empty otherwise)
-#     __CLAUDELEANLAUNCH__ on a lean Claude ship or scout launch, the quoted
-#                  bin/fm-claude-lean-launch.sh call with this home's config
-#                  directory, the worktree, and the settings file, which runs
-#                  in the pane's final environment and then execs claude
-#                  (supplies its own trailing space, empty otherwise)
+#     __CLAUDECOMMAND__ `claude`, or on a lean Claude ship or scout launch the
+#                  quoted bin/fm-claude-lean-launch.sh call with the allowlist
+#                  validated above (comma-joined), the worktree, and the
+#                  settings file, which runs in the pane's final environment
+#                  and then execs claude with the remaining arguments
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIAPPROVE__ optional --approve on a seeded Pi/pi-signed secondmate when
@@ -3110,7 +3111,7 @@ launch_template() {
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
   claude)
-    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __CLAUDELEANLAUNCH__claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
+    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __CLAUDECOMMAND__ __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
       printf '%s' '__CLAUDESTRICTMCP____CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
@@ -3559,10 +3560,11 @@ fi
 # here, before worker provisioning. T3 Code starts Claude without this launch
 # command, so it is not lean.
 CLAUDE_LEAN=0
+CLAUDE_LEAN_ALLOW=
 if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" -eq 0 ] && [ "$BACKEND" != t3code ]; then
   if fm_claude_lean_enabled "$CONFIG"; then
     CLAUDE_LEAN=1
-    fm_claude_lean_allowlist "$CONFIG" >/dev/null || exit 1
+    CLAUDE_LEAN_ALLOW=$(fm_claude_lean_allowlist "$CONFIG") || exit 1
   elif [ "$?" -ne 1 ]; then
     exit 1
   fi
@@ -7858,16 +7860,16 @@ LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 CLAUDE_EXCLUDE=
 CLAUDE_EXCLUDE_NAMES=$EXCLUDE_TOOLS
 CLAUDE_STRICTMCP=
-CLAUDE_LEAN_LAUNCH=
+CLAUDE_COMMAND=claude
 if [ "$CLAUDE_LEAN" = 1 ]; then
   CLAUDE_EXCLUDE_NAMES=$(fm_claude_lean_disallowed_tools "$EXCLUDE_TOOLS")
   CLAUDE_STRICTMCP='--strict-mcp-config '
-  CLAUDE_LEAN_LAUNCH="$(shell_quote "$FM_ROOT/bin/fm-claude-lean-launch.sh") $(shell_quote "$CONFIG") $(shell_quote "$WT") $(shell_quote "$STATE_REAL/$ID.claude-settings.json") "
+  CLAUDE_COMMAND="$(shell_quote "$FM_ROOT/bin/fm-claude-lean-launch.sh") $(shell_quote "${CLAUDE_LEAN_ALLOW//$'\n'/,}") $(shell_quote "$WT") $(shell_quote "$STATE_REAL/$ID.claude-settings.json")"
 fi
 [ -z "$CLAUDE_EXCLUDE_NAMES" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$CLAUDE_EXCLUDE_NAMES") "
 LAUNCH=${LAUNCH//__CLAUDEEXCLUDE__/$CLAUDE_EXCLUDE}
 LAUNCH=${LAUNCH//__CLAUDESTRICTMCP__/$CLAUDE_STRICTMCP}
-LAUNCH=${LAUNCH//__CLAUDELEANLAUNCH__/$CLAUDE_LEAN_LAUNCH}
+LAUNCH=${LAUNCH//__CLAUDECOMMAND__/$CLAUDE_COMMAND}
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
   if [ "$KIND" = secondmate ]; then

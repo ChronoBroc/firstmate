@@ -113,7 +113,7 @@ capture() {
       ANTHROPIC_API_KEY=sk-ant-synthetic-capture-only \
       ANTHROPIC_BASE_URL="http://127.0.0.1:$port" \
       DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-      claude -p "$prompt" --max-turns 1 "$@" </dev/null >"$TMP_ROOT/$label.out" 2>&1 || true
+      "${CLAUDE_LAUNCHER[@]}" -p "$prompt" --max-turns 1 "$@" </dev/null >"$TMP_ROOT/$label.out" 2>&1 || true
   )
   stop_capture
   if [ ! -s "$capture" ]; then
@@ -150,18 +150,27 @@ mcp_tools() {  # <label>: every MCP tool name anywhere in the request, as a sche
   jq -r '.. | strings | scan("mcp__[A-Za-z0-9_-]+(?:__[A-Za-z0-9_-]+)?")' "$TMP_ROOT/$1.json" | sort -u
 }
 
+# The lean arms start claude through the production lean launcher, with the
+# allowlist fm-spawn validates for a home without config/crew-skill-allowlist
+# and the session-keys file fm-spawn writes, as a lean worker's pane does.
+CLAUDE_LAUNCHER=(claude)
 lean_settings=$TMP_ROOT/lean-settings.json
-printf '%s\n' '{"feedbackDrafts":"off"}' > "$lean_settings"
-env -i PATH="$PATH" HOME="$TMP_ROOT/home" CLAUDE_CONFIG_DIR="$CONFIG" \
-  "$ROOT/bin/fm-claude-lean-launch.sh" "$HOME_CONFIG" "$PROJECT" "$lean_settings" true \
-  || fail "the lean launch step could not build the lean settings"
+lean_allow=$(fm_claude_lean_allowlist "$HOME_CONFIG") || fail "could not read the default allowlist"
 LEAN_ARGS=(--strict-mcp-config --disallowedTools "$(fm_claude_lean_disallowed_tools)" --settings "$lean_settings")
+lean_capture() {  # <label> <prompt>: capture through the lean launcher
+  local status=0
+  printf '%s\n' '{"feedbackDrafts":"off"}' > "$lean_settings"
+  CLAUDE_LAUNCHER=("$ROOT/bin/fm-claude-lean-launch.sh" "${lean_allow//$'\n'/,}" "$PROJECT" "$lean_settings")
+  capture "$1" "$2" "${LEAN_ARGS[@]}" || status=$?
+  CLAUDE_LAUNCHER=(claude)
+  return "$status"
+}
 
 capture full 'say hi' --settings '{"feedbackDrafts":"off"}'
-CAPTURE_REQUIRED=1 capture lean 'say hi' "${LEAN_ARGS[@]}"
-CAPTURE_REQUIRED=1 capture lean-invoke '/no-mistakes' "${LEAN_ARGS[@]}"
+CAPTURE_REQUIRED=1 lean_capture lean 'say hi'
+CAPTURE_REQUIRED=1 lean_capture lean-invoke '/no-mistakes'
 capture full-dropped '/guard-user-extra' --settings '{"feedbackDrafts":"off"}'
-CAPTURE_OPTIONAL=1 capture lean-dropped '/guard-user-extra' "${LEAN_ARGS[@]}"
+CAPTURE_OPTIONAL=1 lean_capture lean-dropped '/guard-user-extra'
 
 full_listed=$(listed full)
 for name in no-mistakes guard-user-extra guard-user-command guard-group:guard-user-nested guard-dir:guard-project-nested; do
