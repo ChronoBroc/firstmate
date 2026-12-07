@@ -394,6 +394,7 @@ family_for_basename() {
     fm-backend-rex-composer-live-e2e.test.sh|\
     fm-watch-wedge-cap-live.test.sh|fm-read-repetition-live.test.sh|\
     fm-claude-tool-exclude-live.test.sh|fm-claude-busy-progress-live.test.sh|\
+    fm-claude-lean-live.test.sh|\
     fm-claude-board-answer-handoff-live.test.sh|\
     fm-idle-stop-live-e2e.test.sh)
       printf '%s\n' live-harness-optin
@@ -403,7 +404,7 @@ family_for_basename() {
     fm-control.test.sh|fm-control-relaunch.test.sh|fm-control-relaunch-live-agent.test.sh|fm-agent-process-probe.test.sh|\
     fm-herdr-session-cleanup.test.sh|fm-send-resolve-key.test.sh|fm-send-strict.test.sh|\
     fm-send-inbox.test.sh|fm-spawn-batch.test.sh|\
-    fm-spawn-dispatch-profile.test.sh|fm-claude-trust.test.sh|\
+    fm-spawn-dispatch-profile.test.sh|fm-claude-trust.test.sh|fm-claude-lean.test.sh|\
     fm-worker-account.test.sh|\
     fm-git-strip-ai-trailers.test.sh|\
     fm-trace-context-spawn.test.sh|fm-spawn-worktree-settle.test.sh|\
@@ -784,6 +785,8 @@ tests/fm-classify-decision-key.test.sh 4362
 tests/fm-claude-account-quota.test.sh 2492
 tests/fm-claude-board-answer-handoff-live.test.sh 75
 tests/fm-claude-busy-progress-live.test.sh 75
+tests/fm-claude-lean-live.test.sh 75
+tests/fm-claude-lean.test.sh 103941
 tests/fm-claude-stop-autoarm-live-e2e.test.sh 73
 tests/fm-claude-stop-autoarm.test.sh 61189
 tests/fm-claude-tool-exclude-live.test.sh 75
@@ -1722,6 +1725,16 @@ families_for_changed_path() {
       ;;
     tests/fixtures/fm-claude-request-capture.py)
       printf '%s\n' __script__:fm-claude-tool-exclude-live.test.sh
+      printf '%s\n' __script__:fm-claude-lean-live.test.sh
+      ;;
+    tests/fixtures/fm-mcp-stub-server.py)
+      printf '%s\n' __script__:fm-claude-lean-live.test.sh
+      ;;
+    bin/fm-claude-lean-lib.sh)
+      # Claude worker launch settings: the hermetic spawn suite pins what
+      # fm-spawn emits and the live guard asks the installed binary.
+      printf '%s\n' backend-dispatch
+      printf '%s\n' __script__:fm-claude-lean-live.test.sh
       ;;
     tests/fixtures/fm-claude-tool-call-stub.py)
       printf '%s\n' __script__:fm-claude-busy-progress-live.test.sh

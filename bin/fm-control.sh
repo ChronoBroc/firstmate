@@ -115,7 +115,9 @@
 #              stops.
 #              The same pre-stop refusal applies to this home's worker tool
 #              exclusions (bin/fm-exclude-tools-lib.sh): a malformed list, or a
-#              replacement runtime that cannot hide the listed tools.
+#              replacement runtime that cannot hide the listed tools, and to
+#              a malformed lean Claude worker skill allowlist
+#              (bin/fm-claude-lean-lib.sh).
 #              Refused on t3code before anything is stopped: a T3 thread
 #              keeps its conversation, so a new turn or a provider change on
 #              it continues the same agent rather than a fresh one
@@ -242,6 +244,8 @@ STATE_OVERRIDE_INPUT=${FM_STATE_OVERRIDE:-}
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-claude-lean-lib.sh
+. "$SCRIPT_DIR/fm-claude-lean-lib.sh"
 # shellcheck source=bin/fm-task-brief-lib.sh
 . "$SCRIPT_DIR/fm-task-brief-lib.sh"
 # shellcheck source=bin/fm-idle-stop-lib.sh
@@ -1303,6 +1307,9 @@ resolve_relaunch_profile() {
   # agent stops. Secondmate agents are not covered.
   if [ "$KIND" != secondmate ]; then
     fm_exclude_tools_check "$TARGET_HARNESS" 0 "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1
+    if [ "$TARGET_HARNESS" = claude ] && fm_claude_lean_enabled "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"; then
+      fm_claude_lean_allowlist "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1
+    fi
   fi
 }
 
