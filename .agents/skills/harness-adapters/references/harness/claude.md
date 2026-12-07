@@ -74,6 +74,14 @@ Firstmate-built Claude command lines disable Claude's `/bug` and `/feedback` mod
 T3 Code owns its provider command and cannot carry these controls; [`docs/t3code-backend.md`](../../../../../docs/t3code-backend.md#active-limits) owns that backend limit.
 The controls are scoped to the launched process and never modify the captain's global Claude settings; `launch_template()` in `../../../../../bin/fm-spawn.sh` owns their exact mechanics and defense-in-depth rationale.
 
+## Auto-compact window
+
+A Claude ship or scout worker compacts at a 250k-token window rather than Claude's own default, because a builder's turns above that size replay most of their context at full price.
+Firstmate sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000` on that worker process only: the pane launch prefixes it to the `claude` command, and T3 Code carries it in the worktree's `.claude/settings.local.json` `env` block.
+Claude Code gives that variable precedence over the `autoCompactWindow` setting and `--autocompact`, so the captain's own settings neither change a worker's window nor are changed by it.
+A secondmate and the primary session keep Claude's own window, since their long-lived context loses more to a compaction's replay than the lower window saves.
+`spawn_claude_worker_autocompact_env` in `../../../../../bin/fm-spawn.sh` owns the value, and a relaunch through `bin/fm-control.sh` rebuilds the same launch.
+
 ## Task control channel
 
 A Claude task worker's launch brief and Firstmate steering-inbox messages arrive as file-shaped content that is otherwise indistinguishable from indirect prompt injection.
