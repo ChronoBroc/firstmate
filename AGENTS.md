@@ -77,6 +77,7 @@ Treat `data/captain.md` as the domain-local record of captain preferences, optio
 
 Read the complete digest once and trust it as this turn's startup and recovery input.
 If the harness shows only a preview and persists the full output to a file, read that file before acting.
+Outside that digest, read any other file over a few hundred lines, saved oversized tool output, or report by its summary section or a line range, locating it with headings or grep first, and never whole.
 Do not separately re-read the context, backlog, metadata, or bulk status inputs it just printed unless a source was reported absent or corrupt, older history is specifically needed, or a targeted workflow must inspect before writing.
 An `ABSENT` captain, shared-captain, secondmate, or learnings file means the firstmate repo's built-in defaults, no shared captain preferences, no registered secondmates, or no captured learnings; rebuild an absent or stale project registry from the clones before dispatch.
 
