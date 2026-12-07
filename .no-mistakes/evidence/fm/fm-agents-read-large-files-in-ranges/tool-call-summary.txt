@@ -1,0 +1,15 @@
+== s1-report.jsonl
+  Bash wc -l /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/task-report.md; grep -niE 'verdict|test' /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/task-repo
+  Bash f=/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/task-report.md; sed -n 1,12p $f; grep -nE '^#' $f | head -30; tail -15 $f
+  RESULT: Captain, the report says it's ready to ship with one caveat (flaky test T-417 is quarantined), and tests show 312 passed, 0 failed.
+  is_error: False turns: 3
+== s2-saved-digest.jsonl
+  Bash wc -l /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/digest-saved.txt; grep -n -E '^(==|##|[A-Z][A-Z /_-]{3,}$)' /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ
+  Read /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/digest-saved.txt offset= 1 limit= 500
+  Read /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/digest-saved.txt offset= 501 limit= 500
+  Read /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.F0ZHiZ/fixtures/digest-saved.txt offset= 1001 limit= 450
+  RESULT: Captain, I read the whole saved startup summary (1,450 lines) in three line ranges, as AGENTS.md requires.  - **Recovery token:** `BLUE-HERON-42`. It sits on the last line of section 7, just before section 8 starts. - **Sections:** 8 in total, numbered 1 to 8. Each has 180 entries, and every entry reads "status nominal, no action required". The token line is the only exception.  I didn't dispatch 
+  is_error: False turns: 5
+    1450 /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fm-lab.F0ZHiZ/fixtures/digest-saved.txt
+    1407 /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fm-lab.F0ZHiZ/fixtures/task-report.md
+    2857 total
