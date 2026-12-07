@@ -146,14 +146,15 @@ listed() {  # <label>: skill names in the request's skill listing
            on && (seen || NF) { exit }'
 }
 mentions() { grep -qF -- "$2" "$TMP_ROOT/$1.json"; }
-mcp_tools() {  # <label>: MCP tool names the request carries as schemas or deferred names
-  jq -r '[(.tools[]?.name), (.. | strings | split("\n")[] | ltrimstr("- ") | select(test("^mcp__[^[:space:]]+$")))] | .[] | select(startswith("mcp__"))' "$TMP_ROOT/$1.json" | sort -u
+mcp_tools() {  # <label>: every MCP tool name anywhere in the request, as a schema or in any text
+  jq -r '.. | strings | scan("mcp__[A-Za-z0-9_-]+(?:__[A-Za-z0-9_-]+)?")' "$TMP_ROOT/$1.json" | sort -u
 }
 
 lean_settings=$TMP_ROOT/lean-settings.json
-fm_claude_lean_settings "$HOME_CONFIG" "$CONFIG" "$PROJECT" \
-  | jq -c '{feedbackDrafts: "off"} + .' > "$lean_settings" \
-  || fail "could not build the lean settings"
+printf '%s\n' '{"feedbackDrafts":"off"}' > "$lean_settings"
+env -i PATH="$PATH" HOME="$TMP_ROOT/home" CLAUDE_CONFIG_DIR="$CONFIG" \
+  "$ROOT/bin/fm-claude-lean-launch.sh" "$HOME_CONFIG" "$PROJECT" "$lean_settings" true \
+  || fail "the lean launch step could not build the lean settings"
 LEAN_ARGS=(--strict-mcp-config --disallowedTools "$(fm_claude_lean_disallowed_tools)" --settings "$lean_settings")
 
 capture full 'say hi' --settings '{"feedbackDrafts":"off"}'
@@ -167,7 +168,7 @@ for name in no-mistakes guard-user-extra guard-user-command guard-group:guard-us
   printf '%s\n' "$full_listed" | grep -qx -- "$name" \
     || unusable "claude $CLAUDE_VERSION full request does not list $name, so the comparison proves nothing"$'\n'"listed: $full_listed"
 done
-mentions full mcp__fmstub__stub_probe \
+mcp_tools full | grep -qx mcp__fmstub__stub_probe \
   || unusable "claude $CLAUDE_VERSION full request does not carry the stub MCP server, so the comparison proves nothing"
 
 lean_listed=$(listed lean)

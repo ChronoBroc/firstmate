@@ -972,8 +972,10 @@ test_claude_lean_session_follows_the_relaunch() {
   settings="$(cd "$dir/home/state" && pwd -P)/$id.claude-settings.json"
   assert_contains "$(cat "$dir/fake/literal")" "--settings '$settings' --strict-mcp-config --disallowedTools 'AskUserQuestion," \
     "the relaunched Claude worker must keep the lean session"
-  jq -e '.disableBundledSkills == true and .feedbackDrafts == "off"' "$settings" >/dev/null \
-    || fail "the relaunch did not write the lean settings file"
+  assert_contains "$(cat "$dir/fake/literal")" "/bin/fm-claude-lean-launch.sh' " \
+    "the relaunched Claude worker must build its lean settings in its own pane"
+  jq -e '.feedbackDrafts == "off"' "$settings" >/dev/null \
+    || fail "the relaunch did not write the Claude settings file"
   mkdir -p "$dir/home/config"
   printf '%s\n' 'bad entry' > "$dir/home/config/crew-skill-allowlist"
   : > "$dir/fake/literal"

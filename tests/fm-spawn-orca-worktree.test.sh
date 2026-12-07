@@ -794,47 +794,6 @@ EOF
 
 # The real tmux client sanitizes control characters without UTF-8 mode. A
 # private socket and synthetic environment catch corruption the stub cannot.
-# An unpinned lean Claude worker whose Orca launch environment snapshot supplies
-# CLAUDE_CONFIG_DIR launches on that folder, so the lean settings must turn off
-# that folder's skills rather than those of the spawning user's default folder.
-test_orca_lean_claude_reads_the_snapshot_config_dir() {
-  local case_dir home id=orca-lean-cfgdir fb out status settings
-  case_dir="$TMP_ROOT/$id"
-  home="$case_dir/home"
-  mkdir -p "$home/data/$id" "$home/state" "$home/config" "$home/projects" \
-    "$case_dir/orca-claude/skills/orca-only" "$case_dir/user-home/.claude/skills/default-only"
-  touch "$home/state/.last-watcher-beat"
-  printf 'manual\n' > "$home/config/backlog-backend"
-  printf 'scoped-source\n' > "$home/config/launch-env-tmux-session"
-  printf 'CLAUDE_CONFIG_DIR\n' > "$home/config/launch-env-allowlist"
-  printf -- '---\nname: orca-only\ndescription: x\n---\n' > "$case_dir/orca-claude/skills/orca-only/SKILL.md"
-  printf -- '---\nname: default-only\ndescription: x\n---\n' > "$case_dir/user-home/.claude/skills/default-only/SKILL.md"
-  fm_git_init_commit "$case_dir/project"
-  cat > "$home/data/$id/brief.md" <<EOF
-# Task
-## Captain's intent
-Launch a lean Claude worker through an Orca launch environment.
-
-## Firstmate spec
-Confirm the lean settings follow the snapshot's Claude folder.
-EOF
-  fb=$(make_orca_fakebin "$case_dir")
-  printf '#!/bin/sh\necho "CLAUDE_CONFIG_DIR=%s"\n' "$case_dir/orca-claude" > "$fb/tmux"
-  chmod +x "$fb/tmux"
-  out=$(env -u CLAUDE_CONFIG_DIR FM_ROOT_OVERRIDE='' FM_HOME="$home" HOME="$case_dir/user-home" \
-    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
-    FM_SPAWN_NO_GUARD=1 FM_TEST_ORCA_DIR="$case_dir" \
-    FM_TEST_ORCA_LOG="$case_dir/terminal.log" FM_TEST_ORCA_CONSUME=1 \
-    PATH="$fb:$PATH" "$SPAWN" "$id" "$case_dir/project" claude --mode no-mistakes --yolo off --backend orca 2>&1)
-  status=$?
-  expect_code 0 "$status" "a lean Claude Orca spawn should succeed"$'\n'"$out"
-  settings="$home/state/$id.claude-settings.json"
-  jq -e '.skillOverrides["orca-only"] == "off" and (.skillOverrides | has("default-only") | not)' "$settings" >/dev/null \
-    || fail "lean settings did not enumerate the Claude folder the Orca snapshot supplies: $(cat "$settings" 2>&1)"
-  pass "a lean Claude Orca worker's settings follow the snapshot's CLAUDE_CONFIG_DIR"
-}
-
 test_orca_source_preserves_values_without_utf8_locale() {
   local real_tmux case_dir
   real_tmux=$(command -v tmux) || fail "tmux is required for the Orca source locale regression"
@@ -909,7 +868,6 @@ PY
   pass "real tmux preserves absent/C locale values and reported raw bytes, rejects missing/phantom names and excludes the automatic SSH agent"
 }
 
-test_orca_lean_claude_reads_the_snapshot_config_dir
 test_orca_source_preserves_values_without_utf8_locale
 test_orca_launch_uses_controlled_tmux_environment
 test_orca_allowlist_without_source_warns

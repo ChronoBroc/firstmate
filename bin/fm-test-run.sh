@@ -1730,7 +1730,7 @@ families_for_changed_path() {
     tests/fixtures/fm-mcp-stub-server.py)
       printf '%s\n' __script__:fm-claude-lean-live.test.sh
       ;;
-    bin/fm-claude-lean-lib.sh)
+    bin/fm-claude-lean-lib.sh|bin/fm-claude-lean-launch.sh)
       # Claude worker launch settings: the hermetic spawn suite pins what
       # fm-spawn emits and the live guard asks the installed binary.
       printf '%s\n' backend-dispatch

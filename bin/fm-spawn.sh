@@ -525,8 +525,9 @@
 #   bin/fm-claude-lean-lib.sh owns the allowlist, removed tools, and settings.
 #   A Claude ship or scout launch without config/keep-full-claude-workers is
 #   lean: the allowlist is validated before provisioning, and the launch carries
-#   __CLAUDESTRICTMCP__, the removed tools in __CLAUDEEXCLUDE__, and the lean
-#   settings in its state/<task-id>.claude-settings.json.
+#   __CLAUDESTRICTMCP__, the removed tools in __CLAUDEEXCLUDE__, and
+#   __CLAUDELEANLAUNCH__, which adds the lean settings for the worker's own
+#   Claude folder to its state/<task-id>.claude-settings.json as it starts.
 # Worker account pin (config/claude-account, config/codex-account,
 # config/pi-account):
 #   Opt-in. docs/configuration.md's "Worker account pin" section owns unpinned
@@ -573,6 +574,11 @@
 #     __CLAUDESTRICTMCP__ `--strict-mcp-config ` on a lean Claude ship or scout
 #                  launch, so no MCP server loads (supplies its own trailing
 #                  space, empty otherwise)
+#     __CLAUDELEANLAUNCH__ on a lean Claude ship or scout launch, the quoted
+#                  bin/fm-claude-lean-launch.sh call with this home's config
+#                  directory, the worktree, and the settings file, which runs
+#                  in the pane's final environment and then execs claude
+#                  (supplies its own trailing space, empty otherwise)
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIAPPROVE__ optional --approve on a seeded Pi/pi-signed secondmate when
@@ -2480,21 +2486,6 @@ if [ "$RELAUNCH" -eq 1 ]; then
 fi
 ORCA_LAUNCH_ENV_ENABLED=0
 ORCA_LAUNCH_ENV_ARGS=
-# spawn_orca_launch_env_value <name>: print the value the Orca launch
-# environment snapshot assigns to <name>; non-zero when it assigns none.
-spawn_orca_launch_env_value() {
-  local name=$1 arg
-  eval "set -- $ORCA_LAUNCH_ENV_ARGS"
-  for arg in "$@"; do
-    case "$arg" in
-    "$name"=*)
-      printf '%s' "${arg#*=}"
-      return 0
-      ;;
-    esac
-  done
-  return 1
-}
 if [ "$RELAUNCH" -eq 0 ]; then
   mkdir -p "$STATE" || {
     echo "error: could not create parent state directory" >&2
@@ -3119,7 +3110,7 @@ launch_template() {
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
   claude)
-    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
+    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __CLAUDELEANLAUNCH__claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
       printf '%s' '__CLAUDESTRICTMCP____CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
@@ -7867,40 +7858,28 @@ LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 CLAUDE_EXCLUDE=
 CLAUDE_EXCLUDE_NAMES=$EXCLUDE_TOOLS
 CLAUDE_STRICTMCP=
+CLAUDE_LEAN_LAUNCH=
 if [ "$CLAUDE_LEAN" = 1 ]; then
   CLAUDE_EXCLUDE_NAMES=$(fm_claude_lean_disallowed_tools "$EXCLUDE_TOOLS")
   CLAUDE_STRICTMCP='--strict-mcp-config '
+  CLAUDE_LEAN_LAUNCH="$(shell_quote "$FM_ROOT/bin/fm-claude-lean-launch.sh") $(shell_quote "$CONFIG") $(shell_quote "$WT") $(shell_quote "$STATE_REAL/$ID.claude-settings.json") "
 fi
 [ -z "$CLAUDE_EXCLUDE_NAMES" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$CLAUDE_EXCLUDE_NAMES") "
 LAUNCH=${LAUNCH//__CLAUDEEXCLUDE__/$CLAUDE_EXCLUDE}
 LAUNCH=${LAUNCH//__CLAUDESTRICTMCP__/$CLAUDE_STRICTMCP}
+LAUNCH=${LAUNCH//__CLAUDELEANLAUNCH__/$CLAUDE_LEAN_LAUNCH}
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   elif [ "$CLAUDE_LEAN" = 1 ]; then
-    # The worktree's settings.local.json keeps the busy hooks; this file adds
-    # the session keys every Claude launch carries plus the lean settings.
-    # Claude Code merges hooks across settings sources and keeps any key the
-    # flag omits, so both files apply.
-    # The inventory reads the Claude folder the worker launches with: the pinned
-    # or forwarded CLAUDE_CONFIG_DIR, else the one an Orca launch environment
-    # snapshot supplies, else the default folder under the worker's HOME.
-    claude_lean_home=$HOME
-    claude_lean_root=${CLAUDE_CONFIG_DIR:-}
-    if [ "$ORCA_LAUNCH_ENV_ENABLED" = 1 ]; then
-      claude_lean_home=$(spawn_orca_launch_env_value HOME) || claude_lean_home=$HOME
-      if [ -z "$WORKER_ACCOUNT" ] && [ -z "$claude_lean_root" ]; then
-        claude_lean_root=$(spawn_orca_launch_env_value CLAUDE_CONFIG_DIR) || claude_lean_root=
-      fi
-    fi
-    claude_lean_json=$(fm_claude_lean_settings "$CONFIG" "${claude_lean_root:-$claude_lean_home/.claude}" "$WT") || {
-      echo "error: could not build the lean Claude worker settings for $ID" >&2
-      exit 1
-    }
+    # The worktree's settings.local.json keeps the busy hooks; this file holds
+    # the session keys every Claude launch carries, and
+    # bin/fm-claude-lean-launch.sh adds the lean settings in the worker's own
+    # environment as the launch starts. Claude Code merges hooks across
+    # settings sources and keeps any key the flag omits, so both files apply.
     [ "$RELAUNCH" -eq 1 ] || SPAWN_LEAN_SETTINGS_PENDING=1
-    jq -cn --argjson session "$CLAUDE_SESSION_KEYS" --argjson lean "$claude_lean_json" '$session + $lean' \
-      >"$STATE_REAL/$ID.claude-settings.json" || {
+    printf '%s\n' "$CLAUDE_SESSION_KEYS" >"$STATE_REAL/$ID.claude-settings.json" || {
       echo "error: could not write $STATE_REAL/$ID.claude-settings.json" >&2
       exit 1
     }

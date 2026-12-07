@@ -1307,8 +1307,14 @@ resolve_relaunch_profile() {
   # agent stops. Secondmate agents are not covered.
   if [ "$KIND" != secondmate ]; then
     fm_exclude_tools_check "$TARGET_HARNESS" 0 "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1
-    if [ "$TARGET_HARNESS" = claude ] && fm_claude_lean_enabled "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"; then
-      fm_claude_lean_allowlist "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1
+    if [ "$TARGET_HARNESS" = claude ]; then
+      local lean_status=0
+      fm_claude_lean_enabled "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" || lean_status=$?
+      case "$lean_status" in
+      0) fm_claude_lean_allowlist "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1 ;;
+      1) ;;
+      *) return 1 ;;
+      esac
     fi
   fi
 }

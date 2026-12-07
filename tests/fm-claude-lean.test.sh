@@ -80,9 +80,30 @@ launch() {
   fm_test_launch_unframe "$(cat "$LAUNCH_LOG")"
 }
 
-# settings_arg <launch>: the one --settings value, read as a file when it is a path.
+# run_pane <launch> [NAME=value...]: run the launch command as the worker's pane
+# would, in the worktree with the spawn's HOME plus the given pane environment,
+# with a stand-in claude that records that it started.
+run_pane() {
+  local command
+  command=$(fm_test_launch_command "$1")
+  shift
+  mkdir -p "$CASE_DIR/pane-bin"
+  printf '#!/bin/sh\ntouch "%s"\n' "$CASE_DIR/claude-started" > "$CASE_DIR/pane-bin/claude"
+  chmod +x "$CASE_DIR/pane-bin/claude"
+  rm -f "$CASE_DIR/claude-started"
+  (
+    cd "$WT_DIR" || exit 1
+    eval "env -i PATH=\"\$CASE_DIR/pane-bin:\$PATH\" HOME=\"\$HOME_DIR/user-home\" \"\$@\" $command"
+  ) >"$CASE_DIR/pane.out" 2>&1
+}
+
+# settings_arg <launch> [NAME=value...]: run the launch in its pane (run_pane),
+# then print the one --settings value it hands claude, read as a file when it
+# is a path.
 settings_arg() {
   local command
+  run_pane "$@" || fail "the launch did not start claude in its pane: $(cat "$CASE_DIR/pane.out")"
+  assert_present "$CASE_DIR/claude-started" "the launch did not start claude in its pane"
   command=$(fm_test_launch_command "$1")
   eval "set -- $command"
   while [ "$#" -gt 0 ]; do
@@ -221,17 +242,17 @@ test_failed_fresh_spawn_removes_its_lean_settings() {
   store=$HOME_DIR/user-home
   real_tmux=$FAKEBIN_DIR/tmux.spawn
   mv "$FAKEBIN_DIR/tmux" "$real_tmux"
-  # The pane's first pre-launch export stands in for a writer that drops the
-  # registered trust entries and leaves the store unwritable, so the final
-  # trust confirmation refuses the launch after the settings file was written.
+  # The pane's first pre-launch export stands in for a writer that replaces the
+  # trust store with a directory, which no user can register trust in, so the
+  # final trust confirmation refuses the launch after the settings file was
+  # written.
   cat > "$FAKEBIN_DIR/tmux" <<SH
 #!/usr/bin/env bash
 case " \$* " in
   *" send-keys "*"export GOTMPDIR="*)
     if [ ! -e '$CASE_DIR/dropped' ]; then
-      printf '{"projects":{}}\n' > '$store/.claude.json'
-      chmod 444 '$store/.claude.json'
-      chmod 555 '$store'
+      rm -f '$store/.claude.json'
+      mkdir '$store/.claude.json'
       touch '$CASE_DIR/dropped'
     fi
     ;;
@@ -240,8 +261,6 @@ exec "$real_tmux" "\$@"
 SH
   chmod +x "$FAKEBIN_DIR/tmux"
   out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
-  chmod 755 "$store" 2>/dev/null
-  chmod 644 "$store/.claude.json" 2>/dev/null
   [ "$rc" -ne 0 ] || fail "a spawn whose trust confirmation failed reported success"$'\n'"$out"
   assert_present "$CASE_DIR/dropped" "the simulated writer never ran"
   assert_contains "$out" "could not confirm Claude workspace trust" "the spawn did not fail at the final trust confirmation"
@@ -291,6 +310,31 @@ test_pinned_config_folder_is_the_one_enumerated() {
   pass "lean settings enumerate the Claude folder the worker launches with"
 }
 
+test_pane_config_folder_is_the_one_enumerated() {
+  local out rc s other
+  make_case panecfg claude
+  other=$CASE_DIR/pane-claude
+  skill "$other/skills" pane-only
+  out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
+  expect_code 0 "$rc" "claude spawn without CLAUDE_CONFIG_DIR should succeed"$'\n'"$out"
+  s=$(settings_arg "$(launch)" CLAUDE_CONFIG_DIR="$other")
+  jq_true "$s" '.skillOverrides["pane-only"] == "off" and (.skillOverrides | has("user-extra") | not)' \
+    "lean settings did not enumerate the Claude folder the worker's pane supplies"
+  pass "lean settings enumerate the Claude folder the worker's own pane environment selects"
+}
+
+test_pane_refuses_a_malformed_allowlist_before_claude() {
+  local out rc
+  make_case panebad claude
+  out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
+  expect_code 0 "$rc" "claude spawn should succeed"$'\n'"$out"
+  printf '%s\n' 'bad entry' > "$HOME_DIR/config/crew-skill-allowlist"
+  run_pane "$(launch)" && fail "a pane with a malformed allowlist still ran the launch"
+  assert_absent "$CASE_DIR/claude-started" "a pane with a malformed allowlist still started claude"
+  assert_contains "$(cat "$CASE_DIR/pane.out")" "malformed entry 'bad entry'" "the pane refusal does not name the malformed entry"
+  pass "a lean launch refuses in its pane, before claude starts, when the allowlist became malformed"
+}
+
 test_trailer_opt_in_keeps_attribution_off_the_lean_settings() {
   local out rc s
   make_case trailers claude
@@ -323,5 +367,7 @@ test_failed_fresh_spawn_removes_its_lean_settings
 test_malformed_allowlist_refuses_before_provisioning
 test_opt_out_keeps_the_full_session
 test_pinned_config_folder_is_the_one_enumerated
+test_pane_config_folder_is_the_one_enumerated
+test_pane_refuses_a_malformed_allowlist_before_claude
 test_trailer_opt_in_keeps_attribution_off_the_lean_settings
 test_other_runtime_is_unchanged
