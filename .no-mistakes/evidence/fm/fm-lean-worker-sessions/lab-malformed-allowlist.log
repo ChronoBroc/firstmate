@@ -1,0 +1,13 @@
+$ fm-spawn.sh badship (config/crew-skill-allowlist contains "bad entry")
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: config/crew-skill-allowlist has a malformed entry 'bad entry'; expected one skill name per line using only letters, digits, _ . : and - (blank lines and # comment lines are allowed)
+rc=
+state files for badship: 0
+badship worktree/meta: ls: /tmp/fmlean.HtuQxu/home/state/badship.meta: No such file or directory
+
+$ fm-control.sh leanship relaunch (same malformed allowlist)
+claude pid before: 27989 
+error: config/crew-skill-allowlist has a malformed entry 'bad entry'; expected one skill name per line using only letters, digits, _ . : and - (blank lines and # comment lines are allowed)
+An agent process is still working in its worktree /private/tmp/fmlean.HtuQxu/treehouse/.treehouse/notes-01031d/1/notes: pid 27989 (claude).
+rc=
+claude pid after: 27989 

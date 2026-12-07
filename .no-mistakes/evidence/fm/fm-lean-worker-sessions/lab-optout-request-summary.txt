@@ -1,0 +1,8 @@
+request_bytes 61161
+tools 13 Agent,AskUserQuestion,Bash,Edit,ListAgents,Read,ReportFindings,ScheduleWakeup,Skill,ToolSearch,Workflow,DeferredToolPlaceholder,Write
+skills_listed 14 captain-hold-lifecycle,lab-extra-one,lab-extra-two,lavish,no-mistakes,lab-command,dataviz,update-config,keybindings-help,code-review,simplify,fewer-permission-prompts,loop,claude-api
+mcp_names 0 
+has_tool_Workflow True
+has_tool_AskUserQuestion True
+has_tool_EnterPlanMode False
+has_tool_Artifact False

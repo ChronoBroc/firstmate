@@ -1,0 +1,8 @@
+request_bytes 34343
+tools 8 Agent,Bash,Edit,Read,Skill,ToolSearch,DeferredToolPlaceholder,Write
+skills_listed 3 captain-hold-lifecycle,lavish,no-mistakes
+mcp_names 0 
+has_tool_Workflow False
+has_tool_AskUserQuestion False
+has_tool_EnterPlanMode False
+has_tool_Artifact False
