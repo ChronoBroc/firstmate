@@ -1729,7 +1729,7 @@ The busy hooks in the worktree's `.claude/settings.local.json` are untouched; th
 
 The default allowlist is `no-mistakes`, `lavish`, `firstmate-coding-guidelines`, and `captain-hold-lifecycle`, the skills generated briefs and worker flows invoke.
 [`bin/fm-claude-lean-lib.sh`](../bin/fm-claude-lean-lib.sh) owns that list with the reason for each entry, the removed built-in tools with the reason for each, and how the settings are built.
-Every other skill or legacy command found in the worker's Claude folder (its own skills, commands, and claude.ai synced skills) and in `.claude/skills/` or `.claude/commands/` of the worktree and every directory above it is turned off, and Claude Code's bundled skills are turned off with `disableBundledSkills`.
+Every other skill or legacy command found in the worker's Claude folder (its own skills, commands, and claude.ai synced skills) in `.claude/skills/` or `.claude/commands/` of the worktree and every directory above it up to its git root, and in the main checkout's `.claude/skills/` when the worktree has none is turned off; a command in a subdirectory, such as `.claude/commands/frontend/component.md`, is named `frontend:component`, and Claude Code's bundled skills are turned off with `disableBundledSkills`.
 A turned-off skill is gone for the worker, both from the listing and as a slash command, while its files stay readable by path.
 Plugins are turned off whole: their skills, agents, hooks, and MCP servers.
 A plugin loaded through the `CLAUDE_CODE_PLUGIN_DIRS` environment variable is not a marketplace plugin and stays loaded.
@@ -1738,11 +1738,11 @@ A plugin loaded through the `CLAUDE_CODE_PLUGIN_DIRS` environment variable is no
 ### Changing the allowlist
 
 The optional local, gitignored `config/crew-skill-allowlist` replaces the default allowlist for this home's Claude ship and scout workers.
-List one skill name per line, or a plugin id in its `name@marketplace` form to keep that plugin enabled; blank lines and lines beginning with `#` are allowed, and surrounding whitespace is trimmed.
-An entry may use only `A-Z`, `a-z`, `0-9`, `_`, `.`, `:`, `@`, and `-`; any other character refuses the launch and names the entry, before the worker's endpoint, local copy, or task record is created, and a relaunch refuses before the running worker stops.
+List one skill name per line; blank lines and lines beginning with `#` are allowed, and surrounding whitespace is trimmed.
+An entry may use only `A-Z`, `a-z`, `0-9`, `_`, `.`, `:`, and `-`; any other character refuses the launch and names the entry, before the worker's endpoint, local copy, or task record is created, and a relaunch refuses before the running worker stops.
 The file replaces the default rather than adding to it, so copy the default entries a home still wants; an empty file allows no skill.
-A bundled Claude Code skill cannot be kept through the file, because bundled skills are off as a group.
-A worker that needs a skill or tool the lean session drops must be given it here, or through the opt-out below.
+A bundled Claude Code skill or a plugin cannot be kept through the file, because bundled skills are off as a group and plugins are always off.
+A worker that needs a skill the lean session drops must be given it here; a worker that needs a removed built-in tool, a plugin, or an MCP server needs the opt-out below, which restores the full session.
 
 ### Opting out
 

@@ -14,7 +14,7 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-claude-lean)
-REMOVED_TOOLS=(AskUserQuestion Workflow ScheduleWakeup ReportFindings ListAgents CronCreate CronDelete CronList RemoteTrigger PushNotification DesignSync EnterPlanMode ExitPlanMode EnterWorktree ExitWorktree McpTaskCheck Artifact SendToProject SendToProjectContext EndConversation)
+REMOVED_TOOLS=(AskUserQuestion Workflow ScheduleWakeup ReportFindings ListAgents CronCreate CronDelete CronList RemoteTrigger PushNotification DesignSync EnterPlanMode ExitPlanMode EnterWorktree ExitWorktree McpTaskCheck Artifact ArtifactComments ArtifactData ArtifactCheck SendToProject SendToProjectContext EndConversation)
 KEPT_TOOLS=(Agent Bash Edit Read Write Skill ToolSearch Monitor TaskStop SendMessage WebFetch WebSearch LSP NotebookEdit)
 
 skill() {  # <dir> <name> [front-matter-name]
@@ -22,11 +22,13 @@ skill() {  # <dir> <name> [front-matter-name]
   printf -- '---\nname: %s\ndescription: test skill %s\n---\nbody\n' "${3:-$2}" "$2" > "$1/$2/SKILL.md"
 }
 
-# make_case <name> <harness>: a spawn home, a worktree, and a populated Claude
-# folder in the spawn's throwaway HOME. Sets CASE_DIR HOME_DIR PROJ_DIR WT_DIR
-# FAKEBIN_DIR LAUNCH_LOG CLAUDE_DIR ID.
+# make_case <name> <harness> [main-skills]: a spawn home, a worktree, and a
+# populated Claude folder in the spawn's throwaway HOME. With main-skills the
+# project skills stay uncommitted in the main checkout, so the worktree has no
+# .claude/skills of its own. Sets CASE_DIR HOME_DIR PROJ_DIR WT_DIR FAKEBIN_DIR
+# LAUNCH_LOG CLAUDE_DIR ID.
 make_case() {
-  local name=$1 harness=$2
+  local name=$1 harness=$2 layout=${3:-}
   CASE_DIR=$TMP_ROOT/$name
   HOME_DIR=$CASE_DIR/home
   PROJ_DIR=$CASE_DIR/project
@@ -40,12 +42,14 @@ make_case() {
   CLAUDE_DIR=$HOME_DIR/user-home/.claude
   populate_claude_folder "$CLAUDE_DIR"
   # Project skills are committed project content, so the worktree stays clean.
-  skill "$PROJ_DIR/.claude/skills" firstmate-coding-guidelines
-  skill "$PROJ_DIR/.claude/skills" project-only-skill
-  mkdir -p "$PROJ_DIR/.claude/commands"
+  mkdir -p "$PROJ_DIR/.claude/commands/frontend"
   printf 'a project command\n' > "$PROJ_DIR/.claude/commands/project-command.md"
+  printf 'a nested project command\n' > "$PROJ_DIR/.claude/commands/frontend/component.md"
   printf '%s\n' '{"enabledPlugins":{"project-plugin@market":true}}' > "$PROJ_DIR/.claude/settings.json"
   git -C "$PROJ_DIR" add .claude
+  skill "$PROJ_DIR/.claude/skills" firstmate-coding-guidelines
+  skill "$PROJ_DIR/.claude/skills" project-only-skill
+  [ "$layout" = main-skills ] || git -C "$PROJ_DIR" add .claude/skills
   git -C "$PROJ_DIR" commit -q -m 'project claude content'
   git -C "$PROJ_DIR" push -q origin HEAD
   git -C "$WT_DIR" merge -q --ff-only "$(git -C "$PROJ_DIR" rev-parse HEAD)"
@@ -60,6 +64,8 @@ populate_claude_folder() {  # <claude-folder>
   skill "$c/skills/synced/bucket-1" synced-extra
   mkdir -p "$c/commands" "$c/plugins"
   printf 'a user command\n' > "$c/commands/user-command.md"
+  mkdir -p "$c/commands/group"
+  printf 'a nested user command\n' > "$c/commands/group/nested-command.md"
   printf '%s\n' '{"version":2,"plugins":{"installed-plugin@market":[{"scope":"user"}],"kept-plugin@market":[{"scope":"user"}]}}' \
     > "$c/plugins/installed_plugins.json"
   printf '%s\n' '{"enabledPlugins":{"user-enabled@other":true,"already-off@other":false}}' > "$c/settings.json"
@@ -149,7 +155,7 @@ test_claude_ship_launch_is_lean_and_keeps_its_hooks() {
   jq_true "$s" '.disableBundledSkills == true' "lean settings keep bundled skills"
   jq_true "$s" '.enabledPlugins == {"installed-plugin@market":false,"kept-plugin@market":false,"user-enabled@other":false,"project-plugin@market":false,"plugin-authoring@builtin":false,"easel@builtin":false}' \
     "lean settings did not turn off exactly the worker's plugins"
-  jq_true "$s" '.skillOverrides == {"user-extra":"off","renamed-dir":"off","front-matter-name":"off","synced-extra":"off","user-command":"off","project-only-skill":"off","project-command":"off"}' \
+  jq_true "$s" '.skillOverrides == {"user-extra":"off","renamed-dir":"off","front-matter-name":"off","synced-extra":"off","user-command":"off","group:nested-command":"off","project-only-skill":"off","project-command":"off","frontend:component":"off"}' \
     "lean settings did not turn off exactly the skills outside the allowlist"
   jq_true "$(cat "$WT_DIR/.claude/settings.local.json")" \
     '.hooks.UserPromptSubmit and .hooks.Stop and .hooks.StopFailure and .hooks.SessionEnd and .hooks.PreToolUse and .hooks.PostToolUse' \
@@ -186,24 +192,71 @@ test_exclude_tools_add_to_the_lean_list() {
 test_home_allowlist_replaces_the_default() {
   local out rc s
   make_case allowlist claude
-  printf '%s\n' '# this home' 'user-extra' '  kept-plugin@market  ' '' > "$HOME_DIR/config/crew-skill-allowlist"
+  printf '%s\n' '# this home' 'user-extra' '  frontend:component  ' '' > "$HOME_DIR/config/crew-skill-allowlist"
   out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
   expect_code 0 "$rc" "claude spawn with a home allowlist should succeed"$'\n'"$out"
   s=$(settings_arg "$(launch)")
-  jq_true "$s" '(.skillOverrides | has("user-extra") | not) and .skillOverrides["no-mistakes"] == "off" and .skillOverrides.lavish == "off" and .skillOverrides["firstmate-coding-guidelines"] == "off"' \
+  jq_true "$s" '(.skillOverrides | has("user-extra") | not) and (.skillOverrides | has("frontend:component") | not) and .skillOverrides["no-mistakes"] == "off" and .skillOverrides.lavish == "off" and .skillOverrides["firstmate-coding-guidelines"] == "off"' \
     "a home allowlist did not replace the default skills"
-  jq_true "$s" '(.enabledPlugins | has("kept-plugin@market") | not) and .enabledPlugins["installed-plugin@market"] == false' \
-    "a home allowlist did not keep its named plugin enabled"
-  pass "config/crew-skill-allowlist replaces the default allowlist and can keep a plugin"
+  jq_true "$s" '.enabledPlugins["kept-plugin@market"] == false and .enabledPlugins["easel@builtin"] == false' \
+    "a home allowlist left a plugin enabled"
+  pass "config/crew-skill-allowlist replaces the default allowlist, keeps a qualified command, and leaves plugins off"
+}
+
+test_main_checkout_skills_are_turned_off() {
+  local out rc s
+  make_case mainskills claude main-skills
+  [ ! -e "$WT_DIR/.claude/skills" ] || fail "the fixture worktree should have no .claude/skills of its own"
+  out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
+  expect_code 0 "$rc" "claude spawn from a worktree without its own skills should succeed"$'\n'"$out"
+  s=$(settings_arg "$(launch)")
+  jq_true "$s" '.skillOverrides["project-only-skill"] == "off" and (.skillOverrides | has("firstmate-coding-guidelines") | not)' \
+    "lean settings did not turn off the main checkout's skills a worktree without its own loads"
+  pass "lean settings cover the main checkout's skills when the worktree has none"
+}
+
+test_failed_fresh_spawn_removes_its_lean_settings() {
+  local out rc store real_tmux
+  make_case rollback claude
+  store=$HOME_DIR/user-home
+  real_tmux=$FAKEBIN_DIR/tmux.spawn
+  mv "$FAKEBIN_DIR/tmux" "$real_tmux"
+  # The pane's first pre-launch export stands in for a writer that drops the
+  # registered trust entries and leaves the store unwritable, so the final
+  # trust confirmation refuses the launch after the settings file was written.
+  cat > "$FAKEBIN_DIR/tmux" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" send-keys "*"export GOTMPDIR="*)
+    if [ ! -e '$CASE_DIR/dropped' ]; then
+      printf '{"projects":{}}\n' > '$store/.claude.json'
+      chmod 444 '$store/.claude.json'
+      chmod 555 '$store'
+      touch '$CASE_DIR/dropped'
+    fi
+    ;;
+esac
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$FAKEBIN_DIR/tmux"
+  out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
+  chmod 755 "$store" 2>/dev/null
+  chmod 644 "$store/.claude.json" 2>/dev/null
+  [ "$rc" -ne 0 ] || fail "a spawn whose trust confirmation failed reported success"$'\n'"$out"
+  assert_present "$CASE_DIR/dropped" "the simulated writer never ran"
+  assert_contains "$out" "could not confirm Claude workspace trust" "the spawn did not fail at the final trust confirmation"
+  assert_absent "$HOME_DIR/state/$ID.meta" "the failed fresh spawn kept a task record"
+  assert_absent "$HOME_DIR/state/$ID.claude-settings.json" "the failed fresh spawn left its lean settings file"
+  pass "a failed fresh spawn removes the lean settings file it wrote"
 }
 
 test_malformed_allowlist_refuses_before_provisioning() {
   local out rc
   make_case malformed claude
-  printf '%s\n' 'no-mistakes' 'bad entry' > "$HOME_DIR/config/crew-skill-allowlist"
+  printf '%s\n' 'no-mistakes' 'easel@builtin' > "$HOME_DIR/config/crew-skill-allowlist"
   out=$(spawn "$ID" "$PROJ_DIR" --mode no-mistakes --yolo off); rc=$?
   [ "$rc" -ne 0 ] || fail "a malformed allowlist did not refuse the spawn"
-  assert_contains "$out" "config/crew-skill-allowlist has a malformed entry 'bad entry'" \
+  assert_contains "$out" "config/crew-skill-allowlist has a malformed entry 'easel@builtin'" \
     "the refusal does not name the malformed entry"
   assert_absent "$HOME_DIR/state/$ID.meta" "a refused spawn created a task record"
   [ ! -s "$LAUNCH_LOG" ] || fail "a refused spawn launched an agent"
@@ -265,6 +318,8 @@ test_claude_ship_launch_is_lean_and_keeps_its_hooks
 test_scout_launch_is_lean
 test_exclude_tools_add_to_the_lean_list
 test_home_allowlist_replaces_the_default
+test_main_checkout_skills_are_turned_off
+test_failed_fresh_spawn_removes_its_lean_settings
 test_malformed_allowlist_refuses_before_provisioning
 test_opt_out_keeps_the_full_session
 test_pinned_config_folder_is_the_one_enumerated

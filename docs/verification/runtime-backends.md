@@ -814,7 +814,8 @@ Findings that shape the contract:
 - `--strict-mcp-config` leaves the built-in `easel` plugin's MCP server connected in an interactive session; `"easel@builtin": false` in `enabledPlugins` removes it.
 - `skillOverrides` is keyed by the skill's name with no wildcard, and claude.ai synced skills take their bare directory name as that key.
 
-The token-free live guard refreshes the per-version evidence and fails naming the Claude Code version if a release stops honoring the lean flags or settings:
+The token-free live guard refreshes the per-version evidence and fails naming the Claude Code version if a release stops honoring the lean flags or settings.
+It runs `claude -p` sessions, so it checks that no MCP tool reaches the request but cannot show the interactive-only `easel` connection above:
 
 ```sh
 bin/fm-test-run.sh tests/fm-claude-lean-live.test.sh

@@ -1020,6 +1020,10 @@ fi
 if ! KEEP_AI_TRAILERS=$(fm_config_source_present "$CONFIG/keep-ai-trailers"); then
   exit 1
 fi
+# The session keys every Claude launch carries in its --settings value (see
+# launch_template's claude case below).
+CLAUDE_SESSION_KEYS='{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'
+[ "$KEEP_AI_TRAILERS" != 1 ] || CLAUDE_SESSION_KEYS='{"feedbackDrafts":"off"}'
 # Set by the forge agreement below for a forge=external ship.
 EXTERNAL_REVIEW=0
 EXTERNAL_BACKUP_REMOTE=
@@ -1810,6 +1814,7 @@ SPAWN_LANE_ADMISSION_LOCK_HELD=0
 SPAWN_SLOT_CLAIMED=0
 SPAWN_FRESH_ENDPOINT_OPENED=0
 SPAWN_FRESH_WIRING_PENDING=0
+SPAWN_LEAN_SETTINGS_PENDING=0
 SPAWN_WIRING_STARTED=0
 SPAWN_LAUNCH_BRIEF_PUBLISHED=0
 SPAWN_TASK_TMP_CREATED=0
@@ -2083,6 +2088,22 @@ spawn_abort_cleanup() {
       else
         echo "warning: another spawn of $ID holds its spawn lock; leaving its $HARNESS wiring, temp root, and staged launch file in place" >&2
       fi
+    fi
+  fi
+  # A fresh lean Claude spawn that leaves no record removes the settings file
+  # it wrote, under the per-id spawn lock as for the polytoken wiring above.
+  if [ "$status" -ne 0 ] && [ "$SPAWN_LEAN_SETTINGS_PENDING" = 1 ] &&
+    { [ "$SPAWN_LAUNCH_SENT" = 0 ] || [ "$SPAWN_ENDPOINT_CLOSED" = 1 ]; } &&
+    [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+    SPAWN_LEAN_SETTINGS_PENDING=0
+    if fm_lock_try_acquire "$SPAWN_TASK_LOCK"; then
+      if [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+        rm -f -- "$STATE_REAL/$ID.claude-settings.json" 2>/dev/null ||
+          echo "warning: could not remove $STATE_REAL/$ID.claude-settings.json after the failed spawn of $ID" >&2
+      fi
+      fm_lock_release "$SPAWN_TASK_LOCK" || true
+    else
+      echo "warning: another spawn of $ID holds its spawn lock; leaving its lean Claude settings file in place" >&2
     fi
   fi
   # A durable Herdr lease outlives the pane, unlike the process lease the
@@ -2459,6 +2480,21 @@ if [ "$RELAUNCH" -eq 1 ]; then
 fi
 ORCA_LAUNCH_ENV_ENABLED=0
 ORCA_LAUNCH_ENV_ARGS=
+# spawn_orca_launch_env_value <name>: print the value the Orca launch
+# environment snapshot assigns to <name>; non-zero when it assigns none.
+spawn_orca_launch_env_value() {
+  local name=$1 arg
+  eval "set -- $ORCA_LAUNCH_ENV_ARGS"
+  for arg in "$@"; do
+    case "$arg" in
+    "$name"=*)
+      printf '%s' "${arg#*=}"
+      return 0
+      ;;
+    esac
+  done
+  return 1
+}
 if [ "$RELAUNCH" -eq 0 ]; then
   mkdir -p "$STATE" || {
     echo "error: could not create parent state directory" >&2
@@ -6841,11 +6877,7 @@ BUSY_GEN=
     fi
     hooks_json="\"hooks\":{\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_submit\"}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}],\"PreToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_progress\"}]}],\"PostToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_board_answer\"}]}]}"
     if [ "$KIND" = secondmate ]; then
-      session_keys='"feedbackDrafts":"off",'
-      if [ "$KEEP_AI_TRAILERS" != 1 ]; then
-        session_keys='"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false},'
-      fi
-      printf '{%s%s}\n' "$session_keys" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
+      printf '%s,%s}\n' "${CLAUDE_SESSION_KEYS%\}}" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
       mkdir -p "$WT/.claude"
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
@@ -7851,31 +7883,34 @@ case "$LAUNCH" in
     # the session keys every Claude launch carries plus the lean settings.
     # Claude Code merges hooks across settings sources and keeps any key the
     # flag omits, so both files apply.
-    claude_session_keys='{"feedbackDrafts":"off"}'
-    [ "$KEEP_AI_TRAILERS" = 1 ] \
-      || claude_session_keys='{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'
-    claude_lean_json=$(fm_claude_lean_settings "$CONFIG" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$WT") || {
+    # The inventory reads the Claude folder the worker launches with: the pinned
+    # or forwarded CLAUDE_CONFIG_DIR, else the one an Orca launch environment
+    # snapshot supplies, else the default folder under the worker's HOME.
+    claude_lean_home=$HOME
+    claude_lean_root=${CLAUDE_CONFIG_DIR:-}
+    if [ "$ORCA_LAUNCH_ENV_ENABLED" = 1 ]; then
+      claude_lean_home=$(spawn_orca_launch_env_value HOME) || claude_lean_home=$HOME
+      if [ -z "$WORKER_ACCOUNT" ] && [ -z "$claude_lean_root" ]; then
+        claude_lean_root=$(spawn_orca_launch_env_value CLAUDE_CONFIG_DIR) || claude_lean_root=
+      fi
+    fi
+    claude_lean_json=$(fm_claude_lean_settings "$CONFIG" "${claude_lean_root:-$claude_lean_home/.claude}" "$WT") || {
       echo "error: could not build the lean Claude worker settings for $ID" >&2
       exit 1
     }
-    jq -cn --argjson session "$claude_session_keys" --argjson lean "$claude_lean_json" '$session + $lean' \
+    [ "$RELAUNCH" -eq 1 ] || SPAWN_LEAN_SETTINGS_PENDING=1
+    jq -cn --argjson session "$CLAUDE_SESSION_KEYS" --argjson lean "$claude_lean_json" '$session + $lean' \
       >"$STATE_REAL/$ID.claude-settings.json" || {
       echo "error: could not write $STATE_REAL/$ID.claude-settings.json" >&2
       exit 1
     }
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION__}'"
-    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
+    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$CLAUDE_SESSION_KEYS")}
   fi
   ;;
 esac
 LAUNCH=${LAUNCH//__CODEXAPPROVALFLAG__/$CODEX_APPROVAL_FLAG}
-if [ "$KEEP_AI_TRAILERS" = 1 ]; then
-  LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/}
-else
-  LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/,'"attribution":{"commit":"","pr":"","sessionUrl":false}'}
-fi
 if [ "$HARNESS" = rovo ]; then
   ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {
     echo "error: could not resolve this task's home paths for rovo's allowedExternalPaths grant" >&2

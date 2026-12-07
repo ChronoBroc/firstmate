@@ -16,8 +16,7 @@
 #                        has installed, every plugin its user or project
 #                        settings enable, and the built-in plugins listed below,
 #                        all false - removing their skills, agents, hooks and
-#                        MCP servers - unless the allowlist names the plugin id
-#                        (name@marketplace).
+#                        MCP servers.
 #   disableBundledSkills true: the skills and workflows that ship with Claude
 #                        Code leave the listing.
 #   skillOverrides       "off" for every other skill or legacy command found on
@@ -25,10 +24,14 @@
 #                        Claude folder's skills/ and commands/, its claude.ai
 #                        synced skills (skills/synced/<bucket>/<name>/), and
 #                        .claude/skills/ and .claude/commands/ in the worktree
-#                        and every directory above it. Claude Code keys the
-#                        override by skill name, which is the directory name
-#                        (or file stem for a command); a SKILL.md front-matter
-#                        name that differs is turned off too.
+#                        and every directory above it up to its git root, plus
+#                        the main checkout's .claude/skills/ when that root has
+#                        none (Claude Code loads those instead). Claude Code
+#                        keys the override by skill name, which is the directory
+#                        name, or for a command its path under commands/ without
+#                        .md and with each / as : (frontend/component.md is
+#                        frontend:component); a SKILL.md front-matter name that
+#                        differs is turned off too.
 # Claude Code has no wildcard override, so a skill source this enumeration does
 # not read stays listed: the token-free live guard in
 # tests/fm-claude-lean-live.test.sh is what notices one.
@@ -92,15 +95,14 @@ FM_CLAUDE_LEAN_REMOVED_TOOLS='AskUserQuestion,Workflow,ScheduleWakeup,ReportFind
 FM_CLAUDE_LEAN_OFF_BUILTIN_PLUGINS='plugin-authoring@builtin
 easel@builtin'
 
+declare -F fm_config_source_present >/dev/null \
+  || . "$(dirname "${BASH_SOURCE[0]}")/fm-config-inherit-lib.sh"
+
 # fm_claude_lean_enabled <config-dir>: succeed when this home launches lean
 # Claude workers, which is every home without config/keep-full-claude-workers.
 fm_claude_lean_enabled() {
   local present
-  present=$(perl -MErrno=ENOENT -e '
-    if (lstat $ARGV[0]) { print 1 }
-    elsif ($! == ENOENT) { print 0 }
-    else { die "error: cannot inspect config/keep-full-claude-workers: $!\n" }
-  ' -- "$1/keep-full-claude-workers") || return 2
+  present=$(fm_config_source_present "$1/keep-full-claude-workers") || return 2
   [ "$present" = 0 ]
 }
 
@@ -110,11 +112,7 @@ fm_claude_lean_enabled() {
 # file or an entry is invalid.
 fm_claude_lean_allowlist() {
   local file=$1/crew-skill-allowlist line out='' present
-  present=$(perl -MErrno=ENOENT -e '
-    if (lstat $ARGV[0]) { print 1 }
-    elsif ($! == ENOENT) { print 0 }
-    else { die "error: cannot inspect config/crew-skill-allowlist: $!\n" }
-  ' -- "$file") || return 1
+  present=$(fm_config_source_present "$file") || return 1
   if [ "$present" = 0 ]; then
     printf '%s\n' "$FM_CLAUDE_LEAN_DEFAULT_SKILLS"
     return 0
@@ -129,8 +127,8 @@ fm_claude_lean_allowlist() {
     case "$line" in
     '' | '#'*) continue ;;
     esac
-    if [ -n "${line//[A-Za-z0-9_.:@-]/}" ]; then
-      echo "error: config/crew-skill-allowlist has a malformed entry '$line'; expected one skill name or plugin id (name@marketplace) per line using only letters, digits, _ . : @ and - (blank lines and # comment lines are allowed)" >&2
+    if [ -n "${line//[A-Za-z0-9_.:-]/}" ]; then
+      echo "error: config/crew-skill-allowlist has a malformed entry '$line'; expected one skill name per line using only letters, digits, _ . : and - (blank lines and # comment lines are allowed)" >&2
       return 1
     fi
     out="$out$line"$'\n'
@@ -161,16 +159,25 @@ fm_claude_lean_disallowed_tools() {
 # every skill and legacy command the enumeration above reads, one per line,
 # possibly repeated.
 _fm_claude_lean_skill_names() {
-  local root=$1 wt=$2 dir f name fm
+  local root=$1 wt=$2 dir top common f name fm
   local -a skill_dirs=("$root/skills" "$root/skills/synced/"*)
   local -a command_dirs=("$root/commands")
-  dir=$wt
+  dir=$(cd "$wt" && pwd -P) || dir=$wt
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=$dir
   while :; do
     skill_dirs+=("$dir/.claude/skills")
     command_dirs+=("$dir/.claude/commands")
-    [ "$dir" = / ] && break
-    dir=$(dirname "$dir")
+    case "$dir/" in
+    "$top"/*/) dir=$(dirname "$dir") ;;
+    *) break ;;
+    esac
   done
+  if [ ! -d "$top/.claude/skills" ] &&
+    common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    case "$common" in
+    */.git) skill_dirs+=("${common%/.git}/.claude/skills") ;;
+    esac
+  fi
   for dir in "${skill_dirs[@]}"; do
     [ -d "$dir" ] || continue
     for f in "$dir"/*/SKILL.md; do
@@ -183,11 +190,11 @@ _fm_claude_lean_skill_names() {
   done
   for dir in "${command_dirs[@]}"; do
     [ -d "$dir" ] || continue
-    for f in "$dir"/*.md; do
-      [ -f "$f" ] || continue
-      name=$(basename "$f" .md)
-      printf '%s\n' "$name"
-    done
+    while IFS= read -r f; do
+      name=${f#"$dir"/}
+      name=${name%.md}
+      printf '%s\n' "${name//\//:}"
+    done < <(find -L "$dir" -name '*.md' -type f 2>/dev/null)
   done
 }
 
@@ -222,7 +229,7 @@ fm_claude_lean_settings() {
     --arg plugins "$(_fm_claude_lean_plugin_ids "$root" "$wt")" '
     def lines: split("\n") | map(select(length > 0)) | unique;
     ($allow | lines) as $allow
-    | {enabledPlugins: (reduce ($plugins | lines | map(select(. as $p | $allow | index($p) | not)))[] as $p ({}; .[$p] = false)),
+    | {enabledPlugins: (reduce ($plugins | lines)[] as $p ({}; .[$p] = false)),
        disableBundledSkills: true,
        skillOverrides: (reduce ($skills | lines | map(select(. as $s | $allow | index($s) | not)))[] as $s ({}; .[$s] = "off"))}'
 }
