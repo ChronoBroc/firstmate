@@ -1,0 +1,4 @@
+# claude pid 3236 in primary:fm-ac-ship-tpl
+claude --dangerously-skip-permissions --add-dir /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.7ZcYVe/s
+FM_TASK_ID=ac-ship-tpl
+CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000

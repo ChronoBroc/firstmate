@@ -1,0 +1,4 @@
+# codex pid 91709 in primary:fm-ac-scout-codex
+codex --dangerously-bypass-approvals-and-sandbox --disable hooks -c notify=["bash","-c","touch '/private/var/folders/3w/
+FM_TASK_ID=ac-scout-codex
+CLAUDE_CODE_AUTO_COMPACT_WINDOW present: 0

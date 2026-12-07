@@ -1,0 +1,8 @@
+# scout worker: claude process 48426 (parent zsh 34814 <- treehouse 34164 <- lab pane fm-ac-scout-1)
+48426 claude --dangerously-skip-permissions --add-dir /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.7ZcYVe/state/operational-inbox --add-dir /private/var/folders/3w/swtxkf_x6pd1z2yd0
+# selected environment of the live claude process (ps -E):
+FM_HOME=/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.7ZcYVe
+FM_TASK_ID=ac-scout-1
+CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000
+CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
+CLAUDE_CODE_SEND_FEEDBACK=0

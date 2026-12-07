@@ -1,0 +1,5 @@
+# claude pid 77325 in primary:fm-ac-sm-1
+claude --dangerously-skip-permissions --add-dir /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.7ZcYVe/s
+FM_HOME=/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.7ZcYVe-sm
+CLAUDE_CODE_SEND_FEEDBACK=0
+CLAUDE_CODE_AUTO_COMPACT_WINDOW present: 0

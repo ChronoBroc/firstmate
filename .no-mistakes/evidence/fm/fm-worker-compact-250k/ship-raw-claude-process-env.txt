@@ -1,0 +1,4 @@
+# claude pid 59539 in primary:fm-ac-ship-raw
+claude --model sonnet --effort low
+FM_TASK_ID=ac-ship-raw
+CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000
