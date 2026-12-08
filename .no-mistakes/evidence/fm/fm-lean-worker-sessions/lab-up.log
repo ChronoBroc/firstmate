@@ -1,0 +1,15 @@
+lab: /private/tmp/fmlab.6tSaA0 (tear down with: bin/fm-live-lab.sh down /private/tmp/fmlab.6tSaA0)
+tree: 1ddde5ea8dc09b93c8f9fa42d64037670c8491cb from {run-worktree}
+spawned lab664ab42da8ae-worker harness=claude kind=ship mode=local-only yolo=on window=firstmate:fm-lab664ab42da8ae-worker worktree=/private/tmp/fmlab.6tSaA0/treehouse/.treehouse/notes-ffda54/1/notes
+gate: /private/tmp/fmlab.6tSaA0/home/data/lab664ab42da8ae-worker/gate (touch, then message the worker to resume)
+primary: claude --setting-sources project,local --model haiku --effort low --permission-mode auto
+ok primary: claude pid 49133 in /private/tmp/fmlab.6tSaA0/home
+ok probe: the primary answered LABREADY-664ab42da8ae
+ok trust: /private/tmp/fmlab.6tSaA0/home is trusted in the Claude store
+ok mirror: verified writer, check passed, captain=1 main=1
+ok host: supervision host pid 77734
+ok watcher: live watcher with a fresh beacon
+ok worker: lab664ab42da8ae-worker parked on /private/tmp/fmlab.6tSaA0/home/data/lab664ab42da8ae-worker/gate
+ok treehouse: ~/.treehouse unchanged
+ready: /private/tmp/fmlab.6tSaA0
+exit=0

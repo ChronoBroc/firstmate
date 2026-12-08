@@ -1,0 +1,23 @@
+{
+  "disableBundledSkills": true,
+  "skillOverrides_count": 45,
+  "skillOverrides_sample": {
+    "adversarial-reviewer": "off",
+    "adversarial-verify": "off",
+    "agent-dispatch-packet": "off",
+    "agent-pr-validator": "off",
+    "autonomous-finish-loop": "off",
+    "built-in-browser": "off",
+    "chrome-browser": "off",
+    "code-review": "off"
+  },
+  "enabledPlugins_count": 19,
+  "easel": false,
+  "keys": [
+    "attribution",
+    "disableBundledSkills",
+    "enabledPlugins",
+    "feedbackDrafts",
+    "skillOverrides"
+  ]
+}

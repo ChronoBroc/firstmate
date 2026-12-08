@@ -1,0 +1,10 @@
+$ cat config/crew-skill-allowlist
+# lab: keep only no-mistakes
+no-mistakes
+$ bin/fm-control.sh lab664ab42da8ae-worker relaunch --model haiku --note 'lab relaunch: stay parked on the gate'
+relaunched lab664ab42da8ae-worker harness=claude from=claude model=haiku effort=low backend=tmux endpoint=firstmate:fm-lab664ab42da8ae-worker worktree=/private/tmp/fmlab.6tSaA0/treehouse/.treehouse/notes-ffda54/1/notes
+exit=0
+## new worker claude:
+47637 claude --permission-mode auto --add-dir /private/tmp/fmlab.6tSaA0/home/state/operational-inbox --add-dir /private/tmp/fmlab.6tSaA0/home/state/lab664ab42da8ae-worker.inbox --add-dir /private/tmp/fmlab.6tSaA0/home/data/lab664ab42da8ae-worker --add-dir /private/tmp/fmlab.6tSaA0/home/.agents/skills --settings /private/tmp/fmlab.6tSaA0/home/state/lab664ab42da8ae-worker.claude-settings.json --strict-mcp-config --disallowedTools AskUserQuestion,Workflow,ScheduleWakeup,ReportFindings,ListAgents,CronCreate,CronDelete,CronList,RemoteTrigger,PushNotification,DesignSync,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,McpTaskCheck,Artifact,ArtifactComments,ArtifactData,ArtifactCheck,SendToProject,SendToProjectContext,EndConversation --append-system-pr
+## settings skillOverrides for allowlisted names:
+{"disableBundledSkills":true,"so":{"no-mistakes":null,"lavish":"off","captain-hold-lifecycle":null,"firstmate-coding-guidelines":null}}
