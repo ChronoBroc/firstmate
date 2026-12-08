@@ -659,7 +659,7 @@ test_claude_spawn_pretrusts_its_worktree_and_reaches_the_brief() {
   assert_trusted "$config/.claude.json" "$wt" \
     "the claude spawn did not pre-register trust for its worktree"
   assert_present "$launch_log" "the claude spawn sent no launch command"
-  assert_grep 'claude --dangerously-skip-permissions' "$launch_log" \
+  assert_grep "claude-settings.json' --dangerously-skip-permissions" "$launch_log" \
     "the launch command was not the claude worker launch"
   launch=$(cat "$launch_log")
   doorbell=$(claude_launch_doorbell "$launch")

@@ -520,6 +520,15 @@
 #   and its operator contract. Resolve it with bin/fm-exclude-tools-lib.sh
 #   before provisioning; __PIEXCLUDE__ and __CLAUDEEXCLUDE__ below own the Pi and
 #   Claude launch substitutions.
+# Lean Claude worker sessions:
+#   docs/configuration.md "Lean Claude worker sessions" owns the contract and
+#   bin/fm-claude-lean-lib.sh owns the allowlist, removed tools, and settings.
+#   A Claude ship or scout launch without config/keep-full-claude-workers is
+#   lean: the allowlist is validated before provisioning, and the launch carries
+#   __CLAUDESTRICTMCP__, the removed tools in __CLAUDEEXCLUDE__, and a
+#   __CLAUDECOMMAND__ that adds the lean settings for the validated allowlist
+#   and the worker's own Claude folder to its
+#   state/<task-id>.claude-settings.json as it starts.
 # Worker account pin (config/claude-account, config/codex-account,
 # config/pi-account):
 #   Opt-in. docs/configuration.md's "Worker account pin" section owns unpinned
@@ -560,9 +569,17 @@
 #     __CLAUDEADDDIRS__ quoted --add-dir flags granting exactly this task's
 #                  Firstmate channel directories (claude_add_dirs_flag below;
 #                  supplies its own trailing space, empty never used)
-#     __CLAUDESETTINGS__ the single claude --settings value: a quoted inline
-#                  JSON object for a crewmate or scout, or a quoted path to
-#                  state/<task-id>.claude-settings.json for a secondmate
+#     __CLAUDESETTINGS__ the single claude --settings value: a quoted path to
+#                  state/<task-id>.claude-settings.json for a secondmate or a
+#                  lean crewmate or scout, otherwise a quoted inline JSON object
+#     __CLAUDESTRICTMCP__ `--strict-mcp-config ` on a lean Claude ship or scout
+#                  launch, so no MCP server loads (supplies its own trailing
+#                  space, empty otherwise)
+#     __CLAUDECOMMAND__ `claude`, or on a lean Claude ship or scout launch the
+#                  quoted bin/fm-claude-lean-launch.sh call with the allowlist
+#                  validated above (comma-joined), the worktree, and the
+#                  settings file, which runs in the pane's final environment
+#                  and then execs claude with the remaining arguments
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIAPPROVE__ optional --approve on a seeded Pi/pi-signed secondmate when
@@ -572,7 +589,8 @@
 #                  config/crew-exclude-tools on Pi/pi-signed ship and scout
 #                  launches (supplies its own leading space, empty otherwise)
 #     __CLAUDEEXCLUDE__ optional `--disallowedTools '<comma-joined names>' ` from
-#                  config/crew-exclude-tools on Claude ship and scout launches
+#                  config/crew-exclude-tools and, on a lean launch, the lean
+#                  removed tools, on Claude ship and scout launches
 #                  (supplies its own trailing space, empty otherwise). Claude
 #                  Code drops a disallowed tool's schema from every request, and
 #                  a later flag always follows so the variadic option cannot
@@ -891,6 +909,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-config-inherit-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-claude-lean-lib.sh
+. "$SCRIPT_DIR/fm-claude-lean-lib.sh"
 if ! LAUNCH_ENV_ENABLED=$(fm_config_source_present "$CONFIG/launch-env-allowlist"); then
   exit 1
 fi
@@ -1007,6 +1027,10 @@ fi
 if ! KEEP_AI_TRAILERS=$(fm_config_source_present "$CONFIG/keep-ai-trailers"); then
   exit 1
 fi
+# The session keys every Claude launch carries in its --settings value (see
+# launch_template's claude case below).
+CLAUDE_SESSION_KEYS='{"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false}}'
+[ "$KEEP_AI_TRAILERS" != 1 ] || CLAUDE_SESSION_KEYS='{"feedbackDrafts":"off"}'
 # Set by the forge agreement below for a forge=external ship.
 EXTERNAL_REVIEW=0
 EXTERNAL_BACKUP_REMOTE=
@@ -1797,6 +1821,7 @@ SPAWN_LANE_ADMISSION_LOCK_HELD=0
 SPAWN_SLOT_CLAIMED=0
 SPAWN_FRESH_ENDPOINT_OPENED=0
 SPAWN_FRESH_WIRING_PENDING=0
+SPAWN_LEAN_SETTINGS_PENDING=0
 SPAWN_WIRING_STARTED=0
 SPAWN_LAUNCH_BRIEF_PUBLISHED=0
 SPAWN_TASK_TMP_CREATED=0
@@ -2070,6 +2095,22 @@ spawn_abort_cleanup() {
       else
         echo "warning: another spawn of $ID holds its spawn lock; leaving its $HARNESS wiring, temp root, and staged launch file in place" >&2
       fi
+    fi
+  fi
+  # A fresh lean Claude spawn that leaves no record removes the settings file
+  # it wrote, under the per-id spawn lock as for the polytoken wiring above.
+  if [ "$status" -ne 0 ] && [ "$SPAWN_LEAN_SETTINGS_PENDING" = 1 ] &&
+    { [ "$SPAWN_LAUNCH_SENT" = 0 ] || [ "$SPAWN_ENDPOINT_CLOSED" = 1 ]; } &&
+    [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+    SPAWN_LEAN_SETTINGS_PENDING=0
+    if fm_lock_try_acquire "$SPAWN_TASK_LOCK"; then
+      if [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+        rm -f -- "$STATE_REAL/$ID.claude-settings.json" 2>/dev/null ||
+          echo "warning: could not remove $STATE_REAL/$ID.claude-settings.json after the failed spawn of $ID" >&2
+      fi
+      fm_lock_release "$SPAWN_TASK_LOCK" || true
+    else
+      echo "warning: another spawn of $ID holds its spawn lock; leaving its lean Claude settings file in place" >&2
     fi
   fi
   # A durable Herdr lease outlives the pane, unlike the process lease the
@@ -3070,9 +3111,9 @@ launch_template() {
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
   claude)
-    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
+    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 __CLAUDECOMMAND__ __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
-      printf '%s' '__CLAUDEEXCLUDE__'
+      printf '%s' '__CLAUDESTRICTMCP____CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
     fi
     # Claude Code strips invisible characters, U+2063 included, from the
@@ -3514,6 +3555,19 @@ fi
 EXCLUDE_TOOLS=
 if [ "$KIND" != secondmate ]; then
   EXCLUDE_TOOLS=$(fm_exclude_tools_check "$HARNESS" "$RAW_LAUNCH" "$CONFIG") || exit 1
+fi
+# Lean Claude worker sessions (header above): a malformed allowlist refuses
+# here, before worker provisioning. T3 Code starts Claude without this launch
+# command, so it is not lean.
+CLAUDE_LEAN=0
+CLAUDE_LEAN_ALLOW=
+if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" -eq 0 ] && [ "$BACKEND" != t3code ]; then
+  if fm_claude_lean_enabled "$CONFIG"; then
+    CLAUDE_LEAN=1
+    CLAUDE_LEAN_ALLOW=$(fm_claude_lean_allowlist "$CONFIG") || exit 1
+  elif [ "$?" -ne 1 ]; then
+    exit 1
+  fi
 fi
 
 case "$HARNESS" in
@@ -6816,11 +6870,7 @@ BUSY_GEN=
     fi
     hooks_json="\"hooks\":{\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_submit\"}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}],\"PreToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_progress\"}]}],\"PostToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_board_answer\"}]}]}"
     if [ "$KIND" = secondmate ]; then
-      session_keys='"feedbackDrafts":"off",'
-      if [ "$KEEP_AI_TRAILERS" != 1 ]; then
-        session_keys='"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false},'
-      fi
-      printf '{%s%s}\n' "$session_keys" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
+      printf '%s,%s}\n' "${CLAUDE_SESSION_KEYS%\}}" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
       mkdir -p "$WT/.claude"
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
@@ -7808,24 +7858,40 @@ fi
 LAUNCH=${LAUNCH//__PIRESUME__/$RESUME_ARGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 CLAUDE_EXCLUDE=
-[ -z "$EXCLUDE_TOOLS" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$EXCLUDE_TOOLS") "
+CLAUDE_EXCLUDE_NAMES=$EXCLUDE_TOOLS
+CLAUDE_STRICTMCP=
+CLAUDE_COMMAND=claude
+if [ "$CLAUDE_LEAN" = 1 ]; then
+  CLAUDE_EXCLUDE_NAMES=$(fm_claude_lean_disallowed_tools "$EXCLUDE_TOOLS")
+  CLAUDE_STRICTMCP='--strict-mcp-config '
+  CLAUDE_COMMAND="$(shell_quote "$FM_ROOT/bin/fm-claude-lean-launch.sh") $(shell_quote "${CLAUDE_LEAN_ALLOW//$'\n'/,}") $(shell_quote "$WT") $(shell_quote "$STATE_REAL/$ID.claude-settings.json")"
+fi
+[ -z "$CLAUDE_EXCLUDE_NAMES" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$CLAUDE_EXCLUDE_NAMES") "
 LAUNCH=${LAUNCH//__CLAUDEEXCLUDE__/$CLAUDE_EXCLUDE}
+LAUNCH=${LAUNCH//__CLAUDESTRICTMCP__/$CLAUDE_STRICTMCP}
+LAUNCH=${LAUNCH//__CLAUDECOMMAND__/$CLAUDE_COMMAND}
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
+  elif [ "$CLAUDE_LEAN" = 1 ]; then
+    # The worktree's settings.local.json keeps the busy hooks; this file holds
+    # the session keys every Claude launch carries, and
+    # bin/fm-claude-lean-launch.sh adds the lean settings in the worker's own
+    # environment as the launch starts. Claude Code merges hooks across
+    # settings sources and keeps any key the flag omits, so both files apply.
+    [ "$RELAUNCH" -eq 1 ] || SPAWN_LEAN_SETTINGS_PENDING=1
+    printf '%s\n' "$CLAUDE_SESSION_KEYS" >"$STATE_REAL/$ID.claude-settings.json" || {
+      echo "error: could not write $STATE_REAL/$ID.claude-settings.json" >&2
+      exit 1
+    }
+    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION__}'"
-    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
+    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$CLAUDE_SESSION_KEYS")}
   fi
   ;;
 esac
 LAUNCH=${LAUNCH//__CODEXAPPROVALFLAG__/$CODEX_APPROVAL_FLAG}
-if [ "$KEEP_AI_TRAILERS" = 1 ]; then
-  LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/}
-else
-  LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/,'"attribution":{"commit":"","pr":"","sessionUrl":false}'}
-fi
 if [ "$HARNESS" = rovo ]; then
   ROVOCONFIGOVERRIDE=$(rovo_config_override_flag "$EFFORT" "$DATA" "$STATE" "$ID") || {
     echo "error: could not resolve this task's home paths for rovo's allowedExternalPaths grant" >&2

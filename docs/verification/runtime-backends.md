@@ -791,6 +791,36 @@ The token-free live guard refreshes the per-version evidence and fails naming th
 bin/fm-test-run.sh tests/fm-claude-tool-exclude-live.test.sh
 ```
 
+## Lean Claude worker sessions
+
+[Lean Claude worker sessions](../configuration.md#lean-claude-worker-sessions) owns the contract; this record owns the measurement.
+Verified on 2026-12-07 with Claude Code 2.1.337 on macOS: two real Claude ship workers launched by `bin/fm-spawn.sh` on the tmux backend in an isolated lab home, on the same lab clone of this repository and the same operator Claude folder (its own skills, claude.ai synced skills, 17 installed marketplace plugins, and the `claude-artifacts` connector), one with `config/keep-full-claude-workers` and one without, each given the same read-only brief on `claude-haiku-5-5`.
+The first-request figures are the first model call's input plus cache-creation plus cache-read tokens from the session transcript; the category figures are each pane's `/context` after the brief finished.
+The lab clone's project memory file did not load in either arm, so a worker whose project memory loads carries that file on top of both figures.
+
+| Measure | Full session | Lean session |
+| --- | --- | --- |
+| First request, tokens | 45395 | 16822 |
+| Skills listed | 117 (10k tokens) | 4 (383 tokens) |
+| MCP tools | 62 (6.6k tokens) plus 1.7k of server instructions | 0 |
+| System tools | 12.8k tokens | 5.8k tokens |
+| Context after the brief | 68.6k tokens | 41.4k tokens |
+
+The lean worker invoked `/no-mistakes`, read `.agents/skills/firstmate-coding-guidelines/SKILL.md` by path, and its busy record ended `seq=3 state=idle source=claude-hook event=stop`, so the worktree's busy hooks still fire.
+
+Findings that shape the contract:
+
+- With bundled skills off, Claude Code 2.1.337 inlines the workflow-authoring guidance into the `Workflow` tool's description (5806 to 23310 bytes), so turning skills off without removing `Workflow` grows the request.
+- `--strict-mcp-config` leaves the built-in `easel` plugin's MCP server connected in an interactive session; `"easel@builtin": false` in `enabledPlugins` removes it.
+- `skillOverrides` is keyed by the skill's name with no wildcard, and claude.ai synced skills take their bare directory name as that key.
+
+The token-free live guard refreshes the per-version evidence and fails naming the Claude Code version if a release stops honoring the lean flags or settings.
+It runs `claude -p` sessions, so it checks that no MCP tool reaches the request but cannot show the interactive-only `easel` connection above:
+
+```sh
+bin/fm-test-run.sh tests/fm-claude-lean-live.test.sh
+```
+
 ## Claude worker busy progress
 
 Verified on 2026-11-12 with Claude Code 2.1.322 on macOS, a `claude -p` run in a worktree whose `.claude/settings.local.json` was written by the real `bin/fm-spawn.sh`, against a local API stub (`tests/fixtures/fm-claude-tool-call-stub.py`) that asks for one Bash tool call and then ends the turn, so no model is called.
