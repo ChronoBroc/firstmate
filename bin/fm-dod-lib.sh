@@ -684,7 +684,7 @@ EOF
       ci_green=$(fm_brief_reference no-mistakes-ci-green) || return 1
       cat <<EOF
 After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), read the PR back from the forge and confirm it is not a draft $draft_check
-Then read \`$ci_green\` and follow it to report done.
+Then read \`$ci_green\` and follow it to report done, or paused for a draft you deliberately keep.
 EOF
       ;;
     *)
