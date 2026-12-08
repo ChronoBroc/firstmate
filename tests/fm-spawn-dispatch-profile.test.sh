@@ -2799,7 +2799,8 @@ test_claude_worker_autocompact_window_reaches_ship_and_scout() {
     status=$?
     expect_code 0 "$status" "claude $kindflag spawn should succeed"$'\n'"$out"
     launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
-    assert_contains "$launch" "CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude " \
+    # The lean launcher execs claude, so its environment is claude's.
+    assert_contains "$launch" "CLAUDE_CODE_AUTO_COMPACT_WINDOW=250000 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 '$ROOT/bin/fm-claude-lean-launch.sh' " \
       "claude $kindflag launch must set the 250k auto-compact window on the claude process"
   done
   pass "Claude ship and scout launches compact at a 250k window"
