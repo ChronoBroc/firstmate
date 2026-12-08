@@ -1,0 +1,17 @@
+Each row: a disposable copy of the head code root with one reference file deleted, then bin/fm-brief.sh run from that copy.
+removed=shared-infrastructure.md kind=ship rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md
+removed=shared-infrastructure.md kind=scout rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md
+removed=ask-user-escalation.md kind=ship rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/ask-user-escalation.md
+removed=ask-user-escalation.md kind=scout rc=0 brief-written=yes stderr: 
+removed=no-mistakes-driving.md kind=ship rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/no-mistakes-driving.md
+removed=no-mistakes-driving.md kind=scout rc=0 brief-written=yes stderr: 
+removed=no-mistakes-drive-background.md kind=ship rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/no-mistakes-drive-background.md
+removed=no-mistakes-drive-background.md kind=scout rc=0 brief-written=yes stderr: 
+removed=no-mistakes-ci-green.md kind=ship rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/no-mistakes-ci-green.md
+removed=no-mistakes-ci-green.md kind=scout rc=0 brief-written=yes stderr: 
+removed=scout-completion.md kind=ship rc=0 brief-written=yes stderr: 
+removed=scout-completion.md kind=scout rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/scout-completion.md
+removed=lavish-review.md kind=ship rc=0 brief-written=yes stderr: 
+removed=lavish-review.md kind=scout rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/lavish-review.md
+removed=project-memory.md kind=ship rc=1 brief-written=no stderr: error: brief reference file is missing: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-brieftest.BRt9KG/broken/.agents/skills/crewmate-brief-moments/references/project-memory.md
+removed=project-memory.md kind=scout rc=0 brief-written=yes stderr: 

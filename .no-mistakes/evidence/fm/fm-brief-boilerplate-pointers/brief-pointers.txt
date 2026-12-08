@@ -1,0 +1,34 @@
+== Brief sizes (bytes), empty task, base ae8fbdcd vs head 962bf7bb ==
+t-ship    base= 16542 head= 10734
+t-scout   base= 10403 head=  8289
+t-direct  base= 11274 head=  9643
+
+== t-ship: reference pointers and whether each resolves ==
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/ask-user-escalation.md (     873 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md (    2001 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/project-memory.md (     486 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/no-mistakes-driving.md (    3543 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/no-mistakes-drive-background.md (     976 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/no-mistakes-ci-green.md (     669 bytes)
+-- pointer lines in brief --
+57:   At a no-mistakes ask-user gate, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/ask-user-escalation.md` and escalate exactly as it says, with the snapshot file `/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fm-brieftest.BRt9KG/home-head/data/t-ship/nm-<run>-findings.txt`.
+61:   Before you append `blocked:` about the pipeline, or when you think you need a second checkout, another slot, or the daemon touched, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md` and follow it.
+73:Edit a project's `AGENTS.md` or `CLAUDE.md` only to correct information that is factually wrong, never to add knowledge; before you edit either file, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/project-memory.md`.
+83:Before your first `no-mistakes axi run`, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/no-mistakes-driving.md` and `{run-worktree}/.agents/skills/crewmate-brief-moments/references/no-mistakes-drive-background.md` and follow both until the run ends: they say what `--intent` may carry, how to wait on a drive call, and how an ask-user finding goes to firstmate.
+86:Then read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/no-mistakes-ci-green.md` and follow it to report done, or paused for a draft you deliberately keep.
+
+== t-scout: reference pointers and whether each resolves ==
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md (    2001 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/lavish-review.md (     685 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/scout-completion.md (     759 bytes)
+-- pointer lines in brief --
+50:   Before you append `blocked:` about the pipeline, or when you think you need a second checkout, another slot, or the daemon touched, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md` and follow it.
+64:If your deliverable is a visual artifact the captain will review and iterate on, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/lavish-review.md` before you present it, and review it through Lavish as that file says.
+65:Before reporting done, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/scout-completion.md` and pass the completion gate it names; its empty-inventory attestation command is `FM_HOME='/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fm-brieftest.BRt9KG/home-head' bash '{run-worktree}/bin/fm-captain-hold.sh' complete 't-scout' --none`.
+
+== t-direct: reference pointers and whether each resolves ==
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md (    2001 bytes)
+OK  {run-worktree}/.agents/skills/crewmate-brief-moments/references/project-memory.md (     486 bytes)
+-- pointer lines in brief --
+60:   Before you append `blocked:` about the pipeline, or when you think you need a second checkout, another slot, or the daemon touched, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/shared-infrastructure.md` and follow it.
+72:Edit a project's `AGENTS.md` or `CLAUDE.md` only to correct information that is factually wrong, never to add knowledge; before you edit either file, read `{run-worktree}/.agents/skills/crewmate-brief-moments/references/project-memory.md`.

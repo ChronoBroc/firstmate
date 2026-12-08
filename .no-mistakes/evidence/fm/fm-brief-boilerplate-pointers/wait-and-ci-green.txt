@@ -1,0 +1,25 @@
+== S3: config/wait-no-turns selects the foreground drive-wait reference ==
+rc=0
+no-mistakes-drive-foreground.md
+-- without flag (t-ship) --
+no-mistakes-drive-background.md
+
+== S5: ci-green reference reachable and holds both the done and the draft paused rule ==
+# Reporting done after no-mistakes reports CI green
+
+Read this after you have read the PR back from the forge as your brief's Definition of done says.
+A draft cannot be merged, so a done report on one leaves the merge unasked.
+Once the PR is confirmed not a draft, append `done [at=<epoch>]: PR {url} checks green` and stop. You are finished.
+That CI-ready `done:` is accepted only when this copy's HEAD - your latest commit - is one the /no-mistakes run pushed, so commit nothing after the run; the check tests that commit, not merely that a branch moved.
+If you deliberately keep the PR a draft, append `paused [at=<epoch>]: {why the draft is held}` instead of done.
+
+== S5b: pr=manual DoD (no-mistakes --pr manual) ==
+rc=0
+34:   States: working, needs-decision, blocked, paused, done, failed.
+38:   needs-decision/blocked/paused/done/failed states. No step-by-step FYI progress lines;
+45:   Use `paused: {why}` - distinct from `blocked:` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
+46:   Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run or a long foreground command, append `paused [at=<epoch>]: {job and completion condition}` to the status file.
+90:2. Find the PR for your branch first (`gh-axi pr list --head <branch>`). If one exists, update its title and body with `gh-axi pr edit <number> --title '<title>' --body-file <path>`. Otherwise open it with `gh-axi pr create` from the branch the run pushed, ready for review, not a draft.
+93:Then read the PR back from the forge and confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`, where <number> is the PR number from your PR URL); if it is a draft, mark it ready with `gh-axi pr ready <number>`.
+94:A draft cannot be merged, so a done report on one leaves the merge unasked.
+97:If you deliberately keep the PR a draft, append `paused [at=<epoch>]: {why the draft is held}` instead of done.
