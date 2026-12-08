@@ -1020,6 +1020,22 @@ assert_no_grep() {
   ! grep -F -- "$1" "$2" >/dev/null || fail "$3"
 }
 
+# fm_test_brief_followed <brief> <out>: write to <out> the instructions a worker
+# reaches by following <brief>: the brief, then each crewmate-brief-moments
+# reference file the brief points at, once, in the order it names them. Fails
+# when a pointed file is missing, so an assertion can never pass on a brief
+# whose pointer leads nowhere. Prints the pointed paths on stdout.
+fm_test_brief_followed() {
+  local brief=$1 out=$2 ref refs
+  cat -- "$brief" > "$out" || return 1
+  refs=$(grep -o '/[^`'"'"' ]*/\.agents/skills/crewmate-brief-moments/references/[A-Za-z0-9-]*\.md' "$brief" | awk '!seen[$0]++') || true
+  for ref in $refs; do
+    [ -f "$ref" ] || { echo "brief reference does not resolve: $ref" >&2; return 1; }
+    cat -- "$ref" >> "$out" || return 1
+    printf '%s\n' "$ref"
+  done
+}
+
 # assert_no_regex <pattern> <file> <msg>: extended-regex must NOT match.
 # assert_*_grep are fixed-string, so an anchored pattern given to them searches
 # for a literal caret and can never match - an absence assertion written that

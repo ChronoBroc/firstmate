@@ -115,6 +115,13 @@
 # disagrees, so an adjusted brief and the recorded task metadata cannot drift
 # apart.
 # Ship briefs begin with a worktree-isolation assertion before the branch step.
+# A rule a worker needs only at one moment - the shared-infrastructure detail,
+# the ask-user escalation shape, driving and finishing a no-mistakes run, the
+# Lavish review loop, the scout completion gate, and the project-memory bound -
+# is one brief line naming that moment and a crewmate-brief-moments reference
+# file; bin/fm-dod-lib.sh's fm_brief_reference owns where those files live and
+# refuses a scaffold whose file is missing. Everything a worker needs from the
+# start, every safety prohibition, and every machine-read line stays inline.
 # Both crewmate scaffolds carry one shared rule against administering the
 # infrastructure every lane shares - the no-mistakes daemon and the worktree pool
 # their own slot came from - so ship and scout cannot drift apart. A secondmate
@@ -446,7 +453,7 @@ mkdir -p "$DATA/$ID"
 
 ASK_USER_BLOCK=
 if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-  ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
+  ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID") || exit 1
 fi
 
 shell_quote() {
@@ -654,34 +661,17 @@ EOF
 TASK_SECTION=${TASK_SECTION%$'\n'}
 
 # One shared string keeps the ship and scout infrastructure rule identical.
+# The brief keeps the two prohibitions inline, because a worker can break them
+# at any moment; the daemon diagnosis and the pool rationale it needs only
+# before reporting the pipeline blocked or asking for another checkout live in
+# the crewmate-brief-moments reference file (bin/fm-dod-lib.sh's
+# fm_brief_reference owns that location).
 # Rule 2 governs file edits, so it does not prohibit pool administration.
 # The secondmate charter deliberately omits this rule because a secondmate
 # legitimately allocates and returns slots for crewmates in its own home.
-IFS= read -r -d '' SHARED_INFRA_RULE <<'EOF' || true
-7. Never administer infrastructure that every lane shares. Two things are shared:
-   - The `no-mistakes` daemon - one instance serving every lane/home, so stopping, restarting, or
-     updating it kills other lanes' in-flight pipeline runs; only firstmate manages the daemon.
-     Before you append `blocked:` about the pipeline, run `no-mistakes daemon status` and
-     `no-mistakes axi status`. If the daemon socket refuses connections or is missing, append
-     `blocked [at=<epoch>]: {the daemon error}` and stop even when the local run record still says running or
-     fixing, because that record can be stale after the daemon exits. A run record failed with a
-     daemon error is also a real block.
-     Only after ruling out socket refusal, if the run is still running or fixing, reattach and keep
-     going. A drive-call error, timeout, slow read, or generic unreachability is NOT a daemon error:
-     the daemon accepts `respond` immediately and runs the round in the background, so a killed or
-     timed-out call was only waiting for a read while the run kept working.
-   - The worktree pool your own worktree came from, and the repository every lane's worktree
-     shares. Never create, remove, return, prune, move, or reassign a worktree or pool slot, and
-     never write into a sibling slot's directory. Rule 2 does not cover this: removing a worktree
-     is administration rather than an edit outside your directory, and it lands on lanes that are
-     running right now. The act is the rule and commands are only examples of it - `treehouse`
-     get/return/remove/prune, the equivalent operations on any other worktree provider or runtime
-     backend, and `git worktree add|remove|move|prune`. A slot that looks unused is not evidence
-     that it is free, and returning your own worktree is firstmate's job at cleanup, not yours.
-   If you genuinely need a second checkout, another slot, or the daemon touched, append
-   `blocked [at=<epoch>]: {what you need}` and stop; firstmate arranges it.
-EOF
-SHARED_INFRA_RULE=${SHARED_INFRA_RULE%$'\n'}
+SHARED_INFRA_REF=$(fm_brief_reference shared-infrastructure) || exit 1
+SHARED_INFRA_RULE="7. Never administer infrastructure that every lane shares: never stop, restart, or update the \`no-mistakes\` daemon, and never create, remove, return, prune, move, or reassign a worktree or pool slot, or write into a sibling slot's directory.
+   Before you append \`blocked:\` about the pipeline, or when you think you need a second checkout, another slot, or the daemon touched, read \`$SHARED_INFRA_REF\` and follow it."
 
 # One shared string keeps the ship and scout shell-path rule identical.
 IFS= read -r -d '' SHARED_NO_CD_RULE <<'EOF' || true
@@ -700,10 +690,12 @@ fi
 
 if [ "$KIND" = scout ]; then
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
-  LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board.'
+  LAVISH_REF=$(fm_brief_reference lavish-review) || exit 1
+  LAVISH_LINE="If your deliverable is a visual artifact the captain will review and iterate on, read \`$LAVISH_REF\` before you present it, and review it through Lavish as that file says."
 else
   LAVISH_LINE='Lavish is unavailable (lavish-axi is missing or below its supported version floor), so deliver your findings as a text report without Lavish, even for a visual deliverable.'
 fi
+SCOUT_COMPLETION_REF=$(fm_brief_reference scout-completion) || exit 1
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
 
@@ -746,11 +738,7 @@ $WAIT_BLOCK$INBOX_SECTION
 Write your findings to \`$DATA/$ID/report.md\`.
 The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
 $LAVISH_LINE
-Before reporting done, read and follow \`$FM_ROOT/.agents/skills/captain-hold-lifecycle/SKILL.md\` and pass its shared completion gate for the report and any visual review.
-Only when the reviewed inventory is empty, run \`FM_HOME=$(shell_quote "$FM_HOME") bash $(shell_quote "$FM_ROOT/bin/fm-captain-hold.sh") complete $(shell_quote "$ID") --none\`.
-This exception permits only that command, not direct metadata edits, another task, or any backlog write.
-If any captain call remains, ask firstmate to register the inventory and attest completion before you report done.
-If the command refuses, report the refusal to firstmate and stop rather than bypassing the completion gate.
+Before reporting done, read \`$SCOUT_COMPLETION_REF\` and pass the completion gate it names; its empty-inventory attestation command is \`FM_HOME=$(shell_quote "$FM_HOME") bash $(shell_quote "$FM_ROOT/bin/fm-captain-hold.sh") complete $(shell_quote "$ID") --none\`.
 When the report is complete, append \`done [at=<epoch>]: {one-line conclusion}\` to the status file and stop.
 If your findings reveal work that should ship (e.g. you reproduced a bug and the fix is clear), say so in the report; firstmate may promote this task in place, and you would then receive mode-specific ship instructions as a follow-up message.
 EOF
@@ -779,6 +767,7 @@ case "$MODE" in
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
 DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT") || exit 1
+PROJECT_MEMORY_REF=$(fm_brief_reference project-memory) || exit 1
 
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
@@ -829,8 +818,7 @@ $SHARED_NO_CD_RULE
 $WAIT_BLOCK$INBOX_SECTION
 
 # Project memory
-A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
-A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
+Edit a project's \`AGENTS.md\` or \`CLAUDE.md\` only to correct information that is factually wrong, never to add knowledge; before you edit either file, read \`$PROJECT_MEMORY_REF\`.
 
 $DOD
 EOF

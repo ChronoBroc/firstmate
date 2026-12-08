@@ -434,12 +434,17 @@ STUB
   done
 
   payload="$TMP_ROOT/promote-dod/payload-promote-dod-no-mistakes"
+  assert_grep "with the snapshot file \`$home/data/promote-dod-no-mistakes/nm-<run>-findings.txt\`" "$payload" \
+    "promoted no-mistakes worker was not pointed at its own snapshot file"
+  fm_test_brief_followed "$payload" "$payload.followed" >/dev/null \
+    || fail "promoted no-mistakes worker was pointed at a reference file that does not resolve"
+  payload="$payload.followed"
   assert_grep "ask-user findings are never yours to answer: escalate to firstmate" "$payload" \
     "promoted no-mistakes worker did not receive the ask-user escalation rule"
   assert_grep "write only the ask-user findings, verbatim and unparaphrased (id, severity, file, line, description, authority)" "$payload" \
     "promoted no-mistakes worker did not receive the ask-user-only snapshot contract"
   # shellcheck disable=SC2016  # single quotes are deliberate: the placeholders must stay literal
-  assert_grep 'needs-decision [at=<epoch>] [key=nm-<run>-<step>]: ask-user findings=<id1>,<id2>,... file='"$home/data/promote-dod-no-mistakes/nm-<run>-findings.txt" "$payload" \
+  assert_grep 'needs-decision [at=<epoch>] [key=nm-<run>-<step>]: ask-user findings=<id1>,<id2>,... file=' "$payload" \
     "promoted no-mistakes worker did not receive the structured escalation event"
   assert_grep "NEVER pass \`--yes\` (or \`-y\`)" "$payload" \
     "promoted no-mistakes worker did not receive the --yes prohibition"
@@ -644,7 +649,8 @@ test_pr_manual_brief_hands_the_pr_text_to_the_worker() {
   assert_grep 'gh-axi pr checks <number> --watch' "$brief" "the worker was not told how to wait for the PR's checks"
   assert_grep 'done [at=<epoch>]: PR {url} checks green' "$brief" "the CI-green ready report was lost"
   assert_grep 'is one the /no-mistakes run pushed' "$brief" "the named-head rule was lost"
-  assert_grep 'ask-user findings are never yours to answer' "$brief" "the ask-user escalation rule was lost"
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "the pr=manual brief points at a missing reference"
+  assert_grep 'ask-user findings are never yours to answer' "$brief.followed" "the ask-user escalation rule was lost"
   assert_no_grep 'checks-passed' "$brief" "the worker was told to wait for a return its skipped ci step never gives"
   assert_no_grep 'Pass `--skip push' "$brief" "the worker was told to skip the push the named-head rule depends on"
 
@@ -1538,33 +1544,28 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
 
   # The forge changes the contract's head and tail only: how the pipeline is
   # driven, what --intent may carry, and the two firstmate-specific rules are the
-  # same text a GitHub-forge worker receives.
-  assert_grep 'ask-user findings are never yours to answer: escalate to firstmate' "$brief" \
+  # same reference files a GitHub-forge worker is pointed at.
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "the gerrit brief points at a missing reference"
+  assert_grep 'ask-user findings are never yours to answer: escalate to firstmate' "$brief.followed" \
     "the gerrit worker lost the ask-user escalation rule"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
   FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
     || fail "a default-forge no-mistakes brief should scaffold"
   plain="$home/data/forge-dod-n1/brief.md"
-  awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
-  awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
-       emit { print }
-       emit && /hard rule violation\.$/ { exit }' "$plain" > "$TMP_ROOT/forge-dod/plain-middle"
-  [ -s "$TMP_ROOT/forge-dod/gerrit-middle" ] || fail "the gerrit brief carries no pipeline-driving section to compare"
-  # Only the two statements about a green PR differ: the ci step is skipped on
-  # this forge, so there is no checks-passed return to wait for.
-  grep -q "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
-    || fail "the default contract lost the green-PR return statement the comparison removes"
-  assert_no_grep "checks-passed" "$TMP_ROOT/forge-dod/gerrit-middle" \
-    "the gerrit worker was told to wait for a checks-passed return its skipped ci step never gives"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
-  grep -v "reports the green PR" "$TMP_ROOT/forge-dod/plain-middle" \
-    | sed 's/; once checks are green it returns `checks-passed` immediately, and if it refuses/; if it refuses/' \
-    > "$TMP_ROOT/forge-dod/plain-middle-no-pr"
-  cmp -s "$TMP_ROOT/forge-dod/gerrit-middle" "$TMP_ROOT/forge-dod/plain-middle-no-pr" \
+  grep -F 'Before your first `no-mistakes axi run`, read' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
+  # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
+  grep -F 'Before your first `no-mistakes axi run`, read' "$plain" > "$TMP_ROOT/forge-dod/plain-middle"
+  [ -s "$TMP_ROOT/forge-dod/gerrit-middle" ] || fail "the gerrit brief carries no pipeline-driving pointer to compare"
+  cmp -s "$TMP_ROOT/forge-dod/gerrit-middle" "$TMP_ROOT/forge-dod/plain-middle" \
     || fail "the forge changed the forge-independent half of the pipeline contract"
+  # The green-PR return applies only where the pipeline watches the PR's CI,
+  # which the gerrit contract skips.
+  grep -q "reports the green PR" "$brief.followed" \
+    || fail "the driving rules lost the green-PR return statement"
+  grep -q "every run your Definition of done does not tell to skip \`ci\`" "$brief.followed" \
+    || fail "the green-PR return is no longer limited to runs whose ci step runs"
   pass "forge=gerrit: no-mistakes runs with its forge steps skipped, recovers its fixes, then publishes one change"
 }
 
