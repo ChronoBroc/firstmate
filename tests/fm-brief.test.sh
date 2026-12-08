@@ -447,11 +447,13 @@ test_faster_paths_use_configured_authority_without_stacked_review() {
     "local-only brief hard-coded captain-only authority"
   assert_no_grep "Firstmate then reviews your branch diff" "$brief" \
     "local-only brief retained a personal review stacked on the selected delivery path"
-  assert_no_grep "pass \`--intent\` as only this brief's \`## Captain's intent\`" "$home/data/$id/brief.md" \
+  fm_test_brief_followed "$home/data/$id/brief.md" "$home/data/$id/followed.md" >/dev/null || fail "local-only brief points at a missing reference"
+  assert_no_grep "pass \`--intent\` as only your brief's \`## Captain's intent\`" "$home/data/$id/followed.md" \
     "local-only brief must not include the no-mistakes --intent contract"
   id="brief-direct-intent-a4"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" direct-proj --mode direct-PR >/dev/null 2>&1
-  assert_no_grep "pass \`--intent\` as only this brief's \`## Captain's intent\`" "$home/data/$id/brief.md" \
+  fm_test_brief_followed "$home/data/$id/brief.md" "$home/data/$id/followed.md" >/dev/null || fail "direct-PR brief points at a missing reference"
+  assert_no_grep "pass \`--intent\` as only your brief's \`## Captain's intent\`" "$home/data/$id/followed.md" \
     "direct-PR brief must not include the no-mistakes --intent contract"
   pass "fm-brief.sh: faster paths use configured authority without stacked review"
 }
@@ -468,12 +470,16 @@ test_pr_based_dod_requires_non_draft() {
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode "$mode" >/dev/null 2>&1
     brief="$home/data/$id/brief.md"
     assert_present "$brief" "$mode: brief was not scaffolded"
+    fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "$mode: brief points at a missing reference"
+    brief="$brief.followed"
     if [ "$mode" = local-only ]; then
       assert_no_grep "isDraft" "$brief" "$mode: a branch-only delivery must not require a non-draft PR"
       continue
     fi
+    assert_grep "confirm it is not a draft" "$brief" \
+      "$mode: done must require reading the PR back from the forge"
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
-    assert_grep 'confirm it is not a draft (`gh-axi pr view <number>` must print `draft: no`' "$brief" \
+    assert_grep '`gh-axi pr view <number>` must print `draft: no`' "$brief" \
       "$mode: done must require reading the PR back from the forge as non-draft"
     # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
     assert_grep 'mark it ready with `gh-axi pr ready <number>`' "$brief" \
@@ -494,6 +500,8 @@ test_no_mistakes_dod_wording() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "brief points at a reference file that does not resolve"
+  brief="$brief.followed"
   for spelling in 'Captain:' "Captain's words:" "Captain's ask:" "Captain's intent:" 'Captain,'; do
     assert_no_grep "$spelling" "$brief" "rendered intent contract still teaches operator-address labels"
   done
@@ -506,7 +514,7 @@ test_no_mistakes_dod_wording() {
   # shellcheck disable=SC2016  # single quotes are deliberate: the backticks must stay literal
   assert_grep '`help`' "$brief" \
     "no-mistakes DOD must render literal backticks around help"
-  assert_grep "pass \`--intent\` as only this brief's \`## Captain's intent\`" "$brief" \
+  assert_grep "pass \`--intent\` as only your brief's \`## Captain's intent\`" "$brief" \
     "no-mistakes DOD must require --intent to be the Captain's intent subsection"
   assert_grep "plus any later words the captain actually said" "$brief" \
     "no-mistakes DOD must allow later captain words in --intent"
@@ -584,7 +592,9 @@ test_no_mistakes_dod_green_detection() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
-  assert_grep "Only a drive call's return reports the green PR" "$brief" \
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "brief points at a reference file that does not resolve"
+  brief="$brief.followed"
+  assert_grep "a drive call's return reports the green PR" "$brief" \
     "no-mistakes DOD must make the drive call's return the green signal"
   assert_grep "never reports \`checks-passed\` while the ci step is still monitoring the PR for merge" "$brief" \
     "no-mistakes DOD must say axi status cannot show a green PR in merge monitoring"
@@ -592,7 +602,7 @@ test_no_mistakes_dod_green_detection() {
     "no-mistakes DOD must forbid waiting on a status poll"
   assert_grep "reattach at once by re-running \`no-mistakes axi run\` without flags" "$brief" \
     "no-mistakes DOD must reattach the drive call after a bounded return"
-  assert_grep "once checks are green it returns \`checks-passed\` immediately" "$brief" \
+  assert_grep "once checks are green, a reattached drive call returns \`checks-passed\` immediately" "$brief" \
     "no-mistakes DOD must say a reattach reports an already-green PR"
   assert_no_grep "poll \`no-mistakes axi status\` from a separate call" "$brief" \
     "no-mistakes DOD still makes a status poll the wait for the next gate or outcome"
@@ -607,6 +617,11 @@ test_ask_user_escalation_format() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
+  # The brief itself names this task's own snapshot file at the ask-user gate.
+  assert_grep "with the snapshot file \`$home/data/$id/nm-<run>-findings.txt\`" "$brief" \
+    "ship rule 6 must point the snapshot file under this task's own data directory"
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "brief points at a reference file that does not resolve"
+  brief="$brief.followed"
 
   # A no-mistakes ask-user gate must escalate its ask-user findings as one status
   # event plus one verbatim findings snapshot file, using that same shape even
@@ -618,17 +633,15 @@ test_ask_user_escalation_format() {
   assert_grep "write only the ask-user findings, verbatim and unparaphrased (id, severity, file, line, description, authority)" "$brief" \
     "ship rule 6 must limit the verbatim axi slice to ask-user findings"
   # shellcheck disable=SC2016  # single quotes are deliberate: backticks and the key/findings/file tokens must stay literal
-  assert_grep 'needs-decision [at=<epoch>] [key=nm-<run>-<step>]: ask-user findings=<id1>,<id2>,... file='"$home/data/$id/nm-<run>-findings.txt" "$brief" \
+  assert_grep 'needs-decision [at=<epoch>] [key=nm-<run>-<step>]: ask-user findings=<id1>,<id2>,... file=' "$brief" \
     "ship rule 6 must render the exact needs-decision ask-user status line"
-  assert_grep "$home/data/$id/nm-<run>-findings.txt" "$brief" \
-    "ship rule 6 must point the snapshot file under this task's own data directory"
   assert_grep "The status line only points at the file; it never restates or summarizes a finding's content." "$brief" \
     "ship rule 6 must forbid paraphrasing ask-user findings into the status line"
 
-  # The DOD's own ask-user paragraph must point back at rule 6's format
-  # (one-owner rule) rather than restating or bare-citing it.
-  assert_grep "escalate to firstmate using rule 6's ask-user format" "$brief" \
-    "no-mistakes DOD ask-user paragraph must point at rule 6's format instead of a bare citation"
+  # The driving rules' ask-user paragraph must point back at the escalation
+  # format (one-owner rule) rather than restating or bare-citing it.
+  assert_grep "escalate to firstmate using the ask-user format in \`ask-user-escalation.md\`" "$brief" \
+    "no-mistakes DOD ask-user paragraph must point at the escalation format instead of a bare citation"
   assert_no_grep "escalate to firstmate (rule 6) and stop." "$brief" \
     "no-mistakes DOD ask-user paragraph still uses the old bare rule-6 pointer"
 
@@ -663,6 +676,10 @@ test_ship_project_memory_wording() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
   brief="$home/data/$id/brief.md"
   assert_present "$brief" "brief was not scaffolded"
+  assert_grep "only to correct information that is factually wrong, never to add knowledge" "$brief" \
+    "the brief itself lost the corrections-only bound"
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "brief points at a reference file that does not resolve"
+  brief="$brief.followed"
   assert_grep "loaded into every agent session" "$brief" \
     "project-memory contract lost the per-session cost rationale"
   assert_grep "only to correct information that is factually wrong" "$brief" \
@@ -673,7 +690,7 @@ test_ship_project_memory_wording() {
     "project-memory contract still permits additions of missing knowledge"
   assert_no_grep "if this task produced durable project-intrinsic knowledge" "$brief" \
     "project-memory contract still invites additions for durable knowledge"
-  assert_grep "A correction edits only the wrong text: do not run \`$ROOT/bin/fm-ensure-agents-md.sh\`" "$brief" \
+  assert_grep "A correction edits only the wrong text: do not run \`bin/fm-ensure-agents-md.sh\` from the firstmate code root" "$brief" \
     "project-memory contract no longer forbids the ensure helper on a correction"
   pass "fm-brief.sh: ship project-memory wording bounds edits to corrections of wrong information"
 }
@@ -714,7 +731,9 @@ test_herdr_lab_contract_quotes_foreign_firstmate_path() {
   local home id brief foreign_root helper
   home="$TMP_ROOT/herdr-lab-foreign-home"
   foreign_root="$TMP_ROOT/firstmate helper's root"
-  mkdir -p "$home/data"
+  mkdir -p "$home/data" "$foreign_root/.agents/skills"
+  # A real code root carries the reference files a brief points at.
+  cp -R "$ROOT/.agents/skills/crewmate-brief-moments" "$foreign_root/.agents/skills/"
   id="brief-herdr-lab-foreign-d2"
   helper=$(printf '%s' "$foreign_root/bin/fm-herdr-lab.sh" | sed "s/'/'\\\\''/g")
   helper="'$helper'"
@@ -1128,7 +1147,9 @@ test_scout_and_secondmate_load_decision_hold_policy() {
   FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     "$ROOT/bin/fm-brief.sh" sample-investigation sample --scout >/dev/null 2>&1
   scout="$home/data/sample-investigation/brief.md"
-  assert_grep "$ROOT/.agents/skills/captain-hold-lifecycle/SKILL.md" "$scout" \
+  fm_test_brief_followed "$scout" "$scout.followed" >/dev/null || fail "scout brief points at a missing reference"
+  scout="$scout.followed"
+  assert_grep ".agents/skills/captain-hold-lifecycle/SKILL.md" "$scout" \
     "scout brief did not load the captain-call policy before done"
   assert_grep "pass its shared completion gate for the report and any visual review" "$scout" \
     "scout brief did not cross-reference visual-review completion"
@@ -1149,10 +1170,14 @@ test_scout_completion_write_exception_is_task_scoped() {
       || fail "scout completion scaffold failed"
     brief="$home/data/$id/brief.md"
     command="FM_HOME='$home' bash '$ROOT/bin/fm-captain-hold.sh' complete '$id' --none"
+    assert_grep "its empty-inventory attestation command is \`$command\`." "$brief" \
+      "scout did not receive the empty-inventory command for its own task and home"
+    fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "scout brief points at a missing reference"
+    brief="$brief.followed"
     assert_grep "except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done." "$brief" \
       "scout outside-write rule did not name its exact completion gate"
-    assert_grep "Only when the reviewed inventory is empty, run \`$command\`." "$brief" \
-      "scout did not receive the empty-inventory command for its own task and home"
+    assert_grep "Only when the reviewed inventory is empty, run the \`fm-captain-hold.sh complete <task-id> --none\` attestation command" "$brief" \
+      "scout completion gate lost its empty-inventory condition"
     assert_grep 'This exception permits only that command, not direct metadata edits, another task, or any backlog write.' "$brief" \
       "scout completion exception granted broader write authority"
     assert_grep 'If any captain call remains, ask firstmate to register the inventory and attest completion before you report done.' "$brief" \
@@ -1181,6 +1206,8 @@ test_scout_lavish_line_follows_presentation_floor() {
       "$ROOT/bin/fm-brief.sh" scout-lavish alpha --scout >/dev/null \
       || fail "$label: scout scaffold failed"
     brief="$case_dir/home/data/scout-lavish/brief.md"
+    fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "$label: scout brief points at a missing reference"
+    brief="$brief.followed"
     if [ "$expect" = hosting ]; then
       assert_grep "$hosting" "$brief" "$label: scout brief did not offer the Lavish review loop"
       assert_no_grep "$text_only" "$brief" "$label: scout brief withheld Lavish from a compatible build"
@@ -1293,6 +1320,8 @@ test_workers_wait_without_spending_turns() {
     assert_grep "natural checkpoint" "$brief" "$id: the flag dropped the natural-checkpoint inbox check"
   done
   brief="$home/data/brief-wait-ship/brief.md"
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "brief points at a reference file that does not resolve"
+  brief="$brief.followed"
   assert_grep "issue the same foreground call again" "$brief" \
     "the no-mistakes DOD must reattach with the same foreground call"
   assert_no_grep "background the drive call" "$brief" "the no-mistakes DOD still backgrounds the drive call"
@@ -1316,6 +1345,8 @@ test_wait_no_turns_absent_keeps_the_previous_brief() {
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-wait-off some-proj --mode no-mistakes >/dev/null 2>&1 \
     || fail "fm-brief.sh ship scaffold exited non-zero"
   brief="$home/data/brief-wait-off/brief.md"
+  fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "brief points at a reference file that does not resolve"
+  brief="$brief.followed"
   assert_no_grep "end your turn at once" "$brief" "an absent flag still added the waiting section"
   assert_grep "natural checkpoint" "$brief" "an absent flag dropped the unprompted inbox check"
   assert_no_grep "Do not poll or list the inbox while waiting" "$brief" "an absent flag still added the no-poll inbox line"
@@ -1663,7 +1694,7 @@ test_worker_role_scope
 # scaffold must prohibit the administrative act itself. The rule is emitted from
 # one shared string so the ship and scout copies cannot drift apart.
 test_crewmate_scaffolds_forbid_pool_administration() {
-  local home id brief mode ship_rule scout_rule
+  local home id brief mode ship_rule scout_rule scout_raw
   home="$TMP_ROOT/pool-admin-home"
   mkdir -p "$home/data"
 
@@ -1672,6 +1703,13 @@ test_crewmate_scaffolds_forbid_pool_administration() {
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" alpha --mode "$mode" >/dev/null 2>&1 \
       || fail "fm-brief.sh --mode $mode exited non-zero"
     brief="$home/data/$id/brief.md"
+    # The prohibition itself stays in the brief; the detail is behind its pointer.
+    assert_grep "create, remove, return, prune, move, or reassign a worktree or pool slot" "$brief" \
+      "$mode ship brief did not keep the pool prohibition inline"
+    assert_grep "never stop, restart, or update the \`no-mistakes\` daemon" "$brief" \
+      "$mode ship brief did not keep the daemon prohibition inline"
+    fm_test_brief_followed "$brief" "$brief.followed" >/dev/null || fail "$mode ship brief points at a missing reference"
+    brief="$brief.followed"
     assert_grep "worktree pool" "$brief" \
       "$mode ship brief did not name the shared worktree pool"
     assert_grep "create, remove, return, prune, move, or reassign" "$brief" \
@@ -1692,7 +1730,9 @@ test_crewmate_scaffolds_forbid_pool_administration() {
 
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-pool-scout alpha --scout >/dev/null 2>&1 \
     || fail "fm-brief.sh --scout exited non-zero"
-  brief="$home/data/brief-pool-scout/brief.md"
+  scout_raw="$home/data/brief-pool-scout/brief.md"
+  fm_test_brief_followed "$scout_raw" "$scout_raw.followed" >/dev/null || fail "scout brief points at a missing reference"
+  brief="$scout_raw.followed"
   assert_grep "worktree pool" "$brief" "scout brief did not name the shared worktree pool"
   # shellcheck disable=SC2016 # Literal backticks and braces must remain unexpanded.
   assert_grep 'blocked [at=<epoch>]: {what you need}' "$brief" "scout brief gave the prohibition no exit"
@@ -1701,13 +1741,13 @@ test_crewmate_scaffolds_forbid_pool_administration() {
   # across the ship and scout scaffolds so a later edit cannot fix one and miss
   # the other.
   ship_rule=$(awk '/^7\. Never administer/,/^$/' "$home/data/brief-pool-no-mistakes/brief.md")
-  scout_rule=$(awk '/^7\. Never administer/,/^$/' "$brief")
+  scout_rule=$(awk '/^7\. Never administer/,/^$/' "$scout_raw")
   [ -n "$ship_rule" ] || fail "ship brief emitted no shared-infrastructure rule to compare"
   [ "$ship_rule" = "$scout_rule" ] \
     || fail "ship and scout shared-infrastructure rules have drifted apart"
 
   ship_cd_rule=$(awk '/^8\. Never start a shell command with/,/^$/' "$home/data/brief-pool-no-mistakes/brief.md")
-  scout_cd_rule=$(awk '/^8\. Never start a shell command with/,/^$/' "$brief")
+  scout_cd_rule=$(awk '/^8\. Never start a shell command with/,/^$/' "$scout_raw")
   [ -n "$ship_cd_rule" ] || fail "ship brief emitted no leading-cd rule"
   [ "$ship_cd_rule" = "$scout_cd_rule" ] \
     || fail "scout brief leading-cd rule is missing or differs from the ship brief"
@@ -1729,6 +1769,86 @@ test_crewmate_scaffolds_forbid_pool_administration() {
     "secondmate charter must not inherit the crewmate pool-administration prohibition"
 
   pass "fm-brief.sh: every crewmate scaffold forbids administering the shared worktree pool"
+}
+
+# A rule a worker needs only at one moment is one brief line naming the moment
+# and a reference file, not inline text every request carries. The standard
+# no-mistakes ship and scout briefs must point at every such file, each pointer
+# must resolve, the moved text must be absent from the brief itself, and the
+# brief must stay within a byte budget its inline text no longer fits.
+test_moment_rules_are_pointers() {
+  local home kind id brief refs size budget
+  home="$TMP_ROOT/moments-home"
+  mkdir -p "$home/data"
+  for kind in ship scout; do
+    id="brief-moments-$kind"
+    if [ "$kind" = ship ]; then
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" alpha --mode no-mistakes >/dev/null 2>&1 \
+        || fail "$kind: scaffold failed"
+    else
+      FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" alpha --scout >/dev/null 2>&1 \
+        || fail "$kind: scaffold failed"
+    fi
+    brief="$home/data/$id/brief.md"
+    refs=$(fm_test_brief_followed "$brief" "$brief.followed") \
+      || fail "$kind: a brief pointer does not resolve to a file"
+    case "$kind" in
+      ship)
+        for name in shared-infrastructure ask-user-escalation no-mistakes-driving \
+          no-mistakes-drive-background no-mistakes-ci-green project-memory; do
+          printf '%s\n' "$refs" | grep -q "/references/$name\.md$" \
+            || fail "ship: brief does not point at the $name reference"
+        done
+        for moved in "You drive no-mistakes by responding to its gates" \
+          "If the daemon socket refuses connections or is missing" \
+          "write only the ask-user findings, verbatim and unparaphrased" \
+          "a drive call's return reports the green PR" \
+          "A draft cannot be merged, so a done report on one leaves the merge unasked." \
+          "is loaded into every agent session in that project"; do
+          assert_no_grep "$moved" "$brief" "ship: moment rule still inline: $moved"
+          assert_grep "$moved" "$brief.followed" "ship: moment rule lost from its reference: $moved"
+        done
+        budget=10000
+        ;;
+      scout)
+        for name in shared-infrastructure scout-completion; do
+          printf '%s\n' "$refs" | grep -q "/references/$name\.md$" \
+            || fail "scout: brief does not point at the $name reference"
+        done
+        for moved in "If the daemon socket refuses connections or is missing" \
+          "This exception permits only that command, not direct metadata edits, another task, or any backlog write."; do
+          assert_no_grep "$moved" "$brief" "scout: moment rule still inline: $moved"
+          assert_grep "$moved" "$brief.followed" "scout: moment rule lost from its reference: $moved"
+        done
+        budget=7400
+        ;;
+    esac
+    # Measure with the home and code-root paths shortened to one character, so
+    # the bound does not depend on where the test runs.
+    size=$(sed -e "s#$home#H#g" -e "s#$ROOT#R#g" "$brief" | wc -c | tr -d ' ')
+    [ "$size" -le "$budget" ] || fail "$kind: brief is $size bytes, above its $budget-byte budget"
+  done
+  pass "fm-brief.sh: one-moment rules are resolving one-line pointers, and the brief stays within budget"
+}
+
+# A pointer to a file that is not there would hand a worker nothing at the
+# moment it needs the rule, so the scaffold refuses instead of writing a brief.
+test_missing_moment_reference_refuses_the_scaffold() {
+  local home root
+  home="$TMP_ROOT/moments-missing-home"
+  root="$TMP_ROOT/moments-missing-root"
+  mkdir -p "$home/data" "$root"
+  cp -R "$ROOT/bin" "$root/bin"
+  mkdir -p "$root/.agents/skills"
+  cp -R "$ROOT/.agents/skills/crewmate-brief-moments" "$root/.agents/skills/"
+  rm "$root/.agents/skills/crewmate-brief-moments/references/no-mistakes-ci-green.md"
+  if FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-brief.sh" moments-missing alpha --mode no-mistakes >/dev/null 2>"$TMP_ROOT/moments-missing.err"; then
+    fail "scaffold succeeded although a reference file is missing"
+  fi
+  assert_grep "brief reference file is missing" "$TMP_ROOT/moments-missing.err" \
+    "the refusal did not name the missing reference file"
+  assert_absent "$home/data/moments-missing/brief.md" "a brief was written although a reference file is missing"
+  pass "fm-brief.sh: a missing moment reference file refuses the scaffold"
 }
 
 test_script_parses
@@ -1774,3 +1894,5 @@ test_branch_prefix_is_refused_where_it_does_not_apply
 test_branch_prefix_value_is_validated
 test_branch_prefix_command_is_shell_safe
 test_crewmate_scaffolds_forbid_pool_administration
+test_moment_rules_are_pointers
+test_missing_moment_reference_refuses_the_scaffold

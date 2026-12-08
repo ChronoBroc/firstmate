@@ -2736,6 +2736,22 @@ claude_settings_json_arg() {  # <launch>
   return 1
 }
 
+# Each directory a claude launch grants with --add-dir, one per line.
+claude_launch_add_dirs() {  # <launch>
+  local command
+  command=$(fm_test_launch_command "$1")
+  (
+    eval "set -- $command"
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --add-dir ]; then
+        printf '%s\n' "$2"
+        shift
+      fi
+      shift
+    done
+  )
+}
+
 claude_launch_brief_arg() {  # <launch>
   local command
   command=$(fm_test_launch_command "$1")
@@ -3099,12 +3115,56 @@ test_codex_permission_does_not_change_other_harnesses() {
   pass "Codex restricted mode leaves other harness launch flags unchanged"
 }
 
+# A worker reads a one-moment rule from the reference file its brief points at
+# (bin/fm-dod-lib.sh fm_brief_reference). A Claude worker can read only inside
+# its working directory and the directories the launch grants with --add-dir, so
+# every file a real spawn's launch brief points at must resolve and sit inside
+# one of those grants.
+test_claude_ship_brief_references_resolve_inside_its_grants() {
+  local rec id out status launch content ref ref_real grant granted refs grants
+  id='brief-refs-z1'
+  rec=$(make_spawn_case brief-refs claude)
+  read_case_record "$rec"
+  FM_HOME="$HOME_DIR" "$ROOT/bin/fm-brief.sh" "$id" project --mode no-mistakes >/dev/null \
+    || fail "the brief for $id should scaffold"
+  content=$(cat "$HOME_DIR/data/$id/brief.md")
+  content=${content//'{TASK}'/Reach the moment rules.}
+  content=${content//'{FIRSTMATE_SPEC}'/Exercise the spawn path.}
+  printf '%s\n' "$content" > "$HOME_DIR/data/$id/brief.md"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "a claude ship spawn on a scaffolded brief should launch"$'\n'"$out"
+  refs=$(fm_test_brief_followed "$HOME_DIR/data/$id/launch-brief.md" "$CASE_DIR/followed.md") \
+    || fail "the launch brief points at a reference file that does not resolve"
+  [ -n "$refs" ] || fail "the launch brief points at no reference file"
+  launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
+  grants=$(claude_launch_add_dirs "$launch")
+  [ -n "$grants" ] || fail "the claude launch granted no directories"
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    ref_real="$(cd "$(dirname "$ref")" && pwd -P)/$(basename "$ref")"
+    granted=0
+    while IFS= read -r grant; do
+      [ -n "$grant" ] || continue
+      case "$ref_real" in "$grant"/*) granted=1 ;; esac
+    done <<EOF
+$grants
+EOF
+    [ "$granted" -eq 1 ] || fail "the worker cannot read $ref_real: it is outside every --add-dir grant"$'\n'"$grants"
+  done <<EOF
+$refs
+EOF
+  pass "a claude ship spawn's launch brief points only at reference files inside its read grants"
+}
+
 test_codex_permission_modes
 test_codex_permission_invalid_refuses_before_mutation
 test_codex_permission_does_not_change_other_harnesses
 test_launch_preserves_inherited_git_config
 test_worker_launch_delivers_role_scope
 test_no_profile_keeps_claude_profile_defaults
+test_claude_ship_brief_references_resolve_inside_its_grants
 test_claude_launch_brief_publishes_record_doorbell
 test_claude_secondmate_launch_brief_publishes_into_its_own_home
 test_claude_spawn_refuses_when_the_brief_record_cannot_publish
