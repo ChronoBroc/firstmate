@@ -285,6 +285,9 @@ test_evidence_publication_failure_preserves_wake_for_redrain() {
   out=$(run_return "$dir" check) || fail "publication retry did not complete catch-up: $out"
   assert_contains "$out" 'catch-up wake: 1784074271' "publication retry did not re-drain the durable wake"
   assert_contains "$out" 'WAKE_ACK_REQUIRED: after handling completes' "publication retry did not return acknowledgement to the handling turn"
+  case "$out" in
+    *'recovery evidence publication failed'*) fail "successful publication retry still reported the earlier publication failure" ;;
+  esac
   [ -s "$dir/home/state/.fake-drain" ] || fail "successful evidence publication consumed the wake before handling"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "successful evidence publication acknowledged the wake before handling"
   [ ! -e "$gate" ] || fail "successful publication retry left the catch-up gate pending"

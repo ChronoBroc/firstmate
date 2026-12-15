@@ -259,14 +259,23 @@ test_unresolvable_project_hookspath_still_refuses() {
   make_repo "$repo"
   printf 'note\n' >>"$repo/README.md"
   git -C "$repo" add README.md
+  head=$(git -C "$repo" rev-parse HEAD)
   git -C "$repo" config core.hooksPath '~fm-no-such-user-6171/hooks'
   hooks="$TMP_ROOT/hooks-unresolvable"
-  "$STRIP" install "$hooks" "$repo" || fail "install should succeed with an unresolvable core.hooksPath"
-  head=$(git -C "$repo" rev-parse HEAD)
-  err=$(with_hooks_env "$hooks" git -C "$repo" commit -q -m 'fix: unresolvable hooksPath' 2>&1) &&
-    fail "a commit succeeded although the repository's hooks directory cannot be resolved"
-  assert_contains "$err" "refusing to skip its pre-commit hook" "the refusal did not name the skipped hook"
-  assert_equals 1 "$(printf '%s\n' "$err" | grep -c 'failed to expand user dir')" "git's lookup error was not shown exactly once"
+  if git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    "$STRIP" install "$hooks" "$repo" || fail "install should succeed with an unresolvable core.hooksPath"
+    err=$(with_hooks_env "$hooks" git -C "$repo" commit -q -m 'fix: unresolvable hooksPath' 2>&1) &&
+      fail "a commit succeeded although the repository's hooks directory cannot be resolved"
+    assert_contains "$err" "refusing to skip its pre-commit hook" "the refusal did not name the skipped hook"
+    assert_equals 1 "$(printf '%s\n' "$err" | grep -c 'failed to expand user dir')" "git's lookup error was not shown exactly once"
+  else
+    "$STRIP" install "$hooks" "$repo" >/dev/null 2>&1 &&
+      fail "install succeeded although git cannot read this repository's configuration"
+    err=$(git -C "$repo" commit -q -m 'fix: unresolvable hooksPath' 2>&1) &&
+      fail "a commit succeeded although git refuses this repository's core.hooksPath"
+    assert_contains "$err" "failed to expand user dir" "git's early refusal did not name the unresolvable hooks directory"
+  fi
+  git -C "$repo" config --unset core.hooksPath
   assert_equals "$head" "$(git -C "$repo" rev-parse HEAD)" "a refused commit still moved HEAD"
   pass "an unresolvable project core.hooksPath still refuses the commit"
 }
