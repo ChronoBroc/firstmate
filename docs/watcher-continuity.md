@@ -202,7 +202,7 @@ The durable wake queue preserves actionable events between a watcher close and t
 The bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding.
 So a finished, hung, or identity-mismatched claim cannot suppress that recovery ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
 
-The recovery-episode contract below owns once-per-generation announcement.
+The recovery-episode contract below owns how a generation stays announced and when it can be announced again.
 A handling successor does not re-announce the predecessor-delivered wake while its handling handoff remains open.
 It enters its poll loop immediately and keeps scanning signals, stale panes, and checks.
 An external durable append still republishes that episode as pending downtime, so the successor surfaces it whether the prior handling turn is still running or has acknowledged its rows.
@@ -232,18 +232,41 @@ In its `--claude` mode it cooperates with the auto-arm.
 ## Recovery episode acknowledgement
 
 A recovery episode is one generation of the `state/.watcher-down` marker.
-It is retired by the generation-bound acknowledgement the drain prints as `WAKE_ACK_REQUIRED`, or by the supervision host for an attended recovery close it absorbed while the queue stayed empty ([supervision-host.md](supervision-host.md#attended)).
+It is retired by the generation-bound acknowledgement the drain prints as `WAKE_ACK_REQUIRED`, or by the watcher or attended host after an [empty recovery](#recovery-routing).
 The away return brief treats a still-open handling episode as a wake in progress, not watcher downtime; an open downtime episode remains a gap.
 
 ### Announcement
 
-An unacknowledged downtime generation is announced at most once.
-The first recovery marks that generation announced, and later empty-queue arms leave it announced until durable work or interrupted handling makes recovery pending again.
+While an unacknowledged downtime generation remains announced, no arm announces or delivers it again.
+The first recovery marks that generation announced, and later empty-queue arms leave it announced until something makes recovery pending again.
+Interrupted handling does so on the same generation (see [Generation reuse](#generation-reuse)), so main can receive a further recovery for a generation it already saw.
+An announcement is also the watcher's internal claim, not a delivery: a watcher whose ordinary EXIT cleanup runs before it delivers or retires its own announcement returns it to pending ([recovery routing](#recovery-routing)), so a later arm can announce that generation again.
 A non-successor watcher start checks the durable queue and recovery marker under their locks.
 If an announced-but-unacknowledged episode has an empty queue, the arm leaves that generation announced, making repeated empty-queue arms idempotent while a long-poll source is merely alive.
 If a durable row arrived after the announcement, the arm opens a fresh pending downtime generation so buried work still resurfaces once.
 A Codex foreground checkpoint skips the announced-episode reopen transition, so an already-announced generation stays announced while the checkpoint continues its bounded supervision.
 Its ordinary arm check still announces a never-announced generation, including one made pending by a durable queue append during the checkpoint.
+
+### Recovery routing
+
+The generic downtime wake `check: rearm-resurface` names no event of its own.
+Before sending it to main, the watcher uses `fm_attended_wake_offer` in `bin/fm-wake-lib.sh`.
+For arms started by the [supervision host](supervision-host.md#attended), the host makes that same decision at close so it can grant routine rows to its engine, and repeats it before granting rows, handing the wake back to main if work arrived in between.
+Away and quiet supervision retain their own routing.
+
+The branch offer must find an empty queue (including a queue file never created) or only rows the branch may claim.
+Any main-owned row, blank record needing repair, or unsafe scan leaves the wake for main.
+Even with an eligible queue, `bin/fm-wake-drain.sh --pending-for-main` must confirm within five seconds that main has no unseen work.
+That covers what main's next drain would still present: a status event its captain-facing status outcome backstop would show, an open decision not yet presented, an unprocessed captain outcome where main's `BRANCH OUTCOMES` section handles outcomes, and a settled or unverifiable wait (`pending_for_main` in `bin/fm-wake-drain.sh` owns the query).
+An already presented decision or divergence alone does not wake main again.
+An unreadable source, query failure or timeout leaves the wake for main.
+
+Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
+For an empty recovery it takes handling only for the exact announcement it checked; if taking or retiring that handling fails, it hands the episode back as announced downtime and wakes main instead.
+A watcher that exits without delivering the wake or retiring the episode, including one that announced it during the exit or kept routine rows off main, returns that exact announcement to pending in the same bounded close publication that releases its singleton, so the next arm or checkpoint routes it again.
+If that publication cannot take the marker lock, the singleton stays as stale lock evidence; reclaiming it republishes downtime without reopening an announced episode, and the reclaiming watcher recovers only an episode its own arm check announces.
+Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
+A later outage that reuses the generation and restores downtime therefore survives.
 
 ### Generation reuse
 
@@ -251,7 +274,7 @@ An ordinary watcher close attempts to publish downtime, and every durable queue 
 A watcher closing to resurface the recovery it found at its start preserves the existing marker instead, while a handling successor resurfacing a later row publishes downtime like any close.
 If EXIT cleanup cannot acquire the downtime-marker lock within its bound, it retains the stale singleton for the next arm to publish the missing downtime before clearing that lock (see [Grace, beacon, and stop signals](#grace-beacon-and-stop-signals)).
 A downtime republication of a pending episode reuses its generation.
-A watcher close leaves an announced downtime episode announced, while a successful durable append opens a fresh pending generation so a live watcher can recover the new work.
+A watcher close leaves an announced downtime episode announced unless that watcher announced it and neither delivered nor retired it ([recovery routing](#recovery-routing)), while a successful durable append opens a fresh pending generation so a live watcher can recover the new work.
 An announced handling episode becomes pending downtime on the same generation because its handling turn may have been interrupted.
 That handling republication gives a successor exactly one recovery presentation without orphaning the acknowledgement already printed for that generation.
 A watcher stopped so an arm can take its cycle over (`bin/fm-watch-arm.sh --take-over`) publishes downtime like any close, but the taking arm restores an acknowledged episode that stop reopened only when the taken-over arm's cycle-ledger row for that exact arm and watcher records the watcher ending by the take-over's TERM and no wake was appended in between.
@@ -270,7 +293,7 @@ It is a non-fatal result that names its own remedy: re-drain, then acknowledge t
 
 The acknowledgement retires the marker only when no rows remain after sequence-bound consumption.
 A concurrently appended wake has a higher sequence, remains queued, and keeps the episode pending for presentation.
-Consequently, a watcher close during handling republishes the same generation as pending, and the next park announces one recovery close even when no queue row remains, while the outstanding generation-bound acknowledgement stays valid. That close forces a handling turn unless an attended supervision host absorbs it: with no row queued and nothing main has not yet seen, the host runs neither main nor its engine and retires the handling episode itself ([supervision-host.md](supervision-host.md#attended)).
+A watcher close during handling republishes the same generation as pending, leaving the outstanding generation-bound acknowledgement valid while the next park applies [recovery routing](#recovery-routing).
 An acknowledged episode does not freeze the generation, because the next downtime after it opens an episode of its own.
 
 ## Per-actor acknowledgement
@@ -501,7 +524,7 @@ They also prove that a legacy or handoff-phase watcher marker from an absent rep
 - Generation-bound acknowledgement.
 - A persistent live successor after recovery.
 - An idle live Lavish source that stays quiet until its real result wakes promptly.
-- An append that reopens an announced empty recovery.
+- An append that wakes a live watcher after an empty recovery retires.
 - An external append beside a handling successor's inherited rows that surfaces both before and after the prior handling turn acknowledges its rows, including after a lost or malformed sequence counter and when the new row repeats an acknowledged inherited row byte for byte.
 - A watcher close inside the handling window that must leave the printed acknowledgement valid.
 - A re-arm whose recovery cycle is slowed after confirmation and must still surface rather than read as a watcher that stayed live.
@@ -515,7 +538,7 @@ They also prove that a legacy or handoff-phase watcher marker from an absent rep
 
 `tests/fm-watch-recovery-loop.test.sh` covers:
 
-- The once-per-generation announcement bound with the real Pi extension against a refused handling handshake.
+- The announced-generation bound with the real Pi extension against a refused handling handshake.
 - A handling successor that must surface a real crew event instead of going blind.
 - A handling successor that resurfaces a row appended between its predecessor's close and its own startup handoff.
 

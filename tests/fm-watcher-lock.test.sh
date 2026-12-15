@@ -345,6 +345,7 @@ SH
       sleep 0.1
       i=$((i + 1))
     done
+    printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
     [ -e "$dir/old.paused" ] \
       || fail "old watcher never reached its lock-free poll sleep: $(cat "$old_out")"
   fi
@@ -1732,6 +1733,7 @@ test_watch_restart_rejects_reused_pid() {
   printf '%s\n' "$live" > "$state/.watch.lock/pid"
   printf '%s\n' "$dir" > "$state/.watch.lock/fm-home"
   printf '%s\n' "$WATCH" > "$state/.watch.lock/watcher-path"
+  printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
   printf '%s\n' "stale watcher identity" > "$state/.watch.lock/pid-identity"
   PATH="$fakebin:$PATH" FM_HOME="$dir" FM_POLL=5 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH_ARM" --restart > "$out" &
   pid=$!
@@ -2093,6 +2095,9 @@ test_arm_starts_and_self_heals() {
       printf '%s\n' "$WATCH" > "$state/.watch.lock/watcher-path"
       printf '%s\n' "dead watcher identity" > "$state/.watch.lock/pid-identity"
       touch "$state/.last-watcher-beat"
+    fi
+    if [ "$row" = dead-pid ]; then
+      printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
     fi
     PATH="$fakebin:$PATH" FM_HOME="$dir" FM_POLL=5 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH_ARM" > "$armout" &
     armpid=$!
