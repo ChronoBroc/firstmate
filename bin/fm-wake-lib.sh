@@ -1106,7 +1106,7 @@ _fm_wake_append_recovery_restore_locked() {
 }
 
 _fm_recovery_marker_begin_handling() {
-  local marker=$1 expected_generation=${2:-} lock line generation
+  local marker=$1 expected_generation=${2:-} expected_token=${3:-} lock line generation
   lock="${marker}.lock"
   fm_lock_acquire_wait "$lock" || return 1
   if ! fm_recovery_marker_read "$marker"; then
@@ -1115,7 +1115,8 @@ _fm_recovery_marker_begin_handling() {
   fi
   line=$FM_RECOVERY_MARKER_TOKEN
   generation=${line##*:}
-  if [ -n "$expected_generation" ] && [ "$generation" != "$expected_generation" ]; then
+  if { [ -n "$expected_generation" ] && [ "$generation" != "$expected_generation" ]; } \
+    || { [ -n "$expected_token" ] && [ "$line" != "$expected_token" ]; }; then
     fm_lock_release "$lock"
     return 3
   fi
@@ -1217,14 +1218,29 @@ _fm_recovery_marker_ack() {
   fm_lock_release "$lock"
 }
 
+# Print the attended offer for the consumer. Return 1 for main, 2 on
+# dispatch failure. Only the drain's explicit "nothing pending" releases a
+# recovery to the branch or to a watcher with no branch consumer.
+fm_attended_wake_offer() {  # <first-reason-line>
+  local offer rc=0
+  offer=$(printf '%s\n' "$1" | FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    node "$FM_WAKE_LIB_DIR/fm-branch-dispatch.mjs" offer 2>/dev/null) || return 2
+  printf '%s\n' "$offer"
+  [ "$(printf '%s\n' "$offer" | sed -n 's/^eligible=//p')" = 1 ] || return 1
+  [ "$(printf '%s\n' "$offer" | sed -n 's/^recovery=//p')" = 1 ] || return 0
+  _fm_wake_require_timeout || return 2
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    fm_run_timed 5 "$FM_WAKE_LIB_DIR/fm-wake-drain.sh" --pending-for-main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
+}
+
 # Retire one recovery generation's handling episode only while the durable
 # queue is empty, read under the queue and marker locks so no row appended
 # meanwhile is left unannounced: a non-empty queue leaves the marker untouched,
 # and so does a marker back at downtime, even of the same generation, because
 # a watcher that stopped since then reuses its handling generation for that
 # outage (bin/fm-watch.sh cleanup) and the next park must still announce it.
-# The supervision host uses it for a recovery close it absorbed with nothing to
-# hand anyone (bin/fm-supervision-host.sh); every other retirement is main's or
+# The watcher and host use it for empty recoveries. Other retirement is main's or
 # the branch's sequence-bound drain acknowledgement. Returns 0 retired or
 # already retired, 3 when the marker no longer reads this generation's
 # handling episode.
@@ -1513,7 +1529,7 @@ fm_recovery_marker_handling_settled() {
 }
 
 fm_recovery_marker_begin_handling() {
-  _fm_recovery_marker_begin_handling "$1" "${2:-}"
+  _fm_recovery_marker_begin_handling "$1" "${2:-}" "${3:-}"
 }
 
 fm_recovery_marker_arm_check() {

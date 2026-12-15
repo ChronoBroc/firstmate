@@ -372,6 +372,7 @@ test_attached_arm_hands_a_stalled_holder_to_its_replacement() {
   # The owner's retry: a fresh arm reaches the watcher's eviction path, and the
   # replacement surfaces an ordinary wake instead of the refusal that used to
   # end in the auto-arm FAILED notice.
+  printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
   PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_ARM_CONFIRM_TIMEOUT=10 FM_GUARD_GRACE=5 FM_WATCHER_STALL_BOUND=12 "$WATCH_ARM" > "$rearmout" 2>&1 &
@@ -463,10 +464,11 @@ test_rearm_resurfaces_durable_queue_and_remote_open_decision() {
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/recovery-successor-arm.out"
   is_live_non_zombie "$ARM_PID" || fail "recovery successor did not stay live after the drain"
 
-  # A later down interval can have no new queue rows at all. The unchanged
-  # remote decision must still trigger a recovery wake and be folded again.
+  # A new decision during downtime must also surface the earlier open one.
   kill "$ARM_PID" 2>/dev/null || true
   wait "$ARM_PID" 2>/dev/null || true
+  printf 'needs-decision [key=second]: new decision\n' >> "$state/ios.status"
+  status_signature "$state/ios.status" > "$state/.seen-ios_status"
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/decision-only-arm.out"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "decision-only re-arm did not surface the open decision"
   decision_recovery_arm=$ARM_PID
@@ -489,6 +491,8 @@ test_rearm_resurfaces_durable_queue_and_remote_open_decision() {
 
   kill -TERM "$decision_successor" 2>/dev/null || fail "could not interrupt decision handling successor"
   wait "$decision_successor" 2>/dev/null || true
+  printf 'needs-decision [key=third]: another decision\n' >> "$state/ios.status"
+  status_signature "$state/ios.status" > "$state/.seen-ios_status"
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/interrupted-decision-arm.out"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "interrupted decision handling was not recovered on successor re-arm"
   grep -F 'check: rearm-resurface' "$dir/interrupted-decision-arm.out" >/dev/null \
@@ -591,6 +595,7 @@ test_marker_publish_failure_retains_recovery_evidence() {
   ! is_live_non_zombie "$watcher_pid" \
     || fail "marker-failure fixture watcher remained live"
 
+  printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
   rmdir "$state/.watcher-down"
   armout="$dir/recovery-arm.out"
   start_rearm_arm "$home" "$state" "$fakebin" "$armout"
@@ -739,6 +744,7 @@ test_malformed_marker_is_quarantined_once() {
   state="$dir/state"
   fakebin="$dir/fakebin"
   mkdir -p "$home/data" "$state/.watcher-down"
+  printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
   printf 'foreign state\n' > "$state/.watcher-down/payload"
 
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/recovery-arm.out"
@@ -801,6 +807,7 @@ test_restart_preserves_recovery_across_reused_pid_lock() {
   printf '%s\n' "$home" > "$owner/fm-home"
   printf '%s\n' "$WATCH" > "$owner/watcher-path"
   printf '%s\n' 'reused-pid-does-not-match' > "$owner/pid-identity"
+  printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
   ln -s "$owner" "$state/.watch.lock"
 
   start_rearm_arm "$home" "$state" "$fakebin" "$armout"
@@ -840,14 +847,13 @@ test_markerless_legacy_queue_is_recovered_on_arm() {
 }
 
 test_idle_lavish_source_stays_quiet_until_result() {
-  local dir home state fakebin source trigger first_out idle_out i
+  local dir home state fakebin source trigger idle_out i
   dir=$(make_case idle-lavish-source)
   home="$dir/home"
   state="$dir/state"
   fakebin="$dir/fakebin"
   source="$dir/lavish-source.sh"
   trigger="$dir/result-ready"
-  first_out="$dir/first-arm.out"
   idle_out="$dir/idle-arm.out"
   mkdir -p "$home/data"
   cat > "$source" <<'SH'
@@ -878,14 +884,6 @@ SH
     "$ROOT/bin/fm-procevent.sh" reconcile >/dev/null \
     || fail "could not start the Lavish fixture source"
   printf 'pending:downtime:idle-lavish.1.fixture\n' > "$state/.watcher-down"
-
-  FM_ROOT_OVERRIDE="$ROOT" start_rearm_arm "$home" "$state" "$fakebin" "$first_out"
-  wait_for_exit "$ARM_PID" 80 || fail "the first recovery arm did not surface"
-  grep -F 'check: rearm-resurface' "$first_out" >/dev/null \
-    || fail "the pending recovery generation did not get its first announcement"
-  [ ! -s "$state/.wake-queue" ] \
-    || fail "the idle Lavish source produced a wake before any result"
-
   FM_ROOT_OVERRIDE="$ROOT" start_rearm_arm "$home" "$state" "$fakebin" "$idle_out"
   i=0
   while [ "$i" -lt 30 ] && is_live_non_zombie "$ARM_PID"; do
@@ -912,27 +910,22 @@ SH
   pass "watch-arm: an idle Lavish source stays quiet and its real result wakes promptly"
 }
 
-test_append_wakes_live_announced_watcher() {
-  local dir home state fakebin first_out idle_out
+test_append_wakes_live_watcher_after_idle_recovery() {
+  local dir home state fakebin idle_out i
   dir=$(make_case append-after-empty-recovery)
   home="$dir/home"
   state="$dir/state"
   fakebin="$dir/fakebin"
-  first_out="$dir/first-arm.out"
   idle_out="$dir/idle-arm.out"
   mkdir -p "$home/data"
   printf 'pending:downtime:append-after-empty.fixture\n' > "$state/.watcher-down"
-
-  start_rearm_arm "$home" "$state" "$fakebin" "$first_out"
-  wait_for_exit "$ARM_PID" 80 || fail "the initial empty recovery did not surface"
-  grep -F 'check: rearm-resurface' "$first_out" >/dev/null \
-    || fail "the initial empty recovery was not announced"
-  [ ! -s "$state/.wake-queue" ] \
-    || fail "the empty recovery unexpectedly queued durable work"
-
   start_rearm_arm "$home" "$state" "$fakebin" "$idle_out"
-  is_live_non_zombie "$ARM_PID" \
-    || fail "the announced empty recovery did not leave a live watcher"
+  for ((i=0; i<200; i++)); do
+    grep -qx 'acked:handling:append-after-empty.fixture' "$state/.watcher-down" && break
+    sleep 0.05
+  done
+  [ "$i" -lt 200 ] || fail "empty recovery did not retire: $(cat "$idle_out" "$state/.watcher-down")"
+  is_live_non_zombie "$ARM_PID" || fail "empty recovery did not leave a live watcher"
   append_wake "$state" check inbox:fixture 'check: captain inbox note fixture' \
     || fail "the generic producer could not append its wake"
   wait_for_exit "$ARM_PID" 80 \
@@ -941,7 +934,7 @@ test_append_wakes_live_announced_watcher() {
     || fail "the appended wake did not reopen recovery: $(cat "$idle_out")"
   grep "$(printf '\tcheck\tinbox:fixture\t')" "$state/.wake-queue" >/dev/null \
     || fail "the appended wake was not durable when recovery surfaced"
-  pass "watch-arm: appending work reopens an announced empty recovery"
+  pass "watch-arm: appending work after idle recovery wakes the live watcher"
 }
 
 test_append_wakes_handling_successor() {
@@ -990,10 +983,12 @@ test_append_wakes_handling_successor() {
     datebin="$dir/datebin"
     mkdir -p "$datebin"
     real_date=$(command -v date)
+    local inherited_epoch
+    inherited_epoch=${inherited_row%%$'\t'*}
     cat > "$datebin/date" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = +%s ]; then
-  printf '%s\n' "${inherited_row%%$'\t'*}"
+  printf '%s\n' "$inherited_epoch"
 else
   exec "$real_date" "\$@"
 fi
@@ -1443,6 +1438,7 @@ test_take_over_preserves_downtime_from_watcher_self_exit() {
   ! grep -q "^$watcher	" "$state/.watch-deliveries.log" 2>/dev/null \
     || fail "self-exit unexpectedly delivered a wake"
   case "$(cat "$state/.watcher-down")" in pending:downtime:*) ;; *) fail "self-exit did not publish downtime" ;; esac
+  printf 'blocked [key=outage]: unseen work during downtime\n' > "$state/outage.status"
   rm -f "$dir/fail-tick"
   touch "$dir/release"
   i=0
@@ -1986,7 +1982,7 @@ test_recovery_consumption_serializes_queue_publication
 test_restart_preserves_recovery_across_reused_pid_lock
 test_markerless_legacy_queue_is_recovered_on_arm
 test_idle_lavish_source_stays_quiet_until_result
-test_append_wakes_live_announced_watcher
+test_append_wakes_live_watcher_after_idle_recovery
 test_handling_window_close_keeps_the_acknowledgement_valid
 test_moved_generation_acknowledgement_is_self_healing
 test_downtime_marker_does_not_follow_symlink

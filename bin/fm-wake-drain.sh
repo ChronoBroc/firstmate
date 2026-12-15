@@ -968,8 +968,8 @@ EOF
 # with the query. Moves no queue
 # row, cursor, or receipt. Main only. Prints nothing; exits 0 when something
 # waits, 1 when nothing does, and 2 when a source cannot be read, which callers
-# treat as something waiting. The supervision host asks it before keeping a
-# recovery close off main (bin/fm-supervision-host.sh).
+# treat as something waiting. The watcher and host share this check through
+# fm_attended_wake_offer in bin/fm-wake-lib.sh.
 pending_for_main() {
   local snapshot backstop rows jq_rc config path rc _FM_STATUS_READS_STRICT=1
   snapshot=$(status_presentation_snapshot "$STATE") || return 2

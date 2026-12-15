@@ -630,13 +630,13 @@ export interface BranchOfferVerdict {
 // branch-eligible and the trigger class no longer forces anything to main
 // (scopeForUnreadWake owns the per-row rule).
 //
-// One check close is judged by its rows instead, and only by the attended
-// supervision host off Pi: the watcher's generic downtime recovery
+// One check close is judged by its rows instead, through the attended
+// offer CLI used by the watcher and host: the watcher's generic downtime recovery
 // (RECOVERY_RESURFACE_REASON). It names no event of its own; it only says the
-// queue may hold rows no watcher announced. So the host may take it when the
+// queue may hold rows no watcher announced. So it can stay off main when the
 // queue is empty (a state directory holding no queue file yet included) or
 // every queued row is one the branch may claim, and it stays main's whenever
-// any queued row is main's or the queue cannot be read. The host still asks
+// any queued row is main's or the queue cannot be read. The shared offer still asks
 // main's drain owner whether anything main has not yet seen waits
 // (bin/fm-wake-drain.sh --pending-for-main) before keeping it.
 function queueNotYetCreated(state: string): boolean {

@@ -246,7 +246,6 @@ PARK_LIMIT=$(numeric_or "${FM_SUPERVISION_HOST_PARK_LIMIT:-}" "$PARK_SECONDS")
 TURN_TIMEOUT=$(numeric_or "${FM_SUPERVISION_HOST_TURN_TIMEOUT:-}" 1200)
 ROTATE_TURNS=$(numeric_or "${FM_SUPERVISION_HOST_ROTATE_TURNS:-}" 20)
 READY_TIMEOUT=$(numeric_or "${FM_SUPERVISION_HOST_READY_TIMEOUT:-}" 25)
-PENDING_TIMEOUT=5
 POLL=$(numeric_or "${FM_SUPERVISION_HOST_POLL:-}" 1)
 WARM_COMPACT_TICK=$(numeric_or "${FM_WARM_COMPACT_TICK:-}" 60)
 COOLDOWN=$FM_SUPERVISION_HOST_COOLDOWN
@@ -502,6 +501,7 @@ host_still_owner() {
 
 start_arm() {  # <predecessor-arm-pid or empty> [--restart]; sets the started pid/output
   local predecessor=$1 out pid
+  local -x FM_WATCH_HOST_CONSUMER=1
   shift
   out=$(mktemp "$STATE/.supervision-host-arm.XXXXXX") || return 1
   # An arm left for main outlives this host, and Claude tears the hook's
@@ -1226,24 +1226,16 @@ attended_acceptor() {  # <first-reason-line>
     ATTENDED_WHY="the main session could not be identified"
   elif health_cooling; then
     ATTENDED_WHY="the supervision session is cooling down after engine errors"
-  elif ! offer=$(printf '%s\n' "$1" | node "$SCRIPT_DIR/fm-branch-dispatch.mjs" offer 2>/dev/null); then
+  elif offer=$(fm_attended_wake_offer "$1"); then
+    ATTENDED_OFFER=$offer
+    return 0
+  elif [ "$?" -eq 2 ]; then
     ATTENDED_WHY="branch eligibility could not be computed"
-  elif [ "$(printf '%s\n' "$offer" | sed -n 's/^eligible=//p')" != 1 ]; then
-    ATTENDED_WHY="main-only"
-  elif [ "$(printf '%s\n' "$offer" | sed -n 's/^recovery=//p')" = 1 ] && ! main_has_nothing_pending; then
+  else
     ATTENDED_WHY="main-only"
   fi
   ATTENDED_OFFER=$offer
   [ -z "$ATTENDED_WHY" ]
-}
-
-# A recovery close stays off main only while main's drain owner says, within
-# PENDING_TIMEOUT seconds, that nothing main has not yet seen waits beyond the
-# queued rows; any other answer, the bound included, leaves it main's.
-main_has_nothing_pending() {
-  local rc=0
-  fm_run_timed "$PENDING_TIMEOUT" "$SCRIPT_DIR/fm-wake-drain.sh" --pending-for-main >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 1 ]
 }
 
 # Ownership first: a host that does not own supervision leaves the owner's

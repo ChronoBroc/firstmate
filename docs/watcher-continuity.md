@@ -232,7 +232,7 @@ In its `--claude` mode it cooperates with the auto-arm.
 ## Recovery episode acknowledgement
 
 A recovery episode is one generation of the `state/.watcher-down` marker.
-It is retired by the generation-bound acknowledgement the drain prints as `WAKE_ACK_REQUIRED`, or by the supervision host for an attended recovery close it absorbed while the queue stayed empty ([supervision-host.md](supervision-host.md#attended)).
+It is retired by the generation-bound acknowledgement the drain prints as `WAKE_ACK_REQUIRED`, or by the watcher or attended host after an [empty recovery](#recovery-routing).
 The away return brief treats a still-open handling episode as a wake in progress, not watcher downtime; an open downtime episode remains a gap.
 
 ### Announcement
@@ -244,6 +244,25 @@ If an announced-but-unacknowledged episode has an empty queue, the arm leaves th
 If a durable row arrived after the announcement, the arm opens a fresh pending downtime generation so buried work still resurfaces once.
 A Codex foreground checkpoint skips the announced-episode reopen transition, so an already-announced generation stays announced while the checkpoint continues its bounded supervision.
 Its ordinary arm check still announces a never-announced generation, including one made pending by a durable queue append during the checkpoint.
+
+### Recovery routing
+
+The generic downtime wake `check: rearm-resurface` names no event of its own.
+Before sending it to main, the watcher uses `fm_attended_wake_offer` in `bin/fm-wake-lib.sh`.
+For arms started by the [supervision host](supervision-host.md#attended), the host makes that same decision once at close so it can grant routine rows to its engine.
+Away and quiet supervision retain their own routing.
+
+The branch offer must find an empty queue (including a queue file never created) or only rows the branch may claim.
+Any main-owned row, blank record needing repair, or unsafe scan leaves the wake for main.
+Even with an eligible queue, `bin/fm-wake-drain.sh --pending-for-main` must confirm within five seconds that main has no unseen work.
+That includes unseen status events and open decisions, unprocessed captain outcomes and settled or unverifiable waits.
+An already presented decision or divergence alone does not wake main again.
+An unreadable source, query failure or timeout leaves the wake for main.
+
+Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
+For an empty recovery it takes handling only for the exact announcement it checked.
+Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
+A later outage that reuses the generation and restores downtime therefore survives.
 
 ### Generation reuse
 
@@ -270,7 +289,7 @@ It is a non-fatal result that names its own remedy: re-drain, then acknowledge t
 
 The acknowledgement retires the marker only when no rows remain after sequence-bound consumption.
 A concurrently appended wake has a higher sequence, remains queued, and keeps the episode pending for presentation.
-Consequently, a watcher close during handling republishes the same generation as pending, and the next park announces one recovery close even when no queue row remains, while the outstanding generation-bound acknowledgement stays valid. That close forces a handling turn unless an attended supervision host absorbs it: with no row queued and nothing main has not yet seen, the host runs neither main nor its engine and retires the handling episode itself ([supervision-host.md](supervision-host.md#attended)).
+A watcher close during handling republishes the same generation as pending, leaving the outstanding generation-bound acknowledgement valid while the next park applies [recovery routing](#recovery-routing).
 An acknowledged episode does not freeze the generation, because the next downtime after it opens an episode of its own.
 
 ## Per-actor acknowledgement
@@ -501,7 +520,7 @@ They also prove that a legacy or handoff-phase watcher marker from an absent rep
 - Generation-bound acknowledgement.
 - A persistent live successor after recovery.
 - An idle live Lavish source that stays quiet until its real result wakes promptly.
-- An append that reopens an announced empty recovery.
+- An append that wakes a live watcher after an empty recovery retires.
 - An external append beside a handling successor's inherited rows that surfaces both before and after the prior handling turn acknowledges its rows, including after a lost or malformed sequence counter and when the new row repeats an acknowledged inherited row byte for byte.
 - A watcher close inside the handling window that must leave the printed acknowledgement valid.
 - A re-arm whose recovery cycle is slowed after confirmation and must still surface rather than read as a watcher that stayed live.
