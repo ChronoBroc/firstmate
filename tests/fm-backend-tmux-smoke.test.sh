@@ -106,6 +106,16 @@ for action in copy-mode choose-tree; do
   tmux send-keys -t "$mode_target" q || fail "close $mode"
   pass "real tmux: refused keys, lines, literals and submit in $mode"
 done
+# A mode that opens after one Enter went through leaves the submit unconfirmed:
+# that Enter may already have queued the message, so it is not known undelivered.
+verdict=$(
+  fm_tmux_composer_state() { tmux copy-mode -t "$mode_target"; printf pending; }
+  fm_tmux_submit_enter_core "$mode_target" 3 0 2>"$SHIM_DIR/error"
+)
+[ "$verdict" = pending ] || fail "Enter refused after an accepted Enter: $verdict"
+grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused retry did not name copy-mode"
+tmux send-keys -t "$mode_target" q || fail "close copy-mode after the retry"
+pass "real tmux: an Enter refused after an accepted Enter stays unconfirmed"
 tmux kill-window -t "$mode_target"
 
 # --- send text + Enter -------------------------------------------------------

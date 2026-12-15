@@ -451,7 +451,7 @@ _fm_task_inbox_ring_type() {  # <backend> <target> <record-path> [expected-label
   # steps, so an agent exiting after the liveness check could leave a bare
   # shell only a suffix; the `: ` prefix protects complete lines only. Do not
   # add process-bound atomic delivery here unless an incident reopens this.
-  if ! verdict=$(fm_backend_send_text_submit "$backend" "$target" "$line" 2 0.4 0.3 "$label" 2>/dev/null); then
+  if ! verdict=$(fm_backend_send_text_submit "$backend" "$target" "$line" 2 0.4 0.3 "$label"); then
     return 2
   fi
   # The verdict is read only to report a failed keystroke; every other value
@@ -473,7 +473,7 @@ _fm_task_inbox_ring_type() {  # <backend> <target> <record-path> [expected-label
 fm_task_inbox_submit_held() {  # <backend> <target> <line> [expected-label]
   local i=0 cstate busy
   while [ "$i" -lt 3 ]; do
-    fm_backend_send_key "$1" "$2" Enter "${4:-}" >/dev/null 2>&1 || return 2
+    fm_backend_send_key "$1" "$2" Enter "${4:-}" >/dev/null || return 2
     sleep 0.5
     fm_task_inbox_composer_holds "$1" "$2" "$3" "${4:-}" || return 0
     i=$((i + 1))

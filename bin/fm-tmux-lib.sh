@@ -291,18 +291,22 @@ fm_pane_is_busy() {  # <target> [harness]
 }
 
 # Refuse input while a tmux mode owns the pane, including between text and Enter.
+# The mode check and the send are one tmux command, so no mode can open between them.
 fm_tmux_send_keys() {  # <target> <send-keys arguments...>
-  local target=$1 mode
-  shift
-  mode=$(tmux display-message -p -t "$target" '#{?pane_in_mode,blocked:#{pane_mode},}') || return 1
-  case "$mode" in
+  local quoted=() a out
+  for a; do
+    a=$(printf '%s.' "$a" | sed -e 's/[\\"$`]/\\&/g' -e '1s/^~/\\~/') || return 1
+    quoted+=("\"${a%.}\"")
+  done
+  out=$(tmux if-shell -F -t "$1" '#{pane_in_mode}' \
+    "display-message -p -t ${quoted[0]} 'blocked:#{pane_mode}'" "send-keys -t ${quoted[*]}") || return 1
+  case "$out" in
     blocked:*)
-      mode=${mode#blocked:}
-      printf 'error: tmux pane %s is in %s; close the mode before sending keys\n' "$target" "${mode:-an unknown mode}" >&2
+      out=${out#blocked:}
+      printf 'error: tmux pane %s is in %s; close the mode before sending keys\n' "$1" "${out:-an unknown mode}" >&2
       return 1
       ;;
   esac
-  tmux send-keys -t "$target" "$@"
 }
 
 # fm_tmux_submit_core: type <text> into <target> ONCE, then submit with Enter,
@@ -334,11 +338,15 @@ fm_tmux_send_keys() {  # <target> <send-keys arguments...>
 # core passes polytoken for a pane whose composer identity is polytoken (its
 # `Running for` row is outside the harness-less union) and nothing otherwise.
 fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [busy-harness]
-  local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} busy_harness=${5:-} i=0 j state busy_state
+  local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} busy_harness=${5:-} i=0 j state busy_state enter_sent=0
   while :; do
-    if ! fm_tmux_send_keys "$target" Enter; then
+    if fm_tmux_send_keys "$target" Enter; then
+      enter_sent=1
+    elif [ "$enter_sent" = 0 ]; then
       printf 'send-failed'
       return 0
+    else
+      break
     fi
     sleep "$sleep_s"
     state=$(fm_tmux_composer_state "$target")
