@@ -54,6 +54,9 @@ cp "$ROOT/bin/fm-remote-job-lib.sh" "$ROOT/bin/fm-remote-job-worker.sh" \
   "$ROOT/bin/fm-remote-herdr-identity-lib.sh" \
   "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-marker-lib.sh" \
   "$ROOT/bin/fm-operational-input.sh" "$ROOT/bin/fm-tmux-lib.sh" \
+  "$ROOT/bin/fm-idle-stop-lib.sh" "$ROOT/bin/fm-agent-process-lib.sh" \
+  "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-session-lock-decision-lib.sh" \
+  "$ROOT/bin/fm-omp-process-lib.sh" "$ROOT/bin/fm-gemini-lib.sh" \
   "$ROOT/bin/fm-hermes-process-lib.sh" \
   "$ROOT/bin/fm-composer-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" \
   "$ROOT/bin/fm-classify-lib.sh" "$ROOT/bin/fm-timeout-lib.sh" \
@@ -108,10 +111,21 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 shift 2
+if [ -n "${FM_FAKE_PASSWD:-}" ]; then
+  export NSS_WRAPPER_PASSWD="$FM_FAKE_PASSWD" NSS_WRAPPER_GROUP=/etc/group
+  export LD_PRELOAD=libnss_wrapper.so
+fi
 exec "$FM_FAKE_REMOTE_ENTRYPOINT" "$@"
 SH
 chmod +x "$FAKEBIN/fake-ssh"
 
+# The entrypoint resolves ~ with HOME unset, including for a host UID inside Docker.
+FM_FAKE_PASSWD=
+if [ "$(uname -s)" = Linux ] && ! getent passwd "$(id -u)" >/dev/null; then
+  FM_FAKE_PASSWD="$TMP_ROOT/passwd"
+  printf 'fixture:x:%s:%s::%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$ACCOUNT_HOME" > "$FM_FAKE_PASSWD"
+fi
+export FM_FAKE_PASSWD
 export FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT"
 export FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux
 export FM_REMOTE_JOB_QUEUE_TIMEOUT=60
@@ -274,7 +288,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_A" fm-mark-job.sh hold
 HOLD2=$FM_REMOTE_JOB_ID
 wait_for_state "$HOLD2" running || fail "the cancellation fixture's lane holder did not begin running"
 QUEUED_EFFECT="$TMP_ROOT/queued-cancel-effect"
-fm_on ios fm-touch-job.sh "$QUEUED_EFFECT" > /dev/null 2>&1 &
+fm_on ios fm-touch-job.sh "$QUEUED_EFFECT" > /dev/null 2> "$TMP_ROOT/queued.err" &
 QUEUED_CALLER=$!
 QUEUED_JOB=
 for _ in $(seq 1 200); do
@@ -286,7 +300,7 @@ for _ in $(seq 1 200); do
   [ -n "$QUEUED_JOB" ] && break
   sleep 0.05
 done
-[ -n "$QUEUED_JOB" ] || fail "the doomed caller's job never appeared in the queue"
+[ -n "$QUEUED_JOB" ] || fail "the doomed caller's job never appeared in the queue: $(cat "$TMP_ROOT/queued.err")"
 kill -TERM "$QUEUED_CALLER" 2>/dev/null || true
 wait "$QUEUED_CALLER" 2>/dev/null || true
 for _ in $(seq 1 200); do

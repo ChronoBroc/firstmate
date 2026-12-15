@@ -33,7 +33,8 @@ install_runner() {  # <case-dir>
   # The return brief's durable sources: the posture-record owner, the outcome
   # store owner, and the backlog reader with its tasks-axi probe.
   cp "$ROOT/bin/fm-afk-contract.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-branch-outcome.sh" "$dir/bin/"
+  cp "$ROOT/bin/fm-branch-outcome.sh" "$ROOT/bin/fm-captain-wait-lib.sh" "$dir/bin/"
+  cp "$ROOT/bin/fm-merge-claim-lib.sh" "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-tasks-axi-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-hold-reason-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-backlog-transition-lib.sh" "$dir/bin/"
@@ -484,7 +485,7 @@ test_return_brief_points_at_the_drain_on_a_host_home_only() {
   for harness in claude pi; do
     dir="$TMP_ROOT/window-pointer-$harness"
     install_runner "$dir"
-    for f in fm-supervision-engine-lib.sh fm-session-lock-lib.sh fm-session-lock-decision-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
+    for f in fm-session-lock-lib.sh fm-session-lock-decision-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
       cp "$ROOT/bin/$f" "$dir/bin/"
     done
     : > "$dir/home/config/supervision-host"
@@ -521,7 +522,7 @@ test_return_brief_all_silent_window_does_not_point_at_drain() {
   local dir fakebin out f
   dir="$TMP_ROOT/window-pointer-silent"
   install_runner "$dir"
-  for f in fm-supervision-engine-lib.sh fm-session-lock-lib.sh fm-session-lock-decision-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
+  for f in fm-session-lock-lib.sh fm-session-lock-decision-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
     cp "$ROOT/bin/$f" "$dir/bin/"
   done
   : > "$dir/home/config/supervision-host"
@@ -961,7 +962,7 @@ test_return_brief_reports_only_an_open_downtime_episode_as_a_gap() {
 # main-session lock so the latch record's key is the current one.
 seed_host_latch() {  # <case-dir> <errors> <cooldown> <retry-after> <log-lines>
   local dir=$1 key f
-  for f in fm-supervision-engine-lib.sh fm-session-lock-lib.sh fm-session-lock-decision-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
+  for f in fm-session-lock-lib.sh fm-session-lock-decision-lib.sh fm-omp-process-lib.sh fm-harness.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh; do
     cp "$ROOT/bin/$f" "$dir/bin/"
   done
   printf 'claude sonnet\n' > "$dir/home/config/supervision-host"

@@ -70,7 +70,7 @@ t3_case() {
   CASE_DIR="$TMP_ROOT/$name"
   CONFIG="$CASE_DIR/config"
   REPO="$CASE_DIR/repo"
-  mkdir -p "$CONFIG" "$REPO"
+  mkdir -p "$CONFIG" "$REPO" "$CASE_DIR/home"
   t3_fake_case "$CASE_DIR"
   LOG=$T3_FAKE_LOG
   t3_world "$(t3_thread_json thread-live "$status" false)"
