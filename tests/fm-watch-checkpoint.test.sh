@@ -245,6 +245,37 @@ test_hostless_unsafe_recovery_reaches_main() {
   pass "hostless recovery sends blank records and unreadable sources to main"
 }
 
+# A checkpoint bound that ends while the hostless recovery query still waits
+# delivered nothing, so the announcement it made must stay retryable
+# (docs/watcher-continuity.md "Recovery routing").
+test_hostless_recovery_interrupted_during_query_stays_pending() {
+  local home holder status marker i=0
+  home=$(make_home hostless-interrupted)
+  : > "$home/config/supervision-host-off"
+  : > "$home/state/branch-outcomes.jsonl"
+  printf 'pending:downtime:interrupted.1.aaa\n' > "$home/state/.watcher-down"
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$STATE/.branch-outcomes.lock" || exit 1
+    trap "fm_lock_release \"$STATE/.branch-outcomes.lock\"" EXIT
+    j=0
+    while [ ! -e "$2" ] && [ "$j" -lt 300 ]; do sleep 0.1; j=$((j + 1)); done
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$home/lock-release" &
+  holder=$!
+  while [ ! -e "$home/state/.branch-outcomes.lock" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -e "$home/state/.branch-outcomes.lock" ] || fail "fixture: the outcome lock was not held"
+  status=0
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_STATUS_PRESENTATION_LOCK_TIMEOUT=60 \
+    "$CHECKPOINT" --seconds 2 >"$home/out" 2>"$home/err" || status=$?
+  : > "$home/lock-release"
+  wait "$holder" 2>/dev/null || true
+  expect_code 124 "$status" "interrupted hostless recovery: $(cat "$home/out" "$home/err")"
+  marker=$(cat "$home/state/.watcher-down")
+  [ "$marker" = "pending:downtime:interrupted.1.aaa" ] \
+    || fail "an interrupted recovery decision left the announcement unretryable: $marker"
+  pass "a hostless recovery interrupted during its query stays pending for the next checkpoint"
+}
+
 test_never_announced_recovery_is_announced_once() {
   local home out err status
   home=$(make_home pending-recovery)
@@ -463,6 +494,7 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
+test_hostless_recovery_interrupted_during_query_stays_pending
 test_quiet_checkpoint_exits_124_cleanly
 test_gnu_timeout_runs_the_watcher_bound
 test_non_gnu_timeout_uses_gnu_gtimeout

@@ -4013,6 +4013,13 @@ watcher_cleanup() {
     lock=${staged%.owner."$FM_LOCK_OWNER_SCOPE".*}
     fm_lock_discard_staged_owners "$lock" "$FM_LOCK_OWNER_SCOPE" "$WATCHER_PID"
   done
+  if [ "$owns_lock" -eq 1 ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ] \
+    && [ "${FM_WATCH_DELIVERED_REASON:-}" != "check: rearm-resurface" ] \
+    && ! fm_recovery_marker_reopen_token "$WATCHER_DOWNTIME_MARKER" "$WATCHER_RECOVERY_TOKEN" \
+      "$CLEANUP_LOCK_BOUND"; then
+    echo "watcher: undelivered recovery could not be reopened" >&2
+    cleanup_status=1
+  fi
   if [ "$owns_lock" -eq 1 ] \
     && ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" \
       downtime "$CLEANUP_LOCK_BOUND"; then
@@ -4048,6 +4055,7 @@ startup_lock_failed() {
   exit 1
 }
 WATCHER_RECOVERY_PENDING=0
+WATCHER_RECOVERY_TOKEN=
 if [ -n "${FM_LOCK_RECOVERED_PID:-}" ]; then
   WATCHER_RECOVERY_PENDING=1
 fi
@@ -4159,31 +4167,38 @@ rerecord_device_shifted_pr_poll() {  # <id>
 }
 
 resurface_after_downtime() {
-  local token=${WATCHER_RECOVERY_TOKEN:-} offer generation
+  local offer generation rc=0
   if [ "$WATCHER_RECOVERY_PENDING" -ne 1 ]; then
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
       echo "watcher: recovery state could not be consumed safely" >&2
       exit 1
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
-    if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
-      [ "$FM_RECOVERY_MARKER_QUEUED" = 1 ] || return 0
+    WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+    if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] && [ "$FM_RECOVERY_MARKER_QUEUED" != 1 ]; then
+      WATCHER_RECOVERY_TOKEN=
+      return 0
     fi
-    token=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
   fi
 
   # A host consumes the offer itself, including the grant for a routine turn.
   if [ "${FM_WATCH_HOST_CONSUMER:-0}" != 1 ] && ! afk_present && ! away_record_present \
     && offer=$(fm_attended_wake_offer "check: rearm-resurface") \
     && [ "$(printf '%s\n' "$offer" | sed -n 's/^recovery=//p')" = 1 ]; then
-    WATCHER_RECOVERY_PENDING=0
     # Routine rows stay durable until a consumer acknowledges their sequences.
-    [ -n "$token" ] && [ ! -s "$FM_WAKE_QUEUE" ] || return 0
-    generation=${token##*:}
-    if fm_recovery_marker_begin_handling "$WATCHER_DOWNTIME_MARKER" "$generation" "$token"; then
-      fm_recovery_marker_retire_idle "$WATCHER_DOWNTIME_MARKER" "$generation" || return 0
+    if [ -n "$WATCHER_RECOVERY_TOKEN" ] && [ ! -s "$FM_WAKE_QUEUE" ]; then
+      generation=${WATCHER_RECOVERY_TOKEN##*:}
+      fm_recovery_marker_begin_handling "$WATCHER_DOWNTIME_MARKER" "$generation" "$WATCHER_RECOVERY_TOKEN" || rc=$?
+      [ "$rc" -ne 0 ] || fm_recovery_marker_retire_idle "$WATCHER_DOWNTIME_MARKER" "$generation" || rc=$?
     fi
-    return 0
+    case "$rc" in
+      0|3)
+        WATCHER_RECOVERY_PENDING=0
+        WATCHER_RECOVERY_TOKEN=
+        return 0
+        ;;
+    esac
+    triage_log "recovery-retire-failed generation=$generation rc=$rc; waking main"
   fi
   wake "check: rearm-resurface"
 }

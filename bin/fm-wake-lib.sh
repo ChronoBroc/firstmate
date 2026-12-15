@@ -1532,6 +1532,20 @@ fm_recovery_marker_begin_handling() {
   _fm_recovery_marker_begin_handling "$1" "${2:-}" "${3:-}"
 }
 
+# Return an announcement whose wake was never delivered to pending, only while
+# the marker still reads exactly that token.
+fm_recovery_marker_reopen_token() {  # <marker> <token> [bound]
+  local marker=$1 token=$2 lock status=0
+  case "$token" in announced:downtime:*) ;; *) return 0 ;; esac
+  lock="${marker}.lock"
+  fm_recovery_lock_wait "$lock" "${3:-}" || return 1
+  if fm_recovery_marker_read "$marker" && [ "$FM_RECOVERY_MARKER_TOKEN" = "$token" ]; then
+    _fm_recovery_marker_write_locked "$marker" downtime "${token##*:}" || status=1
+  fi
+  fm_lock_release "$lock"
+  return "$status"
+}
+
 fm_recovery_marker_arm_check() {
   fm_recovery_transition "$1" arm-check "" "" "${2:-}"
 }

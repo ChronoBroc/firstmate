@@ -249,7 +249,7 @@ Its ordinary arm check still announces a never-announced generation, including o
 
 The generic downtime wake `check: rearm-resurface` names no event of its own.
 Before sending it to main, the watcher uses `fm_attended_wake_offer` in `bin/fm-wake-lib.sh`.
-For arms started by the [supervision host](supervision-host.md#attended), the host makes that same decision once at close so it can grant routine rows to its engine.
+For arms started by the [supervision host](supervision-host.md#attended), the host makes that same decision at close so it can grant routine rows to its engine, and repeats it before granting rows, handing the wake back to main if work arrived in between.
 Away and quiet supervision retain their own routing.
 
 The branch offer must find an empty queue (including a queue file never created) or only rows the branch may claim.
@@ -260,7 +260,8 @@ An already presented decision or divergence alone does not wake main again.
 An unreadable source, query failure or timeout leaves the wake for main.
 
 Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
-For an empty recovery it takes handling only for the exact announcement it checked.
+For an empty recovery it takes handling only for the exact announcement it checked; if taking or retiring that handling fails, it wakes main instead.
+A watcher that exits before routing finishes and without delivering the wake returns that exact announcement to pending, so the next arm or checkpoint routes it again.
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
 

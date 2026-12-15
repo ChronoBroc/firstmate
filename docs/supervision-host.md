@@ -109,7 +109,7 @@ Only an away record is away: no record, or the record daemon-backed quiet mode w
 
 The host asks the Pi branch's offer rule (`branchOfferForWake`, through `bin/fm-branch-dispatch.mjs offer`) whether the branch may take the close.
 So a close reaches main off Pi exactly when it would on Pi: a check trigger, a decision-owned signal or stale trigger, and a scan that is unsafe or holds nothing for the branch stay main's.
-For `check: rearm-resurface` the host applies the watcher's shared [recovery routing](watcher-continuity.md#recovery-routing) once on behalf of its arms.
+For `check: rearm-resurface` the host applies the watcher's shared [recovery routing](watcher-continuity.md#recovery-routing) on behalf of its arms: at the close, and again when a turn would start, so work that arrived in between hands the close back to main.
 It grants eligible routine rows to the engine and retires an empty recovery after parking without running a turn.
 On that main-only pass-through the host starts the successor watcher cycle and leaves it running, then prints the close unchanged.
 That successor, like one a turn hands back at its start (see [Away](#away)), runs in a process group of its own, so the harness tearing down the hook's group after the rewake does not stop it.
