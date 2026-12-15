@@ -265,8 +265,12 @@ test_hostless_recovery_interrupted_during_query_stays_pending() {
     fm_lock_try_acquire "$STATE/.branch-outcomes.lock" || exit 1
     trap "fm_lock_release \"$STATE/.branch-outcomes.lock\"" EXIT
     j=0
-    while [ ! -e "$2" ] && [ "$j" -lt 300 ]; do sleep 0.1; j=$((j + 1)); done
-  ' _ "$ROOT/bin/fm-wake-lib.sh" "$home/lock-release" &
+    while [ ! -e "$2" ] && [ "$j" -lt 300 ]; do
+      [ "$(cat "$STATE/.watcher-down" 2>/dev/null)" != "announced:downtime:interrupted.1.aaa" ] || : > "$3"
+      sleep 0.1
+      j=$((j + 1))
+    done
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$home/lock-release" "$home/saw-announced" &
   holder=$!
   while [ ! -e "$home/state/.branch-outcomes.lock" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
   [ -e "$home/state/.branch-outcomes.lock" ] || fail "fixture: the outcome lock was not held"
@@ -276,6 +280,7 @@ test_hostless_recovery_interrupted_during_query_stays_pending() {
   : > "$home/lock-release"
   wait "$holder" 2>/dev/null || true
   expect_code 124 "$status" "interrupted hostless recovery: $(cat "$home/out" "$home/err")"
+  [ -e "$home/saw-announced" ] || fail "the checkpoint never announced the recovery before its bound"
   marker=$(cat "$home/state/.watcher-down")
   [ "$marker" = "pending:downtime:interrupted.1.aaa" ] \
     || fail "an interrupted recovery decision left the announcement unretryable: $marker"
