@@ -202,7 +202,7 @@ The durable wake queue preserves actionable events between a watcher close and t
 The bounded turn-end guard enforces recovery at Stop when no watcher is live and no open generation claim is still deciding.
 So a finished, hung, or identity-mismatched claim cannot suppress that recovery ([`turnend-guard.md`](turnend-guard.md#harness-integrations) owns that boundary).
 
-The recovery-episode contract below owns once-per-generation announcement.
+The recovery-episode contract below owns how a generation stays announced and when it can be announced again.
 A handling successor does not re-announce the predecessor-delivered wake while its handling handoff remains open.
 It enters its poll loop immediately and keeps scanning signals, stale panes, and checks.
 An external durable append still republishes that episode as pending downtime, so the successor surfaces it whether the prior handling turn is still running or has acknowledged its rows.
@@ -237,9 +237,10 @@ The away return brief treats a still-open handling episode as a wake in progress
 
 ### Announcement
 
-An unacknowledged downtime generation is delivered as a wake at most once.
-The first recovery marks that generation announced, and later empty-queue arms leave it announced until durable work or interrupted handling makes recovery pending again.
-An announcement is the watcher's internal claim, not a delivery: a watcher whose ordinary EXIT cleanup runs before it delivers or retires its own announcement returns it to pending ([recovery routing](#recovery-routing)), so a later arm can announce that generation again.
+While an unacknowledged downtime generation remains announced, no arm announces or delivers it again.
+The first recovery marks that generation announced, and later empty-queue arms leave it announced until something makes recovery pending again.
+Interrupted handling does so on the same generation (see [Generation reuse](#generation-reuse)), so main can receive a further recovery for a generation it already saw.
+An announcement is also the watcher's internal claim, not a delivery: a watcher whose ordinary EXIT cleanup runs before it delivers or retires its own announcement returns it to pending ([recovery routing](#recovery-routing)), so a later arm can announce that generation again.
 A non-successor watcher start checks the durable queue and recovery marker under their locks.
 If an announced-but-unacknowledged episode has an empty queue, the arm leaves that generation announced, making repeated empty-queue arms idempotent while a long-poll source is merely alive.
 If a durable row arrived after the announcement, the arm opens a fresh pending downtime generation so buried work still resurfaces once.
@@ -537,7 +538,7 @@ They also prove that a legacy or handoff-phase watcher marker from an absent rep
 
 `tests/fm-watch-recovery-loop.test.sh` covers:
 
-- The once-per-generation announcement bound with the real Pi extension against a refused handling handshake.
+- The announced-generation bound with the real Pi extension against a refused handling handshake.
 - A handling successor that must surface a real crew event instead of going blind.
 - A handling successor that resurfaces a row appended between its predecessor's close and its own startup handoff.
 
