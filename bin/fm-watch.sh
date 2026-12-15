@@ -4167,7 +4167,7 @@ rerecord_device_shifted_pr_poll() {  # <id>
 resurface_after_downtime() {
   local offer generation rc=0
   if [ "$WATCHER_RECOVERY_PENDING" -ne 1 ]; then
-    [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] || WATCHER_RECOVERY_ARMING=1
+    WATCHER_RECOVERY_ARMING=1
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
       echo "watcher: recovery state could not be consumed safely" >&2
       exit 1
@@ -4186,7 +4186,7 @@ resurface_after_downtime() {
     && offer=$(fm_attended_wake_offer "check: rearm-resurface") \
     && [ "$(printf '%s\n' "$offer" | sed -n 's/^recovery=//p')" = 1 ]; then
     # Routine rows stay durable until a consumer acknowledges their sequences.
-    if [ -z "$WATCHER_RECOVERY_TOKEN" ] || [ -s "$FM_WAKE_QUEUE" ]; then
+    if [ -s "$FM_WAKE_QUEUE" ]; then
       WATCHER_RECOVERY_PENDING=0
       return 0
     fi
