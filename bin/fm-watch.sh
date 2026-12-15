@@ -4017,16 +4017,10 @@ watcher_cleanup() {
   if [ -n "${WATCHER_RECOVERY_ARMING:-}" ] && [ -n "${FM_RECOVERY_MARKER_WRITTEN_TOKEN:-}" ]; then
     recovery_token=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
   fi
-  if [ "$owns_lock" -eq 1 ] && [ -n "$recovery_token" ] \
-    && [ "${FM_WATCH_DELIVERED_REASON:-}" != "check: rearm-resurface" ] \
-    && ! fm_recovery_marker_reopen_token "$WATCHER_DOWNTIME_MARKER" "$recovery_token" \
-      "$CLEANUP_LOCK_BOUND"; then
-    echo "watcher: undelivered recovery could not be reopened" >&2
-    cleanup_status=1
-  fi
+  [ "${FM_WATCH_DELIVERED_REASON:-}" != "check: rearm-resurface" ] || recovery_token=
   if [ "$owns_lock" -eq 1 ] \
     && ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" \
-      downtime "$CLEANUP_LOCK_BOUND"; then
+      downtime "$CLEANUP_LOCK_BOUND" "$recovery_token"; then
     echo "watcher: recovery state could not be persisted; retaining stale lock evidence" >&2
     cleanup_status=1
   fi
@@ -4077,6 +4071,10 @@ if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
 elif [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
   WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
   WATCHER_RECOVERY_PENDING=1
+elif [ "$WATCHER_RECOVERY_PENDING" -eq 1 ]; then
+  case "$FM_RECOVERY_MARKER_TOKEN" in
+    announced:downtime:*) WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_TOKEN ;;
+  esac
 fi
 WATCHER_RECOVERY_ARMING=
 # Side-band ledger publication, detached from the poll loop.
@@ -4210,6 +4208,10 @@ resurface_after_downtime() {
         ;;
     esac
     triage_log "recovery-retire-failed generation=$generation rc=$rc; waking main"
+    if ! fm_recovery_marker_handback "$WATCHER_DOWNTIME_MARKER"; then
+      echo "watcher: FAILED - the recovery hand-back could not restore watcher downtime"
+      exit 1
+    fi
   fi
   wake "check: rearm-resurface"
 }

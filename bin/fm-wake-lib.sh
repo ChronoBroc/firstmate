@@ -1010,12 +1010,17 @@ _fm_recovery_marker_write_locked() {
 # Apply the downtime republication states owned by docs/watcher-continuity.md
 # while preserving an outstanding generation-bound acknowledgement. A handback
 # source republishes the current episode as already announced: the close it
-# hands to main is that episode's delivery.
+# hands to main is that episode's delivery. An undelivered:<token> source is a
+# watcher close that returns its own undelivered announcement, read exactly as
+# <token>, to pending.
 _fm_recovery_marker_publish() {
   local marker=$1 kind=${2:-downtime} bound=${3:-} source=${4:-watcher}
-  local lock saved_token generation='' status=pending previous_append_token='' guard=${5:-}
+  local lock saved_token generation='' status=pending previous_append_token='' guard=${5:-} undelivered=''
   if [ "$#" -ge 5 ]; then shift 5; else set --; fi
   case "$kind" in handling|downtime) ;; *) return 1 ;; esac
+  case "$source" in
+    undelivered:*) undelivered=${source#undelivered:}; source=watcher ;;
+  esac
   case "$source" in watcher|append|handback) ;; *) return 1 ;; esac
   if [ "$source" = append ]; then
     FM_WAKE_APPEND_RECOVERY_PREVIOUS_TOKEN=
@@ -1058,7 +1063,7 @@ _fm_recovery_marker_publish() {
         announced:downtime:*)
           if [ "$source" != append ]; then
             generation=${FM_RECOVERY_MARKER_TOKEN##*:}
-            status=announced
+            [ "$FM_RECOVERY_MARKER_TOKEN" = "$undelivered" ] || status=announced
           fi
           ;;
       esac
@@ -1483,7 +1488,7 @@ fm_recovery_transition() {
       ;;
     release-lock)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || return 1
+      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" "${6:+undelivered:$6}" || return 1
       fm_lock_release "$target"
       ;;
     release-lock-existing)
@@ -1532,20 +1537,6 @@ fm_recovery_marker_handling_settled() {
 
 fm_recovery_marker_begin_handling() {
   _fm_recovery_marker_begin_handling "$1" "${2:-}" "${3:-}"
-}
-
-# Return an announcement whose wake was never delivered to pending, only while
-# the marker still reads exactly that token.
-fm_recovery_marker_reopen_token() {  # <marker> <token> [bound]
-  local marker=$1 token=$2 lock status=0
-  case "$token" in announced:downtime:*) ;; *) return 0 ;; esac
-  lock="${marker}.lock"
-  fm_recovery_lock_wait "$lock" "${3:-}" || return 1
-  if fm_recovery_marker_read "$marker" && [ "$FM_RECOVERY_MARKER_TOKEN" = "$token" ]; then
-    _fm_recovery_marker_write_locked "$marker" downtime "${token##*:}" || status=1
-  fi
-  fm_lock_release "$lock"
-  return "$status"
 }
 
 fm_recovery_marker_arm_check() {
