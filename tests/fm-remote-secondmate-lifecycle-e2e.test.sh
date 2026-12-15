@@ -64,6 +64,7 @@ trap cleanup EXIT
 ) | (cd "$REMOTE_ROOT" && tar -xf -)
 cat > "$REMOTE_ROOT/bin/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 set -u
 log='$TMUX_LOG'
 state='$TMUX_STATE'

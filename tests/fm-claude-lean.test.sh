@@ -234,6 +234,7 @@ test_failed_fresh_spawn_removes_its_lean_settings() {
   # written.
   cat > "$FAKEBIN_DIR/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 case " \$* " in
   *" send-keys "*"export GOTMPDIR="*)
     if [ ! -e '$CASE_DIR/dropped' ]; then

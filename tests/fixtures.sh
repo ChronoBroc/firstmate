@@ -108,6 +108,7 @@ fm_test_fake_tmux_spawn() {
   local fakebin=$1
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 # Simulate the OpenCode 2 worker's busy-state plugin reporting its turn start,
 # using the exact apply command fm-spawn generated into the worktree plugin.
@@ -291,6 +292,7 @@ fm_test_fake_tmux_send() {
   local fakebin=$1
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   send-keys)

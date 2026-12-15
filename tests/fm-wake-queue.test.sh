@@ -938,6 +938,7 @@ install_secondmate_alive_tmux() {  # <fakebin>
   local fakebin=$1
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   list-windows) printf '%s\n' 'fm-mate' ;;

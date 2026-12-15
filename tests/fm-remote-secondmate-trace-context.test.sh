@@ -50,6 +50,7 @@ trap 'FM_HOME="$PARENT" FM_PROCEVENT_CLAIM_ROOT="$CLAIMS" "$ROOT/bin/fm-proceven
 # non-second-mate tooling resolvable.
 cat > "$REMOTE_ROOT/bin/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 set -u
 log='$TMUX_LOG'
 state='$TMUX_STATE'

@@ -1398,7 +1398,7 @@ else
   send-failed)
     fm_send_known_undelivered_cleanup ||
       echo "error: known-undelivered pending-reply state could not be reset for $TARGET_TASK_ID" >&2
-    echo "error: text not sent to $T ($TARGET_BACKEND send failed; text typed before the failure may remain in the composer; tried $RESOLUTION_TRIED)" >&2
+    echo "error: text not sent to $T ($TARGET_BACKEND send failed; tried $RESOLUTION_TRIED)" >&2
     exit 1
     ;;
   pending)

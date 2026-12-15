@@ -65,6 +65,7 @@ make_watch_stubs() {  # <dir> -> echoes fakebin dir
   mkdir -p "$fb"
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   send-keys)
@@ -322,6 +323,7 @@ make_composer_stub() {  # <dir>
   mkdir -p "$1/fakebin"
   cat > "$1/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   send-keys)
@@ -529,6 +531,39 @@ test_ring_treats_busy_queued_doorbell_as_rung() {
   [ "$(tr -d '[:space:]' < "$composer")" = "$(printf '%s' "$doorbell" | tr -d '[:space:]')" ] \
     || fail "a queued doorbell must never be typed over:"$'\n'"$(cat "$composer")"
   pass "inbox: a doorbell a busy agent queued with its text still visible is reported rung"
+}
+
+# A refused doorbell keystroke reports its reason only on tmux, where the
+# reason names the mode that owns the pane. Other backends stay quiet on both
+# the fresh doorbell and the held-Enter paths, as they were before tmux modes
+# were reported.
+test_ring_reports_refusals_only_on_tmux() {
+  local dir state rec backend held err rc
+  dir="$TMP_ROOT/ring-refusal-stderr"
+  state="$dir/state"
+  mkdir -p "$state"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "please continue")
+  for backend in tmux herdr; do
+    for held in 0 1; do
+      rc=0
+      err=$(FM_STATE_OVERRIDE="$state" HELD=$held bash -c '
+        . "$1"
+        fm_backend_composer_state() { if [ "$HELD" = 1 ]; then printf pending; else printf empty; fi; }
+        fm_backend_busy_state() { printf idle; }
+        fm_task_inbox_composer_holds() { [ "$HELD" = 1 ]; }
+        fm_task_inbox_composer_has_doorbell() { return 1; }
+        fm_backend_send_text_submit() { echo "refused: pane is in tree-mode" >&2; printf send-failed; }
+        fm_backend_send_key() { echo "refused: pane is in tree-mode" >&2; return 1; }
+        _fm_task_inbox_ring_type "$2" target-1 "$3"
+      ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$backend" "$rec" 2>&1 >/dev/null) || rc=$?
+      [ "$rc" = 2 ] || fail "$backend refused doorbell (held=$held) should report undelivered, got rc $rc"
+      case "$backend" in
+        tmux) [ "$err" = "refused: pane is in tree-mode" ] || fail "tmux refused doorbell (held=$held) hid its reason: $err" ;;
+        *) [ -z "$err" ] || fail "$backend refused doorbell (held=$held) printed: $err" ;;
+      esac
+    done
+  done
+  pass "inbox: a refused doorbell reports its reason on tmux and stays quiet on other backends"
 }
 
 test_idempotent_write_dedups_exact_body() {
@@ -1500,6 +1535,7 @@ test_ring_skips_dead_agent
 test_ring_submits_its_own_stuck_doorbell
 test_ring_never_stacks_unsubmitted_doorbells
 test_ring_treats_busy_queued_doorbell_as_rung
+test_ring_reports_refusals_only_on_tmux
 test_idempotent_write_dedups_exact_body
 test_idempotent_write_prefilters_history
 test_idempotent_write_prefilter_preserves_exact_bodies

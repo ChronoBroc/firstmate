@@ -24,6 +24,7 @@ make_fake_tmux() {
   printf '❯\n' > "$capture"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 window_file="$(dirname "$0")/.spawn-windows"
 case "${1:-}" in

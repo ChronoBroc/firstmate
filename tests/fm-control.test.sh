@@ -88,6 +88,7 @@ make_tmux_stub() {  # <dir> -> echoes fakebin dir
   mkdir -p "$fb"
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 D=$FM_FAKE_DIR
 # The rows devin 3000.11.1 renders for each modelled screen (live capture).

@@ -48,6 +48,7 @@ make_stubs() {  # <dir> <busy-at> -> echoes fakebin dir
   mkdir -p "$fb"
   cat > "$fb/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 set -u
 cnt_file="$dir/plain.count"
 case "\${1:-}" in

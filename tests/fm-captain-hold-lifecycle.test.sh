@@ -2499,6 +2499,7 @@ test_chat_channel_feeds_the_same_keyed_answer_intake() {
   fb="$home/fakebin"
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   send-keys)

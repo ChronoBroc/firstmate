@@ -293,10 +293,11 @@ fm_pane_is_busy() {  # <target> [harness]
 # Refuse input while a tmux mode owns the pane, including between text and Enter.
 # The mode check and the send are one tmux command, so no mode can open between them.
 fm_tmux_send_keys() {  # <target> <send-keys arguments...>
-  local quoted=() a out
+  local sq="'\"'\"'" nl=$'\'"\n"\'' quoted=() a out
   for a; do
-    a=$(printf '%s.' "$a" | sed -e 's/[\\"$`]/\\&/g' -e '1s/^~/\\~/') || return 1
-    quoted+=("\"${a%.}\"")
+    a=${a//\'/$sq}
+    a=${a//$'\n'/$nl}
+    quoted+=("'$a'")
   done
   out=$(tmux if-shell -F -t "$1" '#{pane_in_mode}' \
     "display-message -p -t ${quoted[0]} 'blocked:#{pane_mode}'" "send-keys -t ${quoted[*]}") || return 1
@@ -346,7 +347,8 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
       printf 'send-failed'
       return 0
     else
-      break
+      printf 'pending'
+      return 0
     fi
     sleep "$sleep_s"
     state=$(fm_tmux_composer_state "$target")
@@ -398,7 +400,7 @@ fm_tmux_submit_busy_harness() {  # <target>
 }
 
 fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle>
-  local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 baseline_idle='' baseline_state err busy_harness
+  local target=$1 text=$2 retries=$3 sleep_s=$4 settle=$5 baseline_idle='' baseline_state err busy_harness verdict
   # The turn-started baseline must predate our own typing: a pane already
   # busy before the text lands can turn "busy" for reasons unrelated to our
   # Enter, so only a clean idle-to-busy transition may confirm a submit.
@@ -413,5 +415,8 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle>
     return 0
   fi
   sleep "$settle"
-  fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$busy_harness"
+  verdict=$(fm_tmux_submit_enter_core "$target" "$retries" "$sleep_s" "$baseline_idle" "$busy_harness")
+  [ "$verdict" != send-failed ] ||
+    printf 'error: the text typed into tmux pane %s remains unsent in its input box\n' "$target" >&2
+  printf '%s' "$verdict"
 }

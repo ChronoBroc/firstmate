@@ -22,6 +22,7 @@ make_submit_mock() {
   mkdir -p "$fakebin"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 COMPOSER="${FM_FAKE_COMPOSER:?}"
 case "${1:-}" in

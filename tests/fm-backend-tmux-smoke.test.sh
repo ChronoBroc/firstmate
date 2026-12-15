@@ -106,17 +106,54 @@ for action in copy-mode choose-tree; do
   tmux send-keys -t "$mode_target" q || fail "close $mode"
   pass "real tmux: refused keys, lines, literals and submit in $mode"
 done
-# A mode that opens after one Enter went through leaves the submit unconfirmed:
-# that Enter may already have queued the message, so it is not known undelivered.
-verdict=$(
-  fm_tmux_composer_state() { tmux copy-mode -t "$mode_target"; printf pending; }
-  fm_tmux_submit_enter_core "$mode_target" 3 0 2>"$SHIM_DIR/error"
-)
-[ "$verdict" = pending ] || fail "Enter refused after an accepted Enter: $verdict"
-grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused retry did not name copy-mode"
-tmux send-keys -t "$mode_target" q || fail "close copy-mode after the retry"
-pass "real tmux: an Enter refused after an accepted Enter stays unconfirmed"
 tmux kill-window -t "$mode_target"
+tmux new-window -d -t "$SESSION" -n mode-test 'cat' || fail "recreate mode test pane"
+# A mode that opens after one Enter went through leaves the submit unconfirmed:
+# that Enter may already have queued the message, so it is not known undelivered
+# and the refused retry is not proof the message is still pending or queued.
+for composer in pending pending-unproven pending:busy; do
+  verdict=$(
+    fm_tmux_composer_state() { tmux copy-mode -t "$mode_target"; printf '%s' "${composer%:busy}"; }
+    fm_pane_is_busy() { [ "${composer#*:}" = busy ]; }
+    fm_tmux_submit_enter_core "$mode_target" 3 0 2>"$SHIM_DIR/error"
+  )
+  [ "$verdict" = pending ] || fail "Enter refused after an accepted Enter ($composer): $verdict"
+  grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused retry did not name copy-mode ($composer)"
+  tmux send-keys -t "$mode_target" q || fail "close copy-mode after the retry"
+done
+pass "real tmux: an Enter refused after an accepted Enter stays unconfirmed"
+# Text typed before a mode opened stays in the input box; text refused before
+# typing does not.
+verdict=$(
+  fm_tmux_composer_state() { printf pending; }
+  sleep() { tmux copy-mode -t "$mode_target"; }
+  fm_tmux_submit_core "$mode_target" typed 1 0 0 2>"$SHIM_DIR/error"
+)
+[ "$verdict" = send-failed ] || fail "first Enter refused after typing: $verdict"
+grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused first Enter did not name copy-mode"
+grep -Fq 'remains unsent in its input box' "$SHIM_DIR/error" || fail "typed text was not reported left in the input box"
+tmux copy-mode -t "$mode_target"
+fm_tmux_submit_core "$mode_target" untyped 1 0 0 >/dev/null 2>"$SHIM_DIR/error"
+grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused literal did not name copy-mode"
+if grep -Fq 'input box' "$SHIM_DIR/error"; then fail "untyped text was reported left in the input box"; fi
+tmux send-keys -t "$mode_target" q || fail "close copy-mode after the submit"
+pass "real tmux: only text typed before a refused Enter is reported left in the input box"
+tmux kill-window -t "$mode_target"
+
+# Guarded sends deliver every byte. Indented and comment lines after a newline
+# are dropped when a tmux command string is reparsed, so they are checked here.
+bytes_target="$SESSION:bytes-test"
+tmux new-window -d -t "$SESSION" -n bytes-test "stty raw -echo; cat > '$SHIM_DIR/bytes'" || fail "create byte receiver"
+sleep 0.3
+message=$'example\n return 1\n# do not run\n\tend; it\'s "$HOME" \\n `x` #{pane_id} {\n}\n~'
+fm_backend_tmux_send_literal "$bytes_target" "$message" || fail "send_literal multiline"
+fm_backend_tmux_send_text_line "$bytes_target" "~$message" || fail "send_text_line multiline"
+sleep 0.3
+expected="$message~$message"$'\r'
+[ "$(od -c "$SHIM_DIR/bytes")" = "$(printf '%s' "$expected" | od -c)" ] \
+  || fail "guarded sends altered the text:"$'\n'"$(od -c "$SHIM_DIR/bytes")"
+tmux kill-window -t "$bytes_target"
+pass "real tmux: guarded literals and lines arrive byte for byte"
 
 # --- send text + Enter -------------------------------------------------------
 
