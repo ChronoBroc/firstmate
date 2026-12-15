@@ -1012,7 +1012,8 @@ _fm_recovery_marker_write_locked() {
 # source republishes the current episode as already announced: the close it
 # hands to main is that episode's delivery. An undelivered:<token> source is a
 # watcher close that returns its own undelivered announcement, read exactly as
-# <token>, to pending.
+# <token>, to pending; a reclaim source returns any announced downtime to
+# pending, because a dead watcher's announcement cannot be shown delivered.
 _fm_recovery_marker_publish() {
   local marker=$1 kind=${2:-downtime} bound=${3:-} source=${4:-watcher}
   local lock saved_token generation='' status=pending previous_append_token='' guard=${5:-} undelivered=''
@@ -1021,7 +1022,7 @@ _fm_recovery_marker_publish() {
   case "$source" in
     undelivered:*) undelivered=${source#undelivered:}; source=watcher ;;
   esac
-  case "$source" in watcher|append|handback) ;; *) return 1 ;; esac
+  case "$source" in watcher|append|handback|reclaim) ;; *) return 1 ;; esac
   if [ "$source" = append ]; then
     FM_WAKE_APPEND_RECOVERY_PREVIOUS_TOKEN=
     FM_WAKE_APPEND_RECOVERY_PUBLISHED_TOKEN=
@@ -1063,7 +1064,8 @@ _fm_recovery_marker_publish() {
         announced:downtime:*)
           if [ "$source" != append ]; then
             generation=${FM_RECOVERY_MARKER_TOKEN##*:}
-            [ "$FM_RECOVERY_MARKER_TOKEN" = "$undelivered" ] || status=announced
+            [ "$source" = reclaim ] || [ "$FM_RECOVERY_MARKER_TOKEN" = "$undelivered" ] \
+              || status=announced
           fi
           ;;
       esac
@@ -1508,7 +1510,7 @@ fm_recovery_transition() {
       ;;
     clear-stale-lock)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || return 1
+      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" reclaim || return 1
       fm_lock_remove_path "$target"
       ;;
     *) return 2 ;;
@@ -1711,7 +1713,7 @@ fm_lock_try_acquire() {
   fi
 
   if [ "$lockdir" = "$STATE/.watch.lock" ] \
-    && ! _fm_recovery_marker_publish "$STATE/.watcher-down" downtime "$marker_publish_bound"; then
+    && ! _fm_recovery_marker_publish "$STATE/.watcher-down" downtime "$marker_publish_bound" reclaim; then
     fm_lock_release "$steal"
     if [ -n "$marker_publish_bound" ]; then
       # The marker lock refused inside the caller's bound: surface it as the

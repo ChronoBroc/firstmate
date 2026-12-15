@@ -4071,10 +4071,6 @@ if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
 elif [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
   WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
   WATCHER_RECOVERY_PENDING=1
-elif [ "$WATCHER_RECOVERY_PENDING" -eq 1 ]; then
-  case "$FM_RECOVERY_MARKER_TOKEN" in
-    announced:downtime:*) WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_TOKEN ;;
-  esac
 fi
 WATCHER_RECOVERY_ARMING=
 # Side-band ledger publication, detached from the poll loop.

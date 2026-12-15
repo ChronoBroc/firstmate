@@ -282,6 +282,41 @@ test_hostless_recovery_interrupted_during_query_stays_pending() {
   pass "a hostless recovery interrupted during its query stays pending for the next checkpoint"
 }
 
+# A stale singleton means a watcher died before its close publication, so its
+# announcement cannot be shown delivered (docs/watcher-continuity.md
+# "Recovery routing"): a replacement interrupted before it routes the episode
+# must leave it for the next checkpoint to deliver.
+test_reclaimed_recovery_interrupted_before_routing_stays_pending() {
+  local home holder status dead_pid=999999 i=0
+  home=$(make_home reclaimed-interrupted)
+  : > "$home/config/supervision-host-off"
+  printf 'announced:downtime:reclaimed.1.aaa\n' > "$home/state/.watcher-down"
+  while kill -0 "$dead_pid" 2>/dev/null; do dead_pid=$((dead_pid + 1)); done
+  mkdir "$home/state/.watch.lock"
+  printf '%s\n' "$dead_pid" > "$home/state/.watch.lock/pid"
+  mkdir "$home/state/late.status"
+  FM_HOME="$home" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || exit 1
+    trap "fm_lock_release \"$FM_WAKE_QUEUE_LOCK\"" EXIT
+    j=0
+    while [ ! -e "$2" ] && [ "$j" -lt 300 ]; do sleep 0.1; j=$((j + 1)); done
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$home/lock-release" &
+  holder=$!
+  while [ ! -e "$home/state/.wake-queue.lock" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -e "$home/state/.wake-queue.lock" ] || fail "fixture: the queue lock was not held"
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+    "$CHECKPOINT" --seconds 2 >"$home/out" 2>"$home/err" || true
+  : > "$home/lock-release"
+  wait "$holder" 2>/dev/null || true
+  status=0
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+    "$CHECKPOINT" --seconds 12 >"$home/out" 2>"$home/err" || status=$?
+  expect_code 0 "$status" "a reclaimed recovery interrupted before routing was lost: $(cat "$home/out" "$home/err")"
+  assert_contains "$(cat "$home/out")" "check: rearm-resurface" "reclaimed recovery with unreadable work missing"
+  pass "a reclaimed recovery interrupted before routing reaches main at the next checkpoint"
+}
+
 test_never_announced_recovery_is_announced_once() {
   local home out err status
   home=$(make_home pending-recovery)
@@ -501,6 +536,7 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
 test_hostless_recovery_interrupted_during_query_stays_pending
+test_reclaimed_recovery_interrupted_before_routing_stays_pending
 test_quiet_checkpoint_exits_124_cleanly
 test_gnu_timeout_runs_the_watcher_bound
 test_non_gnu_timeout_uses_gnu_gtimeout
