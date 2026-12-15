@@ -11,7 +11,7 @@
 #
 # Composer shapes and verdicts are owned by bin/fm-composer-lib.sh.
 # This file owns only tmux's styled capture, cursor and Pi identity primitives,
-# delivery busy read, and submit conversions that consume the shared verdict.
+# delivery busy read, guarded key sends, and submit conversions that consume the shared verdict.
 # Styled captures remain internal; fm-peek and every human-facing capture stay
 # plain.
 #
@@ -290,6 +290,21 @@ fm_pane_is_busy() {  # <target> [harness]
   [ "$(fm_pane_busy_state "$1" "${2:-}")" = busy ]
 }
 
+# Refuse input while a tmux mode owns the pane, including between text and Enter.
+fm_tmux_send_keys() {  # <target> <send-keys arguments...>
+  local target=$1 mode
+  shift
+  mode=$(tmux display-message -p -t "$target" '#{?pane_in_mode,blocked:#{pane_mode},}') || return 1
+  case "$mode" in
+    blocked:*)
+      mode=${mode#blocked:}
+      printf 'error: tmux pane %s is in %s; close the mode before sending keys\n' "$target" "${mode:-an unknown mode}" >&2
+      return 1
+      ;;
+  esac
+  tmux send-keys -t "$target" "$@"
+}
+
 # fm_tmux_submit_core: type <text> into <target> ONCE, then submit with Enter,
 # verifying the composer cleared. Retries Enter ONLY — never retypes, because a
 # swallowed Enter leaves our text in the composer and retyping would duplicate
@@ -321,7 +336,10 @@ fm_pane_is_busy() {  # <target> [harness]
 fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [busy-harness]
   local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} busy_harness=${5:-} i=0 j state busy_state
   while :; do
-    tmux send-keys -t "$target" Enter 2>/dev/null || true
+    if ! fm_tmux_send_keys "$target" Enter; then
+      printf 'send-failed'
+      return 0
+    fi
     sleep "$sleep_s"
     state=$(fm_tmux_composer_state "$target")
     # The first Enter can open a picker. A later Enter would confirm it.
@@ -381,7 +399,7 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle>
   [ "$baseline_state" = idle ] && baseline_idle=1
   # A failed literal send replays tmux's stderr (for example "command too
   # long") so the caller can log why nothing was typed.
-  if ! err=$(tmux send-keys -t "$target" -l "$text" 2>&1 >/dev/null); then
+  if ! err=$(fm_tmux_send_keys "$target" -l "$text" 2>&1 >/dev/null); then
     [ -z "$err" ] || printf '%s\n' "$err" >&2
     printf 'send-failed'
     return 0
