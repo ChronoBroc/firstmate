@@ -100,6 +100,9 @@ The supervisor guard selects only the detected primary harness's signature rathe
 It types a message once and retries Enter only until the composer clears.
 Only a proven empty composer is a positive delivery acknowledgement.
 Text left in established structure remains `pending`, text in ambiguous structure remains unproven, and unreadable or unsafe state remains unknown.
+Every worker key send goes through `fm_tmux_send_keys`, which checks `#{pane_in_mode}` and sends in one tmux command, so keys never reach a window chooser, copy mode, or other pane mode.
+A refused send fails and names the mode on stderr; the operator closes the mode (for example with `q`) and resends.
+A refusal before any Enter lands reports `send-failed`, while a refused Enter retry after an earlier Enter landed reports `pending` rather than proven non-delivery.
 An ordinary local `fm-send.sh` text steer and every remote text steer no longer ride this verified submit at all: they become durable steering-inbox records plus best-effort constant doorbell lines (`bin/fm-task-inbox-lib.sh`).
 The verdicts above are delivery-critical only for the local typed plane - harness-native invocations and explicit backend targets - where `fm-send.sh` still never retypes or assumes a confirmed submit for an unconfirmed verdict; its header owns the distinct delivered-unconfirmed exit status and operator response.
 
