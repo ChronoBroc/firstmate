@@ -50,6 +50,7 @@ make_stubs() {  # <dir> -> echoes fakebin dir
   mkdir -p "$fb"
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   send-keys) exit 0 ;;

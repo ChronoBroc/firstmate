@@ -1260,6 +1260,7 @@ test_claude_spawn_reconfirms_trust_at_launch() {
   # directories the store trusted at the moment the pane received it.
   cat > "$fakebin/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 case " \$* " in
   *" send-keys "*"export GOTMPDIR="*)
     [ -e '$case_dir/dropped' ] || { cp '$case_dir/stale-copy.json' '$config/.claude.json'; touch '$case_dir/dropped'; } ;;

@@ -265,6 +265,7 @@ test_the_cooldown_starts_when_delivery_finishes() {
   mv "$fakebin/tmux" "$fakebin/tmux-real"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 if [ "${1:-}" = send-keys ]; then sleep 2; fi
 exec "$(dirname "$0")/tmux-real" "$@"
@@ -529,6 +530,7 @@ test_teardown_cannot_leave_its_replacement_in_cooldown() {
   mv "$fakebin/tmux" "$fakebin/tmux-real"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 if [ "${1:-}" = send-keys ]; then
   : > "$FM_FAKE_TMUX_SEND_SIGNAL"

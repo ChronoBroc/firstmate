@@ -293,6 +293,7 @@ make_polytoken_submit_pane() {  # <dir> <pane-command>
   printf ' Running for 1.02s\n%s\n\n%s\n\n%s\n' "$RULE" "$RULE" "$footer" > "$dir/running"
   cat > "$dir/bin/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 case "\$1" in
   display-message)
     case "\$*" in
@@ -802,6 +803,7 @@ EOF
   fakebin=$(make_polytoken_fakebin "$case_dir/fake")
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 printf '%s\n' "$*" >>"${PTFAKE_TMUX_LOG:?}"
 case "$*" in

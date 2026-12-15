@@ -1231,6 +1231,7 @@ HREDELIVER="$TMP_ROOT/hredeliver"; new_home "$HREDELIVER"
 RING_BIN=$(fm_fakebin "$TMP_ROOT/ring-tmux-stub")
 cat > "$RING_BIN/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 case "${1:-}" in
   send-keys)

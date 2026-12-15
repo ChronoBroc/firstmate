@@ -763,6 +763,7 @@ install_pool_world_tmux() {  # <fakebin> <world-dir> <slot-root>
   mkdir -p "$world"
   cat > "$fakebin/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 set -u
 world='$world'
 slots='$slots'

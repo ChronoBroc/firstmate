@@ -142,7 +142,14 @@ sleep 1  # let the loop start and settle
 TMUX_SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-shim.XXXXXX")
 cat > "$TMUX_SHIM_DIR/tmux" <<SHIM
 #!/usr/bin/env bash
-if [ "\${1:-}" = "send-keys" ] && [ -f "$STATE_DIR/.swallow-enter" ]; then
+if [ "\${1:-}" = if-shell ] && [ -f "$STATE_DIR/.swallow-enter" ]; then
+  _orig=("\$@")
+  for _fm_last; do :; done
+  eval "set -- \$_fm_last"
+  case " \$* " in
+    *" Enter "*) ;;
+    *) exec "$REAL_TMUX" -L "$SOCKET" "\${_orig[@]}" ;;
+  esac
   shift
   _args=()
   for _arg in "\$@"; do
@@ -354,11 +361,14 @@ test_scenario_b() {
   # swallowed Enter, the retry path fires).
   sleep 8
 
+  [ ! -e "$STATE_DIR/.swallow-enter" ] \
+    || fail "Scenario B: the armed Enter was never swallowed, so the retry path was not exercised"
+
   # Assert: exactly ONE terminal-safe marker in the log (no duplicate, no loss).
   local marker_count
   marker_count=$(awk -F '\t' '{ hex=$1; count += gsub(/e281a3/, "", hex) } END { print count + 0 }' "$LOG_FILE")
   [ "$marker_count" -eq 1 ] \
-    || fail "Scenario B: expected exactly 1 U+2063 marker, got $marker_count (duplicate or lost)"
+    || fail "Scenario B:expected exactly 1 U+2063 marker, got $marker_count (duplicate or lost)"
 
   # Assert: the digest line is classified as "injection" and starts with the
   # terminal-safe sentinel marker (hex starts with e281a3).

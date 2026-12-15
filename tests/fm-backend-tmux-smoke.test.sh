@@ -4,7 +4,7 @@
 # "run a real tmux smoke test (create session, send text + Enter, capture,
 # list, kill)" from data/fm-backend-design-d7/report.md. Every other suite in
 # this repo fakes tmux; this one is the one place that talks to a REAL tmux
-# server, isolated on a private socket (`-L`) so it never touches the host's
+# server, isolated on a private socket (`-S`) so it never touches the host's
 # actual sessions.
 set -u
 
@@ -28,12 +28,12 @@ wait_for_capture_text() {  # <target> <text> [samples]
 
 command -v tmux >/dev/null 2>&1 || { echo "skip: tmux not found"; exit 0; }
 REAL_TMUX=$(command -v tmux)
-SOCKET="fm-backend-smoke-$$"
+SOCKET=
 SHIM_DIR=
 trap cleanup_all EXIT
 
 cleanup_all() {
-  "$REAL_TMUX" -L "$SOCKET" kill-server >/dev/null 2>&1 || true
+  "$REAL_TMUX" -S "$SOCKET" kill-server >/dev/null 2>&1 || true
   [ -n "${SHIM_DIR:-}" ] && rm -rf "$SHIM_DIR"
 }
 
@@ -41,9 +41,10 @@ cleanup_all() {
 # socket, so bin/backends/tmux.sh's bare `tmux ...` invocations never touch the
 # host's real sessions.
 SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-backend-smoke.XXXXXX")
+SOCKET="$SHIM_DIR/socket"
 cat > "$SHIM_DIR/tmux" <<SH
 #!/usr/bin/env bash
-exec "$REAL_TMUX" -f /dev/null -L "$SOCKET" "\$@"
+exec "$REAL_TMUX" -f /dev/null -S "$SOCKET" "\$@"
 SH
 chmod +x "$SHIM_DIR/tmux"
 PATH="$SHIM_DIR:$PATH"
@@ -80,6 +81,68 @@ if fm_backend_tmux_create_task "$SESSION" "$WINDOW" "$HOME" 2>/dev/null; then
   fail "fm_backend_tmux_create_task should refuse an existing window name"
 fi
 pass "real tmux: fm_backend_tmux_create_task creates a window and refuses a duplicate"
+
+# --- pane modes --------------------------------------------------------------
+
+mode_target="$SESSION:mode-test"
+tmux new-window -d -t "$SESSION" -n mode-test 'cat' || fail "create mode test pane"
+for action in copy-mode choose-tree; do
+  tmux "$action" -t "$mode_target" || fail "open $action"
+  mode=$(tmux display-message -p -t "$mode_target" '#{pane_mode}')
+  case "$mode" in copy-mode|tree-mode) ;; *) fail "unexpected mode: $mode" ;; esac
+  for op in send_key send_literal send_text_line; do
+    if "fm_backend_tmux_$op" "$mode_target" q 2>"$SHIM_DIR/error"; then
+      fail "$op reported delivery into $mode"
+    fi
+    grep -Fq "$mode" "$SHIM_DIR/error" || fail "$op did not name $mode"
+  done
+  verdict=$(fm_backend_tmux_send_text_submit "$mode_target" q 1 0 0 2>"$SHIM_DIR/error")
+  [ "$verdict" = send-failed ] || fail "submit into $mode: $verdict"
+  grep -Fq "$mode" "$SHIM_DIR/error" || fail "submit did not name $mode"
+  verdict=$(fm_tmux_submit_enter_core "$mode_target" 1 0 2>"$SHIM_DIR/error")
+  [ "$verdict" = send-failed ] || fail "Enter into $mode: $verdict"
+  grep -Fq "$mode" "$SHIM_DIR/error" || fail "Enter did not name $mode"
+  [ "$(tmux display-message -p -t "$mode_target" '#{pane_mode}')" = "$mode" ] || fail "keys disturbed $mode"
+  tmux send-keys -t "$mode_target" q || fail "close $mode"
+  pass "real tmux: refused keys, lines, literals and submit in $mode"
+done
+tmux kill-window -t "$mode_target"
+tmux new-window -d -t "$SESSION" -n mode-test 'cat' || fail "recreate mode test pane"
+# A mode that opens after one Enter went through leaves the submit unconfirmed:
+# that Enter may already have queued the message, so it is not known undelivered
+# and the refused retry is not proof the message is still pending or queued.
+for composer in pending pending-unproven pending:busy; do
+  verdict=$(
+    fm_tmux_composer_state() { tmux copy-mode -t "$mode_target"; printf '%s' "${composer%:busy}"; }
+    fm_pane_is_busy() { [ "${composer#*:}" = busy ]; }
+    fm_tmux_submit_enter_core "$mode_target" 3 0 2>"$SHIM_DIR/error"
+  )
+  [ "$verdict" = pending ] || fail "Enter refused after an accepted Enter ($composer): $verdict"
+  grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused retry did not name copy-mode ($composer)"
+  tmux send-keys -t "$mode_target" q || fail "close copy-mode after the retry"
+done
+pass "real tmux: an Enter refused after an accepted Enter stays unconfirmed"
+tmux kill-window -t "$mode_target"
+
+# Guarded sends deliver every byte. Indented and comment lines after a newline
+# are dropped when a tmux command string is reparsed, so they are checked here.
+bytes_target="$SESSION:bytes-test"
+tmux new-window -d -t "$SESSION" -n bytes-test "stty raw -echo && : > '$SHIM_DIR/bytes-ready' && exec cat > '$SHIM_DIR/bytes'" || fail "create byte receiver"
+for _ in $(seq 1 100); do [ -e "$SHIM_DIR/bytes-ready" ] && break; sleep 0.1; done
+[ -e "$SHIM_DIR/bytes-ready" ] || fail "byte receiver did not become ready"
+message=$'example\n return 1\n# do not run\n\tend; it\'s "$HOME" \\n `x` #{pane_id} {\n}\n~'
+fm_backend_tmux_send_literal "$bytes_target" "$message" || fail "send_literal multiline"
+fm_backend_tmux_send_text_line "$bytes_target" "~$message" || fail "send_text_line multiline"
+expected="$message~$message"$'\r'
+expected_size=$(printf '%s' "$expected" | wc -c)
+for _ in $(seq 1 100); do
+  [ "$(wc -c < "$SHIM_DIR/bytes" 2>/dev/null || echo 0)" -ge "$expected_size" ] && break
+  sleep 0.1
+done
+[ "$(od -c "$SHIM_DIR/bytes")" = "$(printf '%s' "$expected" | od -c)" ] \
+  || fail "guarded sends altered the text:"$'\n'"$(od -c "$SHIM_DIR/bytes")"
+tmux kill-window -t "$bytes_target"
+pass "real tmux: guarded literals and lines arrive byte for byte"
 
 # --- send text + Enter -------------------------------------------------------
 

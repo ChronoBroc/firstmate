@@ -165,6 +165,7 @@ EOF
   basebin=$(make_fake_tmux "$TMP_ROOT/known-fail-fake")
   cat > "$rejectbin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 [ "${1:-}" != send-keys ] || exit 1
 exec "$FM_BASE_TMUX" "$@"
 SH
@@ -211,6 +212,7 @@ EOF
   basebin=$(make_fake_tmux "$TMP_ROOT/reconcile-race-fake")
   cat > "$blockbin/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 if [ "${1:-}" = send-keys ]; then
   touch "$FM_RECONCILE_RACE_ENTERED"
   while [ ! -f "$FM_RECONCILE_RACE_RELEASE" ]; do sleep 0.02; done

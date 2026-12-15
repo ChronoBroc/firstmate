@@ -275,6 +275,7 @@ make_relaunch_stub() {  # <case-dir>
   mkdir -p "$fb"
   cat > "$fb/tmux" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- $_fm_last"; fi
 set -u
 D=$FM_FAKE_DIR
 case "${1:-}" in

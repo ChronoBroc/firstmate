@@ -45,6 +45,7 @@ make_stubs() {
   esac
   cat >"$fb/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
 set -u
 printf '%s\n' "\$*" >> "$dir/tmux.log"
 case "\${1:-}" in
