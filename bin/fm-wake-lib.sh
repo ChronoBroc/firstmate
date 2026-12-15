@@ -1012,9 +1012,7 @@ _fm_recovery_marker_write_locked() {
 # source republishes the current episode as already announced: the close it
 # hands to main is that episode's delivery. An undelivered:<token> source is a
 # watcher close that returns its own undelivered announcement, read exactly as
-# <token>, to pending; a reclaim source returns announced downtime to pending
-# for a stale watcher singleton whose holder recorded no recovery delivery
-# (_fm_watch_lock_reclaim_source).
+# <token>, to pending.
 _fm_recovery_marker_publish() {
   local marker=$1 kind=${2:-downtime} bound=${3:-} source=${4:-watcher}
   local lock saved_token generation='' status=pending previous_append_token='' guard=${5:-} undelivered=''
@@ -1023,7 +1021,7 @@ _fm_recovery_marker_publish() {
   case "$source" in
     undelivered:*) undelivered=${source#undelivered:}; source=watcher ;;
   esac
-  case "$source" in watcher|append|handback|reclaim) ;; *) return 1 ;; esac
+  case "$source" in watcher|append|handback) ;; *) return 1 ;; esac
   if [ "$source" = append ]; then
     FM_WAKE_APPEND_RECOVERY_PREVIOUS_TOKEN=
     FM_WAKE_APPEND_RECOVERY_PUBLISHED_TOKEN=
@@ -1065,8 +1063,7 @@ _fm_recovery_marker_publish() {
         announced:downtime:*)
           if [ "$source" != append ]; then
             generation=${FM_RECOVERY_MARKER_TOKEN##*:}
-            [ "$source" = reclaim ] || [ "$FM_RECOVERY_MARKER_TOKEN" = "$undelivered" ] \
-              || status=announced
+            [ "$FM_RECOVERY_MARKER_TOKEN" = "$undelivered" ] || status=announced
           fi
           ;;
       esac
@@ -1511,8 +1508,7 @@ fm_recovery_transition() {
       ;;
     clear-stale-lock)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" \
-        "$(_fm_watch_lock_reclaim_source "$target")" || return 1
+      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || return 1
       fm_lock_remove_path "$target"
       ;;
     *) return 2 ;;
@@ -1635,26 +1631,8 @@ fm_lock_try_acquire_steal_mutex() {  # <steal-lock>
   fm_lock_try_create "$lockdir"
 }
 
-# Print the recovery publication source for reclaiming the stale watcher
-# singleton <lockdir>: watcher when its holder's identity-bound delivery record
-# (bin/fm-push-transition-lib.sh watch_delivery_publish) shows it delivered the
-# recovery close, else reclaim.
-_fm_watch_lock_reclaim_source() {  # <lockdir>
-  local pid identity
-  pid=$(cat "$1/pid" 2>/dev/null || true)
-  identity=$(cat "$1/pid-identity" 2>/dev/null || true)
-  identity=$(printf '%s' "$identity" | tr '\t\r\n' '   ')
-  if [ -n "$pid" ] && [ -n "$identity" ] \
-    && grep -Fxq -- "$pid	$identity	check: rearm-resurface" "$STATE/.watch-deliveries.log" 2>/dev/null; then
-    printf 'watcher\n'
-  else
-    printf 'reclaim\n'
-  fi
-}
-
 fm_lock_try_acquire() {
   local lockdir=$1 marker_publish_bound=${2:-} pid steal cur rc steal_owner primary_owner current
-  local reclaim_source
   FM_LOCK_HELD_PID=
   FM_LOCK_HELD_PATH=
   FM_LOCK_OWNER_DIR=
@@ -1732,9 +1710,8 @@ fm_lock_try_acquire() {
     return 1
   fi
 
-  [ "$lockdir" != "$STATE/.watch.lock" ] || reclaim_source=$(_fm_watch_lock_reclaim_source "$lockdir")
   if [ "$lockdir" = "$STATE/.watch.lock" ] \
-    && ! _fm_recovery_marker_publish "$STATE/.watcher-down" downtime "$marker_publish_bound" "$reclaim_source"; then
+    && ! _fm_recovery_marker_publish "$STATE/.watcher-down" downtime "$marker_publish_bound"; then
     fm_lock_release "$steal"
     if [ -n "$marker_publish_bound" ]; then
       # The marker lock refused inside the caller's bound: surface it as the
