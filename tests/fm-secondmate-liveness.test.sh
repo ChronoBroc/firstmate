@@ -352,7 +352,7 @@ SH
 new_world() {
   local name=$1 w
   w="$TMP_ROOT/$name"
-  mkdir -p "$w/home/state" "$w/home/config"
+  mkdir -p "$w/home/state" "$w/home/config" "$w/home/data"
   touch "$w/home/state/.last-watcher-beat"
   printf 'codex\n' > "$w/home/config/crew-harness"
   printf '%s\n' "$w"

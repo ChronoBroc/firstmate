@@ -849,7 +849,13 @@ EOF
     append_evidence lifecycle "status file unreadable: $STATUS_SCAN_ERROR; catch-up stays gated" "$evidence"
     lifecycle_ok=0
   fi
-  render_return_brief "$evidence" "$blockers" "$since" "$drain_ok"
+  remove_evidence lifecycle 'recovery evidence publication failed; retry catch-up before ordinary work' "$evidence" || lifecycle_ok=0
+  remove_evidence lifecycle 'durable wake acknowledgement command publication failed; retry catch-up before ordinary work' "$evidence" || lifecycle_ok=0
+  # Reuse the consumed drain diagnostics file for the rendered brief.
+  if ! render_return_brief "$evidence" "$blockers" "$since" "$drain_ok" > "$drain_err" || ! cat "$drain_err"; then
+    append_evidence lifecycle 'recovery evidence publication failed; retry catch-up before ordinary work' "$evidence"
+    lifecycle_ok=0
+  fi
   if [ "$HELD_READ_FAILED" -eq 1 ]; then
     append_evidence lifecycle "held set unreadable: $HELD_READ_PATH; catch-up stays gated" "$evidence"
     lifecycle_ok=0
