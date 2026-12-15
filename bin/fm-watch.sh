@@ -4060,6 +4060,7 @@ if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ] \
   fm_recovery_marker_reopen_announced "$WATCHER_DOWNTIME_MARKER" "$STARTUP_LOCK_BOUND" \
     || startup_lock_failed "could not be reopened safely"
 fi
+FM_RECOVERY_MARKER_WRITTEN_TOKEN=
 [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] || WATCHER_RECOVERY_ARMING=1
 fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER" "$STARTUP_LOCK_BOUND" \
   || startup_lock_failed "could not be consumed safely"
@@ -4167,6 +4168,7 @@ rerecord_device_shifted_pr_poll() {  # <id>
 resurface_after_downtime() {
   local offer generation rc=0
   if [ "$WATCHER_RECOVERY_PENDING" -ne 1 ]; then
+    FM_RECOVERY_MARKER_WRITTEN_TOKEN=
     WATCHER_RECOVERY_ARMING=1
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
       echo "watcher: recovery state could not be consumed safely" >&2
