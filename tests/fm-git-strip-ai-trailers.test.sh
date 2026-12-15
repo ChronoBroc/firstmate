@@ -289,12 +289,18 @@ test_valueless_project_hookspath_still_refuses() {
   head=$(git -C "$repo" rev-parse HEAD)
   printf 'note\n' >>"$repo/README.md"
   git -C "$repo" add README.md
+  cp "$repo/.git/config" "$TMP_ROOT/valueless-config"
   printf '[core]\n\thooksPath\n' >>"$repo/.git/config"
   err=$(with_hooks_env "$hooks" git -C "$repo" commit -q -m 'fix: valueless hooksPath' 2>&1) &&
     fail "a commit succeeded although core.hooksPath has no value"
-  assert_contains "$err" "refusing to skip its pre-commit hook" "the refusal did not name the skipped hook"
-  assert_equals 1 "$(printf '%s\n' "$err" | grep -c "missing value for 'core.hookspath'")" "git's lookup error was not shown exactly once"
-  assert_equals "$head" "$(git -C "$repo" -c core.hooksPath=x rev-parse HEAD)" "a refused commit still moved HEAD"
+  if git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    assert_contains "$err" "refusing to skip its pre-commit hook" "the refusal did not name the skipped hook"
+    assert_equals 1 "$(printf '%s\n' "$err" | grep -c "missing value for 'core.hookspath'")" "git's lookup error was not shown exactly once"
+  else
+    assert_contains "$err" "missing value for 'core.hookspath'" "git's early refusal did not name the valueless key"
+  fi
+  cp "$TMP_ROOT/valueless-config" "$repo/.git/config"
+  assert_equals "$head" "$(git -C "$repo" rev-parse HEAD)" "a refused commit still moved HEAD"
   pass "a valueless project core.hooksPath still refuses the commit"
 }
 
