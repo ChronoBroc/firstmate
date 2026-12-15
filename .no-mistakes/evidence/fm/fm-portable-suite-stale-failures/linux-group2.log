@@ -1,0 +1,42 @@
+Note: switching to 'b9a13385916dde2f7e12ca3ef5cd45f7450ab7ea'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+fm-test-linux: 3 on Linux 6.12.76-linuxkit
+ok - a remote-seeded secondmate home allocates and launches from its Treehouse pool
+ok - a Treehouse slot claim names the launched task, refuses when unclaimable, and is dropped by a locked abort
+ok - a launch refused after its slot claim leaves the pool for a retry and a second task
+ok - a refused polytoken launch leaves its per-id paths alone while another spawn holds the per-id lock
+ok - a refused codex launch closes its window and drops its slot claim
+ok - the treehouse-get isolation refusal points only at what survives the abort
+ok - linked spawning home: primary preserves the primary before any refresh
+ok - linked spawning home: primary-alias preserves the primary before any refresh
+ok - linked spawning home: spawning preserves the primary before any refresh
+ok - linked spawning home: scout preserves the primary before any refresh
+ok - a stale pooled worktree refreshes to current origin/main before a crew branch is created
+fatal: Unable to read current working directory: No such file or directory
+fatal: fetch-pack: invalid index-pack output
+tests/fm-spawn-pool-base-freshen.test.sh: line 47: /tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher/advanced-main.txt: No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+tests/fm-spawn-pool-base-freshen.test.sh: line 1047: /tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher/feature-only.txt: No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+fatal: cannot change to '/tmp/fm-spawn-pool-base-freshen.LT6x5o/named-base-ship/publisher': No such file or directory
+not ok - a ship spawn with a matching base branch should launch
+tests/fixtures.sh: line 436: /work/bin/fm-spawn.sh: No such file or directory: expected exit 0, got 127
