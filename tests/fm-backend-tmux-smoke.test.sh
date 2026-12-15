@@ -122,34 +122,23 @@ for composer in pending pending-unproven pending:busy; do
   tmux send-keys -t "$mode_target" q || fail "close copy-mode after the retry"
 done
 pass "real tmux: an Enter refused after an accepted Enter stays unconfirmed"
-# Text typed before a mode opened stays in the input box; text refused before
-# typing does not.
-verdict=$(
-  fm_tmux_composer_state() { printf pending; }
-  sleep() { tmux copy-mode -t "$mode_target"; }
-  fm_tmux_submit_core "$mode_target" typed 1 0 0 2>"$SHIM_DIR/error"
-)
-[ "$verdict" = send-failed ] || fail "first Enter refused after typing: $verdict"
-grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused first Enter did not name copy-mode"
-grep -Fq 'remains unsent in its input box' "$SHIM_DIR/error" || fail "typed text was not reported left in the input box"
-tmux copy-mode -t "$mode_target"
-fm_tmux_submit_core "$mode_target" untyped 1 0 0 >/dev/null 2>"$SHIM_DIR/error"
-grep -Fq copy-mode "$SHIM_DIR/error" || fail "refused literal did not name copy-mode"
-if grep -Fq 'input box' "$SHIM_DIR/error"; then fail "untyped text was reported left in the input box"; fi
-tmux send-keys -t "$mode_target" q || fail "close copy-mode after the submit"
-pass "real tmux: only text typed before a refused Enter is reported left in the input box"
 tmux kill-window -t "$mode_target"
 
 # Guarded sends deliver every byte. Indented and comment lines after a newline
 # are dropped when a tmux command string is reparsed, so they are checked here.
 bytes_target="$SESSION:bytes-test"
-tmux new-window -d -t "$SESSION" -n bytes-test "stty raw -echo; cat > '$SHIM_DIR/bytes'" || fail "create byte receiver"
-sleep 0.3
+tmux new-window -d -t "$SESSION" -n bytes-test "stty raw -echo && : > '$SHIM_DIR/bytes-ready' && exec cat > '$SHIM_DIR/bytes'" || fail "create byte receiver"
+for _ in $(seq 1 100); do [ -e "$SHIM_DIR/bytes-ready" ] && break; sleep 0.1; done
+[ -e "$SHIM_DIR/bytes-ready" ] || fail "byte receiver did not become ready"
 message=$'example\n return 1\n# do not run\n\tend; it\'s "$HOME" \\n `x` #{pane_id} {\n}\n~'
 fm_backend_tmux_send_literal "$bytes_target" "$message" || fail "send_literal multiline"
 fm_backend_tmux_send_text_line "$bytes_target" "~$message" || fail "send_text_line multiline"
-sleep 0.3
 expected="$message~$message"$'\r'
+expected_size=$(printf '%s' "$expected" | wc -c)
+for _ in $(seq 1 100); do
+  [ "$(wc -c < "$SHIM_DIR/bytes" 2>/dev/null || echo 0)" -ge "$expected_size" ] && break
+  sleep 0.1
+done
 [ "$(od -c "$SHIM_DIR/bytes")" = "$(printf '%s' "$expected" | od -c)" ] \
   || fail "guarded sends altered the text:"$'\n'"$(od -c "$SHIM_DIR/bytes")"
 tmux kill-window -t "$bytes_target"

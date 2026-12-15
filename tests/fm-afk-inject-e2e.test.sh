@@ -142,8 +142,14 @@ sleep 1  # let the loop start and settle
 TMUX_SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-shim.XXXXXX")
 cat > "$TMUX_SHIM_DIR/tmux" <<SHIM
 #!/usr/bin/env bash
-if [ "\${1:-}" = if-shell ]; then for _fm_last; do :; done; eval "set -- \$_fm_last"; fi
-if [ "\${1:-}" = "send-keys" ] && [ -f "$STATE_DIR/.swallow-enter" ]; then
+if [ "\${1:-}" = if-shell ] && [ -f "$STATE_DIR/.swallow-enter" ]; then
+  _orig=("\$@")
+  for _fm_last; do :; done
+  eval "set -- \$_fm_last"
+  case " \$* " in
+    *" Enter "*) ;;
+    *) exec "$REAL_TMUX" -L "$SOCKET" "\${_orig[@]}" ;;
+  esac
   shift
   _args=()
   for _arg in "\$@"; do
