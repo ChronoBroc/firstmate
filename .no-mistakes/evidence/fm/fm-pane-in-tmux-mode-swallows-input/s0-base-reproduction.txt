@@ -1,0 +1,16 @@
+### BASE commit 107c08cb, pane_in_mode=1 pane_mode=copy-mode
+===== BASE: typed explicit-target steer while copy-mode
+$ /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fm-lab.2yO5BZ/base/bin/fm-send.sh fm:fm-t1 Reply with exactly: BASE-LEAK
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+[exit=0]
+after: pane_in_mode=1 pane_mode=copy-mode
+closed: pane_in_mode=0 pane_mode=
+--- composer after closing:
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5  context 0%
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+NOTE (tester): the base-commit `tmux send-keys -l` into copy-mode hung >2min; the tester killed that tmux child (pid 27250); base fm-send then exited 0 ("delivered") although no text reached the Claude composer (see composer above).

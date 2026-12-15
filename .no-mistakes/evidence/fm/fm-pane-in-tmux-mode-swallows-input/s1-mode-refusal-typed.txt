@@ -1,0 +1,68 @@
+### opened choose-tree: pane_in_mode=1 pane_mode=tree-mode
+===== typed explicit-target steer while choose-tree
+$ bin/fm-send.sh fm:fm-t1 Reply with exactly: LEAK-choose-tree
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: tmux pane fm:fm-t1 is in tree-mode; close the mode before sending keys
+error: text not sent to fm:fm-t1 (tmux send failed; tried explicit target 'fm:fm-t1' matched /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.meta; backend=tmux)
+[exit=1]
+after: pane_in_mode=1 pane_mode=tree-mode windows=[fm-t1 ]
+===== --key Enter while choose-tree
+$ bin/fm-send.sh fm:fm-t1 --key Enter
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux pane fm:fm-t1 is in tree-mode; close the mode before sending keys
+error: key 'Enter' not sent to fm:fm-t1 (tmux send failed; tried explicit target 'fm:fm-t1' matched /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.meta; backend=tmux)
+[exit=1]
+===== --key C-c while choose-tree
+$ bin/fm-send.sh fm:fm-t1 --key C-c
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux pane fm:fm-t1 is in tree-mode; close the mode before sending keys
+error: key 'C-c' not sent to fm:fm-t1 (tmux send failed; tried explicit target 'fm:fm-t1' matched /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.meta; backend=tmux)
+[exit=1]
+after: pane_in_mode=1 pane_mode=tree-mode windows=[fm-t1 ]
+closed: pane_in_mode=0 pane_mode=
+--- claude composer after closing (must not contain LEAK):
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5  context 0%
+  ⏵⏵ auto mode on (shift+tab to cycle)
+### opened copy-mode: pane_in_mode=1 pane_mode=copy-mode
+===== typed explicit-target steer while copy-mode
+$ bin/fm-send.sh fm:fm-t1 Reply with exactly: LEAK-copy-mode
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux pane fm:fm-t1 is in copy-mode; close the mode before sending keys
+error: text not sent to fm:fm-t1 (tmux send failed; tried explicit target 'fm:fm-t1' matched /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.meta; backend=tmux)
+[exit=1]
+after: pane_in_mode=1 pane_mode=copy-mode windows=[fm-t1 ]
+===== --key Enter while copy-mode
+$ bin/fm-send.sh fm:fm-t1 --key Enter
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux pane fm:fm-t1 is in copy-mode; close the mode before sending keys
+error: key 'Enter' not sent to fm:fm-t1 (tmux send failed; tried explicit target 'fm:fm-t1' matched /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.meta; backend=tmux)
+[exit=1]
+===== --key C-c while copy-mode
+$ bin/fm-send.sh fm:fm-t1 --key C-c
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux pane fm:fm-t1 is in copy-mode; close the mode before sending keys
+error: key 'C-c' not sent to fm:fm-t1 (tmux send failed; tried explicit target 'fm:fm-t1' matched /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.meta; backend=tmux)
+[exit=1]
+after: pane_in_mode=1 pane_mode=copy-mode windows=[fm-t1 ]
+closed: pane_in_mode=0 pane_mode=
+--- claude composer after closing (must not contain LEAK):
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5  context 0%
+  ⏵⏵ auto mode on (shift+tab to cycle)

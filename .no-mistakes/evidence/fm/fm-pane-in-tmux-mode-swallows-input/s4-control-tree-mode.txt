@@ -1,0 +1,21 @@
+### pane_in_mode=1 pane_mode=tree-mode
+===== fm-control interrupt t1 while tree-mode
+$ bin/fm-control.sh t1 interrupt
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+error: tmux pane fm:fm-t1 is in tree-mode; close the mode before sending keys
+error: interrupt key Escape was not delivered to task t1 on tmux
+[exit=1]
+after: pane_in_mode=1 pane_mode=tree-mode
+===== fm-control exit t1 while tree-mode
+$ timeout 90 bin/fm-control.sh t1 exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+error: tmux pane fm:fm-t1 is in tree-mode; close the mode before sending keys
+error: the exit command could not be sent to task t1 on tmux
+[exit=1]
+after: pane_in_mode=1 pane_mode=tree-mode  pane_current_command=claude
+closed: pane_in_mode=0 pane_mode=
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5  context 0%
+  ⏵⏵ auto mode on (shift+tab to cycle)

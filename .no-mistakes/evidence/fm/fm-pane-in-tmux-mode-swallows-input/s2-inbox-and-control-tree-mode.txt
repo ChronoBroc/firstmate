@@ -1,0 +1,25 @@
+### pane_in_mode=1 pane_mode=tree-mode
+===== inbox steer by task id t1 while tree-mode
+$ bin/fm-send.sh t1 Reply with exactly: INBOX-STEER-OK
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: tmux pane fm:fm-t1 is in tree-mode; close the mode before sending keys
+fm-send: doorbell did not reach fm:fm-t1; the steer is durably recorded at /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ/state/t1.inbox/001.msg and the watcher will re-ring
+[exit=0]
+inbox records:
+/state/t1.inbox/001.msg
+after: pane_in_mode=1 pane_mode=tree-mode
+===== fm-control interrupt t1 while tree-mode
+$ bin/fm-control.sh t1 interrupt
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+REFUSED: task t1 has a missing, empty, or ambiguous worktree identity; preserving task state.
+The record needs exactly one worktree= line naming the copy this task holds: add it, fill it in, or keep only the right one of several, then re-run.
+A pool slot handed on to another task since is still safe to name: cleanup reads that slot's own .fm-slot-owner claim and then leaves the slot untouched, while a slot with no claim is proved only by that worktree listing.
+[exit=1]
+after: pane_in_mode=1 pane_mode=tree-mode
+closed: pane_in_mode=0 pane_mode=
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5  context 0%
+  ⏵⏵ auto mode on (shift+tab to cycle)

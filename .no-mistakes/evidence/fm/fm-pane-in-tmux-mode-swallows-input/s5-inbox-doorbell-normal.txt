@@ -1,0 +1,16 @@
+===== inbox steer by task id with no mode open
+$ bin/fm-send.sh t1 Just reply DOORBELL-SEEN; do not run any commands.
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.2yO5BZ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+[exit=0]
+--- claude pane:
+  Ran 1 shell command · 1 failed
+⏺ $FM_TASK_INBOX is unset. Let me look for the t1.inbox directory.
+⏺ Running 1 shell command…
+· Warping… (6s · ↓ 189 tokens)
+  ⎿  Tip: Drag and drop images into your terminal
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5  context 9%
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
