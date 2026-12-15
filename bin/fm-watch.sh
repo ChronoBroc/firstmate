@@ -3979,7 +3979,7 @@ pr_poll_publish_release() {
 }
 
 watcher_cleanup() {
-  local cleanup_status=0 owns_lock=0 transition=release-lock staged lock
+  local cleanup_status=0 owns_lock=0 transition=release-lock staged lock recovery_token
   # Join any interrupted owner creation/publication before the release sweep:
   # a child must not publish a lock or staging directory after we removed ours.
   fm_lock_wait_pending_mutation
@@ -4013,9 +4013,13 @@ watcher_cleanup() {
     lock=${staged%.owner."$FM_LOCK_OWNER_SCOPE".*}
     fm_lock_discard_staged_owners "$lock" "$FM_LOCK_OWNER_SCOPE" "$WATCHER_PID"
   done
-  if [ "$owns_lock" -eq 1 ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ] \
+  recovery_token=${WATCHER_RECOVERY_TOKEN:-}
+  if [ -n "${WATCHER_RECOVERY_ARMING:-}" ] && [ -n "${FM_RECOVERY_MARKER_WRITTEN_TOKEN:-}" ]; then
+    recovery_token=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+  fi
+  if [ "$owns_lock" -eq 1 ] && [ -n "$recovery_token" ] \
     && [ "${FM_WATCH_DELIVERED_REASON:-}" != "check: rearm-resurface" ] \
-    && ! fm_recovery_marker_reopen_token "$WATCHER_DOWNTIME_MARKER" "$WATCHER_RECOVERY_TOKEN" \
+    && ! fm_recovery_marker_reopen_token "$WATCHER_DOWNTIME_MARKER" "$recovery_token" \
       "$CLEANUP_LOCK_BOUND"; then
     echo "watcher: undelivered recovery could not be reopened" >&2
     cleanup_status=1
@@ -4056,6 +4060,7 @@ startup_lock_failed() {
 }
 WATCHER_RECOVERY_PENDING=0
 WATCHER_RECOVERY_TOKEN=
+WATCHER_RECOVERY_ARMING=
 if [ -n "${FM_LOCK_RECOVERED_PID:-}" ]; then
   WATCHER_RECOVERY_PENDING=1
 fi
@@ -4064,6 +4069,7 @@ if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ] \
   fm_recovery_marker_reopen_announced "$WATCHER_DOWNTIME_MARKER" "$STARTUP_LOCK_BOUND" \
     || startup_lock_failed "could not be reopened safely"
 fi
+[ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] || WATCHER_RECOVERY_ARMING=1
 fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER" "$STARTUP_LOCK_BOUND" \
   || startup_lock_failed "could not be consumed safely"
 if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
@@ -4072,6 +4078,7 @@ elif [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
   WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
   WATCHER_RECOVERY_PENDING=1
 fi
+WATCHER_RECOVERY_ARMING=
 # Side-band ledger publication, detached from the poll loop.
 #
 # The poll loop owns the liveness beacon below, and fm-guard.sh reads that
@@ -4169,16 +4176,18 @@ rerecord_device_shifted_pr_poll() {  # <id>
 resurface_after_downtime() {
   local offer generation rc=0
   if [ "$WATCHER_RECOVERY_PENDING" -ne 1 ]; then
+    [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] || WATCHER_RECOVERY_ARMING=1
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
       echo "watcher: recovery state could not be consumed safely" >&2
       exit 1
     fi
-    [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
-    WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
-    if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] && [ "$FM_RECOVERY_MARKER_QUEUED" != 1 ]; then
-      WATCHER_RECOVERY_TOKEN=
+    if [ "$FM_RECOVERY_MARKER_ACTION" != recover ] \
+      || { [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ] && [ "$FM_RECOVERY_MARKER_QUEUED" != 1 ]; }; then
+      WATCHER_RECOVERY_ARMING=
       return 0
     fi
+    WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+    WATCHER_RECOVERY_ARMING=
   fi
 
   # A host consumes the offer itself, including the grant for a routine turn.
@@ -4186,11 +4195,13 @@ resurface_after_downtime() {
     && offer=$(fm_attended_wake_offer "check: rearm-resurface") \
     && [ "$(printf '%s\n' "$offer" | sed -n 's/^recovery=//p')" = 1 ]; then
     # Routine rows stay durable until a consumer acknowledges their sequences.
-    if [ -n "$WATCHER_RECOVERY_TOKEN" ] && [ ! -s "$FM_WAKE_QUEUE" ]; then
-      generation=${WATCHER_RECOVERY_TOKEN##*:}
-      fm_recovery_marker_begin_handling "$WATCHER_DOWNTIME_MARKER" "$generation" "$WATCHER_RECOVERY_TOKEN" || rc=$?
-      [ "$rc" -ne 0 ] || fm_recovery_marker_retire_idle "$WATCHER_DOWNTIME_MARKER" "$generation" || rc=$?
+    if [ -z "$WATCHER_RECOVERY_TOKEN" ] || [ -s "$FM_WAKE_QUEUE" ]; then
+      WATCHER_RECOVERY_PENDING=0
+      return 0
     fi
+    generation=${WATCHER_RECOVERY_TOKEN##*:}
+    fm_recovery_marker_begin_handling "$WATCHER_DOWNTIME_MARKER" "$generation" "$WATCHER_RECOVERY_TOKEN" || rc=$?
+    [ "$rc" -ne 0 ] || fm_recovery_marker_retire_idle "$WATCHER_DOWNTIME_MARKER" "$generation" || rc=$?
     case "$rc" in
       0|3)
         WATCHER_RECOVERY_PENDING=0

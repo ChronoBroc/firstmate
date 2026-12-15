@@ -997,13 +997,14 @@ _fm_recovery_marker_write_locked() {
     generation="${pid}.${epoch}.${tmp##*.}"
   fi
   token="$status:$kind:$generation"
+  FM_RECOVERY_MARKER_WRITTEN_TOKEN=$token
   if ! printf '%s\n' "$token" > "$tmp" \
     || ! chmod 0600 "$tmp" \
     || ! _fm_atomic_replace "$tmp" "$marker"; then
+    FM_RECOVERY_MARKER_WRITTEN_TOKEN=
     rm -f -- "$tmp"
     return 1
   fi
-  FM_RECOVERY_MARKER_WRITTEN_TOKEN=$token
 }
 
 # Apply the downtime republication states owned by docs/watcher-continuity.md
@@ -1296,6 +1297,7 @@ fm_recovery_lock_wait() {  # <lockdir> <bound-seconds>
 _fm_recovery_marker_arm_check() {
   local marker=$1 bound=${2:-} lock line quarantine
   FM_RECOVERY_MARKER_ACTION='none'
+  FM_RECOVERY_MARKER_WRITTEN_TOKEN=
   FM_RECOVERY_MARKER_QUEUED=0
   lock="${marker}.lock"
   fm_recovery_lock_wait "$FM_WAKE_QUEUE_LOCK" "$bound" || return 1

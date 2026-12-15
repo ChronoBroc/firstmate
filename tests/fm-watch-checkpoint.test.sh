@@ -221,9 +221,15 @@ test_hostless_recovery_stays_quiet() {
     expect_code 124 "$status" "hostless $kind recovery reached main: $(cat "$home/out" "$home/err")"
     if [ "$kind" = routine ]; then
       grep -q 'demo.turn-ended' "$home/state/.wake-queue" || fail "routine row was lost"
+      mkdir "$home/state/late.status"
+      status=0
+      FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+        "$CHECKPOINT" --seconds 12 >"$home/out" 2>"$home/err" || status=$?
+      expect_code 0 "$status" "a routine recovery kept off main was not routed again: $(cat "$home/out" "$home/err")"
+      assert_contains "$(cat "$home/out")" "check: rearm-resurface" "newly unreadable work after a routine recovery missing"
     fi
   done
-  pass "hostless checkpoints keep empty and routine downtime recoveries off main"
+  pass "hostless checkpoints keep empty and routine downtime recoveries off main until work for main appears"
 }
 
 test_hostless_unsafe_recovery_reaches_main() {
