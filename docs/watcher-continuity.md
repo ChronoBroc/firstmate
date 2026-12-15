@@ -262,7 +262,8 @@ An unreadable source, query failure or timeout leaves the wake for main.
 Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
 For an empty recovery it takes handling only for the exact announcement it checked; if taking or retiring that handling fails, it hands the episode back as announced downtime and wakes main instead.
 A watcher that exits without delivering the wake or retiring the episode, including one that announced it during the exit or kept routine rows off main, returns that exact announcement to pending in the same bounded close publication that releases its singleton, so the next arm or checkpoint routes it again.
-If that publication cannot take the marker lock, the singleton stays as stale lock evidence, and reclaiming any stale singleton returns a still-announced downtime episode to pending before the reclaiming watcher can block, so its next arm check announces and routes it again.
+If that publication cannot take the marker lock, the singleton stays as stale lock evidence, and reclaiming a stale singleton returns a still-announced downtime episode to pending before the reclaiming watcher can block, so its next arm check announces and routes it again.
+The exception is a singleton whose holder's identity-bound delivery record (`state/.watch-deliveries.log`) shows it printed `check: rearm-resurface`: that episode was delivered, so it stays announced and is not routed again.
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
 

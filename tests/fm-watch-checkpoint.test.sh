@@ -282,18 +282,25 @@ test_hostless_recovery_interrupted_during_query_stays_pending() {
   pass "a hostless recovery interrupted during its query stays pending for the next checkpoint"
 }
 
-# A stale singleton means a watcher died before its close publication, so its
-# announcement cannot be shown delivered (docs/watcher-continuity.md
-# "Recovery routing"): a replacement interrupted before it routes the episode
-# must leave it for the next checkpoint to deliver.
-test_reclaimed_recovery_interrupted_before_routing_stays_pending() {
-  local home holder status dead_pid=999999 i=0
-  home=$(make_home reclaimed-interrupted)
+# A stale singleton means a watcher died before its close publication. Its
+# announcement stays delivered only when its identity-bound delivery record
+# shows the recovery close (docs/watcher-continuity.md "Recovery routing");
+# otherwise a replacement interrupted before routing it leaves it pending.
+make_reclaimed_home() {  # <name>; prints the home
+  local home dead_pid=999999
+  home=$(make_home "$1")
   : > "$home/config/supervision-host-off"
   printf 'announced:downtime:reclaimed.1.aaa\n' > "$home/state/.watcher-down"
   while kill -0 "$dead_pid" 2>/dev/null; do dead_pid=$((dead_pid + 1)); done
   mkdir "$home/state/.watch.lock"
   printf '%s\n' "$dead_pid" > "$home/state/.watch.lock/pid"
+  printf 'dead-watcher-identity\n' > "$home/state/.watch.lock/pid-identity"
+  printf '%s\n' "$home"
+}
+
+test_reclaimed_recovery_interrupted_before_routing_stays_pending() {
+  local home holder status i=0
+  home=$(make_reclaimed_home reclaimed-interrupted)
   mkdir "$home/state/late.status"
   FM_HOME="$home" bash -c '
     . "$1"
@@ -305,8 +312,14 @@ test_reclaimed_recovery_interrupted_before_routing_stays_pending() {
   holder=$!
   while [ ! -e "$home/state/.wake-queue.lock" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
   [ -e "$home/state/.wake-queue.lock" ] || fail "fixture: the queue lock was not held"
+  status=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 2 >"$home/out" 2>"$home/err" || true
+    "$CHECKPOINT" --seconds 2 >"$home/out" 2>"$home/err" || status=$?
+  expect_code 124 "$status" "interrupted reclaimed recovery: $(cat "$home/out" "$home/err")"
+  assert_not_contains "$(cat "$home/out")" "check: rearm-resurface" "an interrupted replacement delivered a wake"
+  [ ! -e "$home/state/.watch.lock" ] || fail "the stale singleton was not reclaimed and released"
+  [ "$(cat "$home/state/.watcher-down")" = "pending:downtime:reclaimed.1.aaa" ] \
+    || fail "the undelivered reclaimed announcement is not pending: $(cat "$home/state/.watcher-down")"
   : > "$home/lock-release"
   wait "$holder" 2>/dev/null || true
   status=0
@@ -314,7 +327,22 @@ test_reclaimed_recovery_interrupted_before_routing_stays_pending() {
     "$CHECKPOINT" --seconds 12 >"$home/out" 2>"$home/err" || status=$?
   expect_code 0 "$status" "a reclaimed recovery interrupted before routing was lost: $(cat "$home/out" "$home/err")"
   assert_contains "$(cat "$home/out")" "check: rearm-resurface" "reclaimed recovery with unreadable work missing"
-  pass "a reclaimed recovery interrupted before routing reaches main at the next checkpoint"
+  pass "a reclaimed undelivered recovery interrupted before routing reaches main at the next checkpoint"
+}
+
+test_reclaimed_delivered_recovery_is_not_routed_again() {
+  local home status pid
+  home=$(make_reclaimed_home reclaimed-delivered)
+  pid=$(cat "$home/state/.watch.lock/pid")
+  printf '%s\tdead-watcher-identity\tcheck: rearm-resurface\n' "$pid" > "$home/state/.watch-deliveries.log"
+  status=0
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+    "$CHECKPOINT" --seconds 4 >"$home/out" 2>"$home/err" || status=$?
+  expect_code 124 "$status" "a delivered reclaimed recovery was routed again: $(cat "$home/out" "$home/err")"
+  [ "$(cat "$home/state/.watcher-down")" = "announced:downtime:reclaimed.1.aaa" ] \
+    || fail "the delivered reclaimed announcement was reopened: $(cat "$home/state/.watcher-down")"
+  [ ! -e "$home/state/.watch.lock" ] || fail "the stale singleton was not reclaimed and released"
+  pass "a reclaimed recovery its dead watcher recorded delivering is not routed again"
 }
 
 test_never_announced_recovery_is_announced_once() {
@@ -537,6 +565,7 @@ test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
 test_hostless_recovery_interrupted_during_query_stays_pending
 test_reclaimed_recovery_interrupted_before_routing_stays_pending
+test_reclaimed_delivered_recovery_is_not_routed_again
 test_quiet_checkpoint_exits_124_cleanly
 test_gnu_timeout_runs_the_watcher_bound
 test_non_gnu_timeout_uses_gnu_gtimeout
