@@ -1,0 +1,10 @@
+== HEAD: second checkpoint on the retired-empty host-off home ==
+exit=124 out=checkpoint: no actionable wake within 6s| marker=pending:downtime:62417.1797359838.k2y9NA
+== base: fm-watch-arm.sh --restart (Claude/Pi arm path), host-off, empty queue ==
+after 8s: arm exited
+arm output: watcher: started pid=70403 (beacon fresh)|check: rearm-resurface|
+marker: announced:downtime:armdemo.1.aaa
+== head: fm-watch-arm.sh --restart (Claude/Pi arm path), host-off, empty queue ==
+after 8s: arm exited
+arm output: watcher: FAILED - refusing to arm from a disposable validation checkout: {run-worktree}/bin|
+marker: pending:downtime:armdemo.1.aaa

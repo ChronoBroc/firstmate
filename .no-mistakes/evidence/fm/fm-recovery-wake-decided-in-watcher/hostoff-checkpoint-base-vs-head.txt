@@ -1,0 +1,20 @@
+== BASE 284c26ef ==
+/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/drive.sh: line 7: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/base-empty/state/.wake-queue: No such file or directory
+[base] empty: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=0
+[base] routine: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=       1
+/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/drive.sh: line 7: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/base-blocked/state/.wake-queue: No such file or directory
+[base] blocked: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=0
+[base] mainrow: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=       1
+/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/drive.sh: line 7: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/base-unreadable/state/.wake-queue: No such file or directory
+[base] unreadable: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=0
+[base] routine: exit=0 stdout=signal: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/base-routine/state/late2.status| marker=pending:downtime:97019.1797359798.YMg5B2 queue_rows=       3
+== HEAD b5989195 ==
+/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/drive.sh: line 7: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/head-empty/state/.wake-queue: No such file or directory
+[head] empty: exit=124 stdout=checkpoint: no actionable wake within 6s| marker=pending:downtime:3504.1797359804.sfUHyT queue_rows=0
+[head] routine: exit=124 stdout=checkpoint: no actionable wake within 6s| marker=pending:downtime:demo.1.aaa queue_rows=       1
+/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/drive.sh: line 7: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/head-blocked/state/.wake-queue: No such file or directory
+[head] blocked: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=0
+[head] mainrow: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=       1
+/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/drive.sh: line 7: /var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T//fmtest.JsS1k2/head-unreadable/state/.wake-queue: No such file or directory
+[head] unreadable: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=0
+[head] routine: exit=0 stdout=check: rearm-resurface| marker=announced:downtime:demo.1.aaa queue_rows=       1

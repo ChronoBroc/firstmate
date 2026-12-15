@@ -1,0 +1,27 @@
+== head: fm-watch-arm.sh --restart, host-off, empty queue (then append main-owned row) ==
+after 8s: arm still live (no wake delivered)
+arm output: watcher: started pid=54524 (beacon fresh)|
+marker: acked:handling:armdemo.1.aaa
+appending a main-owned check row to the durable queue
+tests/wake-helpers.sh:.:8: no such file or directory: ./lib.sh
+tests/wake-helpers.sh:19: command not found: fm_test_tmproot
+tests/wake-helpers.sh:35: command not found: fm_test_tmproot
+tests/wake-helpers.sh:36: read-only file system: /rec
+chmod: /rec: No such file or directory
+tests/wake-helpers.sh:.:57: no such file or directory: /bin/fm-watch-key-lib.sh
+_: line 2: /bin/fm-wake-lib.sh: No such file or directory
+_: line 3: fm_wake_append: command not found
+arm did not wake after append
+final arm exit=143 output: watcher: started pid=54524 (beacon fresh)| marker=pending:downtime:54524.1797359925.GS0xpp
+== head: fm-watch-arm.sh --restart, host-off, unseen blocked status ==
+after 8s: arm exited
+arm output: watcher: started pid=2215 (beacon fresh)|check: rearm-resurface|
+marker: announced:downtime:armdemo.1.aaa
+final arm exit=0 output: watcher: started pid=2215 (beacon fresh)|check: rearm-resurface| marker=announced:downtime:armdemo.1.aaa
+== head: fm-watch-arm.sh --restart, host-off, empty queue (then append main-owned row) [rerun with bash append] ==
+after 8s: arm still live (no wake delivered)
+arm output: watcher: started pid=39981 (beacon fresh)|
+marker: acked:handling:armdemo.1.aaa
+appending a main-owned check row to the durable queue
+final arm exit=0 output: watcher: started pid=39981 (beacon fresh)|check: rearm-resurface| marker=announced:downtime:57214.1797359954.pMZgG3
+queue: check inbox:demo check: captain inbox note|
