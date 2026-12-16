@@ -1524,8 +1524,11 @@ fm_recovery_transition() {
       ;;
     clear-stale-lock)
       [ -n "$target" ] || return 1
-      _fm_recovery_publish_stale "$marker" "$target" "${value:-downtime}" "$bound" || return 1
-      fm_lock_remove_path "$target"
+      if ! fm_lock_try_acquire "$target" "$bound"; then
+        [ -z "$FM_LOCK_HELD_PATH" ] && [ -n "$FM_LOCK_HELD_PID" ] && fm_lock_holder_alive "$target" "$FM_LOCK_HELD_PID"
+        return
+      fi
+      fm_lock_release "$target"
       ;;
     *) return 2 ;;
   esac

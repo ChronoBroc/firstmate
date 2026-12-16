@@ -385,6 +385,67 @@ test_stale_singleton_claim_ownership() {
   pass "stale singleton reclaim retries only its owner's undelivered announcement"
 }
 
+# Restart clears a stale singleton through the same steal-mutex reclaim as a
+# checkpoint: while another reclaimer holds the steal mutex restart consumes no
+# claim, and once that reclaimer owns the singleton restart leaves its
+# publication and its singleton alone, so generation G is reopened only once.
+test_restart_clear_races_checkpoint_reclaim() {
+  local home state lib holder rc i
+  home=$(make_home restart-clear-race)
+  state="$home/state"
+  lib="$ROOT/bin/fm-wake-lib.sh"
+  printf '%s\n' announced:downtime:1.2.race > "$state/.watcher-down"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+    printf "%s\n" announced:downtime:1.2.race > "$STATE/.watch.lock/recovery-claim"
+  ' _ "$lib" || fail "stale singleton fixture"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_try_acquire_steal_mutex "$STATE/.watch.lock.steal" || exit 10
+    : > "$STATE/steal-held"
+    while [ ! -e "$STATE/steal-release" ]; do sleep 0.05; done
+    fm_lock_release "$STATE/.watch.lock.steal"
+  ' _ "$lib" &
+  holder=$!
+  i=0
+  while [ ! -e "$state/steal-held" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  [ -e "$state/steal-held" ] || { kill "$holder"; fail "steal mutex fixture"; }
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1" && fm_recovery_transition "$STATE/.watcher-down" clear-stale-lock "$STATE/.watch.lock" downtime
+  ' _ "$lib" && { kill "$holder"; fail "restart cleared a singleton another reclaimer was stealing"; }
+  [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.race ] \
+    || { kill "$holder"; fail "restart consumed the claim without the steal mutex: $(cat "$state/.watcher-down")"; }
+  : > "$state/steal-release"
+  wait "$holder" 2>/dev/null || true
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$STATE/.watch.lock" || exit 10
+    : > "$STATE/reclaimed"
+    while [ ! -e "$STATE/reclaim-release" ]; do sleep 0.05; done
+    fm_lock_release "$STATE/.watch.lock"
+  ' _ "$lib" &
+  holder=$!
+  i=0
+  while [ ! -e "$state/reclaimed" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  [ -e "$state/reclaimed" ] || { kill "$holder"; fail "checkpoint reclaim fixture"; }
+  [ "$(cat "$state/.watcher-down")" = pending:downtime:1.2.race ] \
+    || { kill "$holder"; fail "checkpoint reclaim did not retry: $(cat "$state/.watcher-down")"; }
+  printf '%s\n' announced:downtime:1.2.race > "$state/.watcher-down"
+  rc=0
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1" && fm_recovery_transition "$STATE/.watcher-down" clear-stale-lock "$STATE/.watch.lock" downtime
+  ' _ "$lib" || rc=$?
+  [ "$(cat "$state/.watch.lock/pid" 2>/dev/null)" = "$holder" ] \
+    || { kill "$holder"; fail "restart removed the reclaiming checkpoint's singleton"; }
+  : > "$state/reclaim-release"
+  wait "$holder" 2>/dev/null || true
+  [ "$rc" -eq 0 ] || fail "restart failed beside a live reclaimer (rc=$rc)"
+  [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.race ] \
+    || fail "restart reopened a generation the reclaimer delivered: $(cat "$state/.watcher-down")"
+  pass "restart and checkpoint reclaim reopen an undelivered generation once"
+}
+
 test_never_announced_recovery_is_announced_once() {
   local home out err status
   home=$(make_home pending-recovery)
@@ -603,6 +664,7 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 
 test_stale_checkpoint_recovery
 test_stale_singleton_claim_ownership
+test_restart_clear_races_checkpoint_reclaim
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
 test_hostless_recovery_interrupted_during_query_stays_pending
