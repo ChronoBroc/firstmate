@@ -264,8 +264,8 @@ An unreadable source, query failure or timeout leaves the wake for main.
 Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
 For an empty recovery it takes handling only for the exact announcement it checked; if taking or retiring that handling fails, it hands the episode back as announced downtime and wakes main instead.
 A watcher that exits without delivering the wake or retiring the episode, including one that announced it during the exit or kept routine rows off main, returns that exact announcement to pending in the same bounded close publication that releases its singleton, so the next arm or checkpoint routes it again.
-The watcher records its exact outstanding announcement in the singleton before publishing the marker.
-If the watcher dies or cannot take the marker lock during cleanup, stale-lock reclamation and restart return only that matching claim to pending.
+Only an arm check that announces a generation records that exact announcement as a claim in the singleton, before publishing the marker; republishing an inherited announcement never writes one.
+If the watcher dies or cannot take the marker lock during cleanup, stale-lock reclamation and restart return only that matching claim to pending, including when the replacement process reuses the dead watcher's pid.
 A checkpoint that inherits an announcement has no claim, so reclaiming its lock never repeats a delivery by an earlier watcher.
 The watcher clears the claim immediately before printing the wake and restores it if output fails.
 An uncatchable stop between clearing the claim and writing to stdout can lose that wake, but cannot duplicate a delivered wake.

@@ -343,6 +343,48 @@ test_stale_checkpoint_recovery() {
   done
 }
 
+# A dead checkpoint's singleton is reclaimed against docs/watcher-continuity.md:
+# an inherited announcement stays announced even after the dead owner's cleanup
+# republished it mid arm check, and a replacement reusing the dead owner's pid
+# still returns that owner's own undelivered announcement to pending.
+test_stale_singleton_claim_ownership() {
+  local home state rc
+  home=$(make_home stale-claim-inherited)
+  state="$home/state"
+  printf '%s\n' announced:downtime:1.2.inherited > "$state/.watcher-down"
+  rc=0
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+    WATCHER_RECOVERY_ARMING=1
+    fm_recovery_marker_publish "$STATE/.watcher-down" || exit 11
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || rc=$?
+  [ "$rc" -eq 0 ] || fail "inherited cleanup fixture (rc=$rc)"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$STATE/.watch.lock" || exit 12
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || rc=$?
+  [ "$rc" -eq 0 ] || fail "inherited stale reclaim (rc=$rc)"
+  [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.inherited ] \
+    || fail "stale reclaim reopened an inherited delivery: $(cat "$state/.watcher-down")"
+
+  home=$(make_home stale-claim-recycled)
+  state="$home/state"
+  printf '%s\n' announced:downtime:1.2.own > "$state/.watcher-down"
+  rc=0
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+    printf "%s\n" announced:downtime:1.2.own > "$STATE/.watch.lock/recovery-claim" || exit 11
+    printf "%s\n" "earlier process start" > "$STATE/.watch.lock/pid-start" || exit 12
+    fm_lock_try_acquire "$STATE/.watch.lock" || exit 13
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || rc=$?
+  [ "$rc" -eq 0 ] || fail "recycled pid reclaim (rc=$rc)"
+  [ "$(cat "$state/.watcher-down")" = pending:downtime:1.2.own ] \
+    || fail "recycled pid reclaim dropped the undelivered retry: $(cat "$state/.watcher-down")"
+  pass "stale singleton reclaim retries only its owner's undelivered announcement"
+}
+
 test_never_announced_recovery_is_announced_once() {
   local home out err status
   home=$(make_home pending-recovery)
@@ -560,6 +602,7 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 }
 
 test_stale_checkpoint_recovery
+test_stale_singleton_claim_ownership
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
 test_hostless_recovery_interrupted_during_query_stays_pending

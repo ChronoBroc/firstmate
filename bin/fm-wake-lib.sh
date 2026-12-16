@@ -987,7 +987,7 @@ _fm_recovery_marker_write_locked() {
   # tests/fm-wake-queue.test.sh).
   # Pid/date failures stay unchecked like the pre-fix sibling assignment so a
   # grammar-valid token is still minted and the durable wake row still appends.
-  local marker=$1 kind=$2 generation=${3:-} status=${4:-pending} tmp pid epoch token
+  local marker=$1 kind=$2 generation=${3:-} status=${4:-pending} claim=${5:-} tmp pid epoch token
   FM_RECOVERY_MARKER_WRITTEN_TOKEN=
   case "$kind" in handling|downtime) ;; *) return 1 ;; esac
   case "$status" in pending|announced|acked) ;; *) return 1 ;; esac
@@ -1000,8 +1000,7 @@ _fm_recovery_marker_write_locked() {
   fi
   token="$status:$kind:$generation"
   FM_RECOVERY_MARKER_WRITTEN_TOKEN=$token
-  if [ "$status:$kind" = announced:downtime ] && [ -n "${WATCHER_RECOVERY_ARMING:-}" ] \
-    && ! printf '%s\n' "$token" > "$STATE/.watch.lock/recovery-claim"; then
+  if [ -n "$claim" ] && ! printf '%s\n' "$token" > "$claim"; then
     FM_RECOVERY_MARKER_WRITTEN_TOKEN=
     rm -f -- "$tmp"
     return 1
@@ -1308,7 +1307,8 @@ fm_recovery_lock_wait() {  # <lockdir> <bound-seconds>
 }
 
 _fm_recovery_marker_arm_check() {
-  local marker=$1 bound=${2:-} lock line quarantine
+  local marker=$1 bound=${2:-} lock line quarantine claim=
+  [ -z "${WATCHER_RECOVERY_ARMING:-}" ] || claim="$STATE/.watch.lock/recovery-claim"
   FM_RECOVERY_MARKER_ACTION='none'
   FM_RECOVERY_MARKER_QUEUED=0
   lock="${marker}.lock"
@@ -1321,7 +1321,7 @@ _fm_recovery_marker_arm_check() {
   [ ! -s "$FM_WAKE_QUEUE" ] || FM_RECOVERY_MARKER_QUEUED=1
   if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
     if [ -s "$FM_WAKE_QUEUE" ]; then
-      if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
+      if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced "$claim"; then
         fm_lock_release "$lock"
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
         return 1
@@ -1340,7 +1340,7 @@ _fm_recovery_marker_arm_check() {
         return 1
       }
     if ! mv -- "$marker" "$quarantine/marker" \
-      || ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
+      || ! _fm_recovery_marker_write_locked "$marker" downtime "" announced "$claim"; then
       rmdir "$quarantine" 2>/dev/null || true
       fm_lock_release "$lock"
       fm_lock_release "$FM_WAKE_QUEUE_LOCK"
@@ -1360,7 +1360,7 @@ _fm_recovery_marker_arm_check() {
       return 0
       ;;
     pending:downtime:*)
-      if ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced; then
+      if ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced "$claim"; then
         fm_lock_release "$lock"
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
         return 1
@@ -1370,7 +1370,7 @@ _fm_recovery_marker_arm_check() {
       ;;
     acked:*)
       if [ -s "$FM_WAKE_QUEUE" ]; then
-        if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
+        if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced "$claim"; then
           fm_lock_release "$lock"
           fm_lock_release "$FM_WAKE_QUEUE_LOCK"
           return 1
@@ -1661,7 +1661,7 @@ fm_lock_try_acquire() {
 
   fm_current_pid current || return 1
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
-  if [ -n "$pid" ] && [ "$pid" = "$current" ]; then
+  if [ -n "$pid" ] && [ "$pid" = "$current" ] && fm_lock_holder_alive "$lockdir" "$pid"; then
     # The recorded holder is THIS very process. Single-threaded bash can only
     # observe that when an interrupting trap abandoned the frame that held the
     # lock mid-critical-section (e.g. TERM inside a recovery-marker section,
