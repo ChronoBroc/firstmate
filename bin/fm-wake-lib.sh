@@ -578,6 +578,7 @@ fm_lock_clean_known_files() {
     "$lockdir/pid-identity" \
     "$lockdir/pid-start" \
     "$lockdir/role" \
+    "$lockdir/recovery-claim" \
     "$lockdir/watcher-path" \
     2>/dev/null || true
 }
@@ -999,6 +1000,12 @@ _fm_recovery_marker_write_locked() {
   fi
   token="$status:$kind:$generation"
   FM_RECOVERY_MARKER_WRITTEN_TOKEN=$token
+  if [ "$status:$kind" = announced:downtime ] && [ -n "${WATCHER_RECOVERY_ARMING:-}" ] \
+    && ! printf '%s\n' "$token" > "$STATE/.watch.lock/recovery-claim"; then
+    FM_RECOVERY_MARKER_WRITTEN_TOKEN=
+    rm -f -- "$tmp"
+    return 1
+  fi
   if ! printf '%s\n' "$token" > "$tmp" \
     || ! chmod 0600 "$tmp" \
     || ! _fm_atomic_replace "$tmp" "$marker"; then
@@ -1459,6 +1466,15 @@ _fm_recovery_marker_handover_restore() {
   return "$status"
 }
 
+_fm_recovery_publish_stale() {
+  local marker=$1 lockdir=$2 kind=$3 bound=$4 claim token=''
+  claim="$lockdir/recovery-claim"
+  if [ -f "$claim" ] && [ ! -L "$claim" ]; then
+    IFS= read -r token < "$claim" || token=''
+  fi
+  _fm_recovery_marker_publish "$marker" "$kind" "$bound" "${token:+undelivered:$token}"
+}
+
 fm_recovery_transition() {
   local marker=$1 action=$2 target=${3:-} value=${4:-} bound=${5:-}
   case "$action" in
@@ -1508,7 +1524,7 @@ fm_recovery_transition() {
       ;;
     clear-stale-lock)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || return 1
+      _fm_recovery_publish_stale "$marker" "$target" "${value:-downtime}" "$bound" || return 1
       fm_lock_remove_path "$target"
       ;;
     *) return 2 ;;
@@ -1711,7 +1727,7 @@ fm_lock_try_acquire() {
   fi
 
   if [ "$lockdir" = "$STATE/.watch.lock" ] \
-    && ! _fm_recovery_marker_publish "$STATE/.watcher-down" downtime "$marker_publish_bound"; then
+    && ! _fm_recovery_publish_stale "$STATE/.watcher-down" "$lockdir" downtime "$marker_publish_bound"; then
     fm_lock_release "$steal"
     if [ -n "$marker_publish_bound" ]; then
       # The marker lock refused inside the caller's bound: surface it as the

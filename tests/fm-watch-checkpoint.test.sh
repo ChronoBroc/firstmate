@@ -287,6 +287,62 @@ test_hostless_recovery_interrupted_during_query_stays_pending() {
   pass "a hostless recovery interrupted during its query stays pending for the next checkpoint"
 }
 
+test_stale_checkpoint_recovery() {
+  local mode home state marker pid status expected reader
+  for mode in inherited delivered interrupted; do
+    home=$(make_home "stale-$mode")
+    state="$home/state"
+    : > "$home/config/supervision-host-off"
+    append_wake "$state" check buried 'check: unacknowledged durable wake' || fail "fixture append"
+    marker="announced:downtime:$(sed 's/^pending:downtime://' "$state/.watcher-down")"
+    if [ "$mode" = inherited ]; then
+      FM_HOME="$home" "$CHECKPOINT" --seconds 12 > "$home/first" || fail "first delivery"
+      assert_contains "$(cat "$home/first")" "check: rearm-resurface" "first recovery missing"
+      rm -f "$state/.last-watcher-beat"
+    else
+      # Hold wake() at the cadence write preceding output.
+      mkfifo "$state/.heartbeat-streak" || fail "fixture fifo"
+    fi
+    FM_HOME="$home" FM_WATCH_FOREGROUND_CHECKPOINT=1 FM_POLL=1 FM_WATCHER_CLEANUP_LOCK_BOUND=1 \
+      "$ROOT/bin/fm-watch.sh" > "$home/watch" 2>&1 &
+    pid=$!
+    wait_for_checkpoint_lock "$home" || { kill -KILL "$pid"; fail "$mode startup"; }
+    [ "$(cat "$state/.watcher-down")" = "$marker" ] || fail "$mode missing announcement"
+    expected=124
+    if [ "$mode" = interrupted ]; then
+      kill -KILL "$pid"
+      expected=0
+    else
+      mkdir "$state/.watcher-down.lock" || fail "fixture marker contention"
+      echo "$$" > "$state/.watcher-down.lock/pid"
+      if [ "$mode" = delivered ]; then
+        cat "$state/.heartbeat-streak" >/dev/null &
+        reader=$!
+        wait_for_exit "$reader" 150 || { kill -KILL "$pid"; fail "wake never reached output"; }
+      else
+        kill -TERM "$pid"
+      fi
+    fi
+    wait_for_exit "$pid" 150 2>/dev/null || [ "$?" != 124 ] || fail "$mode did not exit"
+    rm -f "$state/.heartbeat-streak" "$state/.watcher-down.lock/pid"
+    rmdir "$state/.watcher-down.lock" 2>/dev/null || true
+    [ -e "$state/.watch.lock/pid" ] || fail "$mode left no stale singleton: $(cat "$home/watch")"
+    if [ "$mode" = delivered ]; then
+      assert_contains "$(cat "$home/watch")" "check: rearm-resurface" "stale owner never delivered"
+    else
+      assert_not_contains "$(cat "$home/watch")" "check: rearm-resurface" "unexpected delivery"
+    fi
+    status=0
+    FM_HOME="$home" FM_POLL=1 "$CHECKPOINT" --seconds 4 > "$home/out" 2>&1 || status=$?
+    expect_code "$expected" "$status" "$mode reclaim: $(cat "$home/out")"
+    [ "$(cat "$state/.watcher-down")" = "$marker" ] || fail "$mode changed generation"
+    if [ "$mode" = interrupted ]; then
+      assert_contains "$(cat "$home/out")" "check: rearm-resurface" "missing retry"
+    fi
+    pass "stale checkpoint reclaim respects $mode recovery"
+  done
+}
+
 test_never_announced_recovery_is_announced_once() {
   local home out err status
   home=$(make_home pending-recovery)
@@ -503,6 +559,7 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
   pass "checkpoint: the real host ends its park at the checkpoint bound as a quiet checkpoint"
 }
 
+test_stale_checkpoint_recovery
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
 test_hostless_recovery_interrupted_during_query_stays_pending

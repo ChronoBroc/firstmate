@@ -99,6 +99,12 @@ wake() {
   esac
   trap '' HUP INT TERM
   [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || trap '' PIPE
+  local claim=
+  if [ "$1" = "check: rearm-resurface" ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ]; then
+    trap '' PIPE
+    claim="$STATE/.watch.lock/recovery-claim"
+    : > "$claim" || exit 1
+  fi
   if echo "$1"; then
     output_status=0
     watch_delivery_publish "$1" || true
@@ -106,6 +112,7 @@ wake() {
     FM_WATCH_DELIVERED_REASON=$1
   else
     output_status=1
+    [ -z "$claim" ] || printf '%s\n' "$WATCHER_RECOVERY_TOKEN" > "$claim"
   fi
   if [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ]; then
     "$FM_WAKE_POST_OUTPUT_ACTION" "$output_status" || true
