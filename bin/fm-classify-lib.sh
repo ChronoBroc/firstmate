@@ -1050,8 +1050,7 @@ EOF
         case "$open" in
           "$key"$'\t@resolved\t'*|*$'\n'"$key"$'\t@resolved\t'*) _fm_decision_fold_emit "$open" "$out"; return 0 ;;
         esac
-        if [ "$verb" = "$resolve" ] && _fm_open_set_has "$open" "$key" \
-          && _fm_decision_key "$line" '' stated && [ -n "$stated" ]; then
+        if [ "$verb" = "$resolve" ] && _fm_open_set_has "$open" "$key"; then
           _fm_decision_drop "$open" "$key" open
           _fm_decision_fold_emit "${open:+$open$'\n'}$key"$'\t@resolved\t'"$8" "$out"
           return 0

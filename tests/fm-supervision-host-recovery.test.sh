@@ -498,6 +498,9 @@ SH
     "a note only the branch saw read as delivered to main"
   [ -n "$(awk -F '\t' -v start="$size" '$1 == start' "$reads")" ] \
     || fail "recovery did not scan from the unread note: $(cat "$reads")"
+  # The note sits at the floor; 1500 routine lines (about 45 KB) follow it.
+  [ "$(awk -F '\t' -v start="$size" '$1 >= start {n += $2} END {print n + 0}' "$reads")" -le 8192 ] \
+    || fail "recovery copied the routine suffix after the unread note: $(cat "$reads")"
   assert_contains "$(main_drain "$home")" 'note: answer during branch progress' "main lost the branch-seen note"
   expect_code 1 "$(query_pending "$home")" "presented note counted twice"
   pass "branch-only progress keeps the recovery scan bounded without hiding main's unread notes"
@@ -575,8 +578,43 @@ test_keyless_resolution_names_no_hold() {
   pass "a keyless resolution never names a held call"
 }
 
+test_stated_default_opening_diverges_on_keyless_close() {
+  local home
+  command -v tasks-axi >/dev/null || { pass "skip stated default divergence without tasks-axi"; return; }
+  home=$(make_home stated-default-divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold demo-decision-default --title "Choose access" \
+    --reason "access choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'blocked [key=default]: access\n' > "$home/state/demo.status"
+  assert_contains "$(main_drain "$home")" 'blocked: access' "opening missing"
+  printf 'resolved: ok\nworking: next\n' >> "$home/state/demo.status"
+  expect_code 0 "$(query_pending "$home")" "a keyless close of a stated default opening hid its divergence"
+  assert_contains "$(main_drain "$home")" 'demo-decision-default [key=default] reads resolved' "divergence missing"
+  expect_code 1 "$(query_pending "$home")" "presented divergence counted twice"
+  pass "a keyless close of a stated default opening still diverges from its held call"
+}
+
+test_unavailable_backlog_comparison_is_unknown() {
+  local home fake
+  home=$(make_home divergence-unavailable attended)
+  fake="$home/failing-axi"
+  mkdir -p "$fake" "$home/data"
+  printf '#!/bin/sh\nexit 1\n' > "$fake/tasks-axi"
+  chmod +x "$fake/tasks-axi"
+  printf 'blocked [key=access]: credential missing\n' > "$home/state/demo.status"
+  assert_contains "$(main_drain "$home")" 'credential missing' "opening missing"
+  printf 'resolved [key=access]: ok\nworking: next\n' >> "$home/state/demo.status"
+  expect_code 2 "$(query_pending "$home" PATH="$fake:$PATH" TASKS_AXI_BACKEND=beads)" \
+    "an unreadable non-markdown backlog read as holding no divergence"
+  pass "an unavailable backlog comparison leaves recovery unknown"
+}
+
 fm_test_run \
   test_keyless_resolution_names_no_hold \
+  test_stated_default_opening_diverges_on_keyless_close \
+  test_unavailable_backlog_comparison_is_unknown \
   test_main_delivery_boundary \
   test_reopened_decision \
   test_unread_recovery \

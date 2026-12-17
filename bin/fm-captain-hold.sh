@@ -2292,6 +2292,18 @@ status_log_key_tokens() {  # <status-file>
     sed 's/^\[key=//; s/\]$//' | LC_ALL=C sort -u
 }
 
+# A markdown backlog with no file records no captain calls; any other adapter,
+# or an unresolvable configuration, is not known to be empty.
+backlog_absent() {
+  local data root backend file
+  data=$(fm_backlog_data_absolute "$DATA") || return 1
+  root=$(fm_backlog_root "$data") || return 1
+  backend=$(fm_tasks_axi_backend_resolve "$root" 2>/dev/null) || return 1
+  [ "$backend" = markdown ] || return 1
+  file=$(fm_backlog_file "$data") || return 1
+  [ ! -e "$file" ] && [ ! -L "$file" ]
+}
+
 list_has_line() {  # <newline-separated-list> <value>
   case $'\n'"$1"$'\n' in
     *$'\n'"$2"$'\n'*) return 0 ;;
@@ -2300,7 +2312,7 @@ list_has_line() {  # <newline-separated-list> <value>
 }
 
 command_diverged() {
-  local ids resolve f origin tokens id keys key show title snapshot='' position
+  local ids resolve f origin tokens id keys key show title snapshot='' position stated
   if [ "${1:-}" = --resolved-snapshot ]; then
     shift
     snapshot=$(command cat) || return 2
@@ -2316,11 +2328,9 @@ command_diverged() {
   # A read-only listing on a per-wake path, so it skips the mutation-oriented
   # compatibility floor and its extra probes: a listing this parser cannot read
   # simply yields no candidates and the report stays silent.
-  command -v tasks-axi >/dev/null 2>&1 || return 0
-  ids=$(open_task_ids) || {
-    [ -z "$snapshot" ] || [ ! -e "$DATA/backlog.md" ] || return 2
-    return 0
-  }
+  if [ -n "$snapshot" ] && backlog_absent; then return 0; fi
+  command -v tasks-axi >/dev/null 2>&1 || { [ -z "$snapshot" ] || return 2; return 0; }
+  ids=$(open_task_ids) || { [ -z "$snapshot" ] || return 2; return 0; }
   [ -n "$ids" ] || return 0
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   for f in "$STATE"/*.status; do
@@ -2328,6 +2338,7 @@ command_diverged() {
     origin=$(basename "$f"); origin=${origin%.status}
     if [ -n "$snapshot" ]; then
       tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 "" == origin "" {print $2}')
+      [ -z "$tokens" ] || stated=$(status_log_key_tokens "$f")
     else
       tokens=$(status_log_key_tokens "$f")
     fi
@@ -2344,6 +2355,7 @@ command_diverged() {
       while IFS= read -r key; do
         list_has_line "$tokens" "$key" || continue
         if [ -n "$snapshot" ]; then
+          list_has_line "$stated" "$key" || continue
           position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 "" == origin "" && $2 "" == key "" {print $3; exit}')
         else
           [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue

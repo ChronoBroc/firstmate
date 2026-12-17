@@ -54,17 +54,30 @@ EOF
 }
 
 # Print the byte position of the first line in [start, end) UNREAD STATUS would
-# show, or end. Stops at that line, so a pending answer costs one line.
+# show, or end. Reads bounded chunks and stops at that line, so a pending
+# answer costs one chunk however much routine progress follows it.
 main_unread_floor() {  # <status-file> <start> <end>
-  local f=$1 position=$2 end=$3 chunk line LC_ALL=C
+  local f=$1 position=$2 end=$3 chunk line want=4096 length start found=0 LC_ALL=C
   if [ "$position" -lt "$end" ] && [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ]; then
     chunk="$(_fm_open_decisions_cursor_path "$f").floor.$$"
-    _fm_status_read_span "$f" "$position" "$((end - position))" > "$chunk" 2>/dev/null \
-      || { rm -f "$chunk"; return 1; }
-    while IFS= read -r line || [ -n "$line" ]; do
-      status_line_is_unread_surface "$line" && break
-      position=$((position + ${#line} + 1))
-    done < "$chunk"
+    while [ "$found" -eq 0 ] && [ "$position" -lt "$end" ]; do
+      start=$position
+      length=$((end - position))
+      [ "$length" -le "$want" ] || length=$want
+      _fm_status_read_span "$f" "$position" "$length" > "$chunk" 2>/dev/null \
+        || { rm -f "$chunk"; return 1; }
+      while IFS= read -r line; do
+        if status_line_is_unread_surface "$line"; then found=1; break; fi
+        position=$((position + ${#line} + 1))
+      done < "$chunk"
+      [ "$found" -eq 0 ] || break
+      if [ "$((start + length))" -ge "$end" ]; then
+        [ -z "$line" ] || ! status_line_is_unread_surface "$line" || break
+        position=$end
+      elif [ "$position" -eq "$start" ]; then
+        want=$((want * 2))
+      fi
+    done
     rm -f "$chunk"
   fi
   [ "$position" -le "$end" ] || position=$end
