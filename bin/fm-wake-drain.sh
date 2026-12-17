@@ -38,6 +38,8 @@ SCRIPT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 # shellcheck source=bin/fm-captain-wait-lib.sh
 . "$SCRIPT_DIR/fm-captain-wait-lib.sh"
+# shellcheck source=bin/fm-wake-delivery-lib.sh
+. "$SCRIPT_DIR/fm-wake-delivery-lib.sh"
 
 DRAIN_TMP=
 DRAIN_VIEW_TMP=
@@ -80,6 +82,10 @@ case "$PRESENTATION_LOCK_TIMEOUT" in ''|*[!0-9]*|0) PRESENTATION_LOCK_TIMEOUT=10
 # safe to split: the branch's ack can never remove a row it was not granted,
 # so it can never swallow a main-owned row still waiting for main.
 ACTOR=$(fm_lease_actor) || exit 2
+# The away-mode daemon drains as main but reads only the queue rows, so its
+# drains (FM_WAKE_DRAIN_AUDIENCE=daemon) never count as presenting to main.
+MAIN_PRESENTER=false
+[ "$ACTOR" != main ] || [ "${FM_WAKE_DRAIN_AUDIENCE:-}" = daemon ] || MAIN_PRESENTER=true
 ELIGIBLE_ROWS_FILE="$STATE/.branch-eligible-rows"
 ELIGIBLE_OWNER_FILE="$STATE/.branch-eligible-owner"
 MAIN_ROWS_FILE="$STATE/.main-eligible-rows"
@@ -454,7 +460,11 @@ print_unread_status_section() {
   local snapshot=${1:-} unread task line shown=0
 
   if [ -n "$snapshot" ]; then
-    unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot" "$ACTOR") || return 1
+    if [ "$MAIN_PRESENTER" = true ]; then
+      unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot" main_unread_start) || return 1
+    else
+      unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot") || return 1
+    fi
   else
     unread=$(scan_unread_surface_lines "$STATE") || return 1
   fi
@@ -543,7 +553,7 @@ print_record_divergence_section() {
   local diverged=$1 task origin key title line shown=0 omitted=0 token seen
   local output='' used=0 bytes item_bytes=220 global_bytes=2000
 
-  while IFS=$'\t' read -r seen token _ task origin key title; do
+  while IFS=$'\t' read -r seen token _ _ task origin key title; do
     [ -n "$task" ] || continue
     if [ "$seen" = true ]; then delivery_record "$token"; else unseen=true; fi
     line="$task [key=$key] reads resolved in $origin's status log but is still held for the captain"
@@ -838,69 +848,6 @@ cap_outcome_line() {  # <line> <max-bytes>
   OUTCOME_LINE_BYTES=${#OUTCOME_LINE}
 }
 
-delivery_record() {
-  delivered="${delivered:+$delivered$'\n'}$1"
-}
-
-# Stable partition within each section. A cap can defer a row to the
-# following presentation. Previously shown rows retain their receipts.
-unseen_first() {
-  awk -F '\t' -v section="$1" '
-    NR == FNR {seen[$0]=1; next}
-    section == "decision" && $3 == "@resolved" {next}
-    {
-      token = section == "decision" ? $1 " decision " $2 " " $4 : $3 " divergence " $4 " " $1 " " $2
-      if (token in seen) old[++n]="true" FS token FS $0
-      else print "false" FS token FS $0
-    }
-    END {for (i=1; i<=n; ++i) print old[i]}
-  ' /dev/fd/3 - 3<<< "$previous"
-}
-
-prepare_decision_sections() {
-  local snapshot=$1 history resolved diverged='' bound task endpoint ident previous=''
-  while IFS=$'\t' read -r task endpoint ident; do
-    [ -n "$task" ] || continue
-    status_main_delivery "$STATE" "$task" "$endpoint" "$ident" || return 1
-    previous="$previous"$'\n'"$MAIN_DELIVERY_ROWS"
-  done <<EOF
-$snapshot
-EOF
-  history=$(scan_decision_history_snapshot "$STATE" "$snapshot") || return 1
-  [ -n "$history" ] || return 0
-  local ordered
-  ordered=$(unseen_first decision <<< "$history") || return 1
-  print_open_decisions_section "$ordered" || return 1
-  if [ "$PENDING_QUERY" = true ] && [ "$unseen" = true ]; then return 0; fi
-  resolved=$(printf '%s\n' "$history" | awk -F '\t' '$3 == "@resolved" {print $1 FS $2 FS $4}') || return 1
-  [ -n "$resolved" ] || return 0
-  bound=${FM_DIVERGENCE_TIMEOUT:-20}
-  case "$bound" in ''|*[!0-9]*|0) bound=20 ;; esac
-  if ! diverged=$(fm_run_timed "$bound" "$SCRIPT_DIR/fm-captain-hold.sh" diverged --resolved-snapshot 2>/dev/null <<< "$resolved"); then
-    [ "$PENDING_QUERY" != true ] || return 1
-    return 0
-  fi
-  ordered=$(unseen_first divergence <<< "$diverged") || return 1
-  print_record_divergence_section "$ordered"
-}
-
-commit_main_delivery() {
-  local snapshot=$1 task endpoint ident tmp
-  [ "$ACTOR" = main ] || return 0
-  while IFS=$'\t' read -r task endpoint ident; do
-    [ -n "$task" ] || continue
-    tmp=$(mktemp "$STATE/.main-delivery.XXXXXX") || return 1
-    if ! { printf '%s\n%s\n' "$ident" "$endpoint" &&
-      printf '%s\n' "$delivered" | awk -v task="$task" '$1 == task'
-    } > "$tmp" || ! mv -f "$tmp" "$STATE/.$task.main-delivery"; then
-      rm -f "$tmp"
-      return 1
-    fi
-  done <<EOF
-$snapshot
-EOF
-}
-
 print_status_sections() {
   local delivered='' unseen=false
   local snapshot=${1:-} fully_presented=${2:-} acknowledged prepared
@@ -909,7 +856,8 @@ print_status_sections() {
   acknowledged=$(status_acknowledge_presented_snapshot "$STATE" "$snapshot" "$fully_presented") || return 1
   prepared=$(mktemp "$STATE/.status-presentation.prepared.XXXXXX") || return 1
   if ! {
-    print_unread_status_section "$snapshot" \
+    print_main_delivery_notice "$snapshot" \
+      && print_unread_status_section "$snapshot" \
       && print_status_outcome_backstop_section "$snapshot" \
       && prepare_decision_sections "$snapshot"
   } > "$prepared"; then
@@ -967,7 +915,7 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 # 0 pending, 1 empty, 2 unknown. Only 1 releases an attended recovery.
 pending_for_main() {
   local snapshot backstop rows jq_rc config path rc _FM_STATUS_READS_STRICT=1
-  local unread delivered='' unseen=false
+  local delivered='' unseen=false
   snapshot=$(status_presentation_snapshot "$STATE") || return 2
   backstop=$(print_status_outcome_backstop_section "$snapshot") || return 2
   case "$backstop" in
@@ -975,8 +923,9 @@ pending_for_main() {
     'STATUS OUTCOME BACKSTOP SKIPPED'*) return 2 ;;
     *) return 0 ;;
   esac
-  unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot" main) || return 2
-  [ -z "$unread" ] || return 0
+  rc=0
+  main_unread_pending "$snapshot" || rc=$?
+  [ "$rc" -eq 1 ] || return "$rc"
   prepare_decision_sections "$snapshot" >/dev/null || return 2
   [ "$unseen" = false ] || return 0
   ! fm_afk_contract_away_present "$STATE" || return 1

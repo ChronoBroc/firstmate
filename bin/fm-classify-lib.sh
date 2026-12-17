@@ -1050,7 +1050,8 @@ EOF
         case "$open" in
           "$key"$'\t@resolved\t'*|*$'\n'"$key"$'\t@resolved\t'*) _fm_decision_fold_emit "$open" "$out"; return 0 ;;
         esac
-        if [ "$verb" = "$resolve" ] && _fm_open_set_has "$open" "$key"; then
+        if [ "$verb" = "$resolve" ] && _fm_open_set_has "$open" "$key" \
+          && _fm_decision_key "$line" '' stated && [ -n "$stated" ]; then
           _fm_decision_drop "$open" "$key" open
           _fm_decision_fold_emit "${open:+$open$'\n'}$key"$'\t@resolved\t'"$8" "$out"
           return 0
@@ -2258,7 +2259,7 @@ status_open_decisions_cursor_offset() {  # <status-file>
 # changed status identity reads the current file from offset 0; malformed or
 # unreadable cursor state fails the scan. Symlinks and unreadable status files
 # print nothing.
-status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
+status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>] [<start-offset>]
   local f=$1 captured_end=${2:-} cf offset size actual_size chunk_file line rc=0
   [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
   cf=$(_fm_open_decisions_cursor_path "$f")
@@ -2297,7 +2298,7 @@ status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
 status_line_is_unread_surface() {  # <status-line>
   local line=$1 verb key note resolve held prefix
   [ -n "$line" ] || return 1
-  verb=$(status_line_verb "$line")
+  status_line_verb "$line" verb
   [ "$verb" = note ] && return 0
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
@@ -2342,34 +2343,14 @@ EOF
   return 0
 }
 
-# Main's last successful stdout delivery: identity, endpoint, then one
-# decision or divergence token per delivered entry.
-status_main_delivery() {
-  local path="$1/.$2.main-delivery" endpoint=$3 ident=$4 data
-  MAIN_DELIVERY_OFFSET=0
-  MAIN_DELIVERY_ROWS=''
-  [ -e "$path" ] || [ -L "$path" ] || return 0
-  [ -f "$path" ] && [ ! -L "$path" ] || return 1
-  data=$(command cat "$path") || return 1
-  [ "${data%%$'\n'*}" = "$ident" ] || return 0
-  data=${data#*$'\n'}
-  case "${data%%$'\n'*}" in ''|*[!0-9]*) return 1 ;; esac
-  [ "${data%%$'\n'*}" -le "$endpoint" ] || return 0
-  MAIN_DELIVERY_OFFSET=${data%%$'\n'*}
-  case "$data" in *$'\n'*) MAIN_DELIVERY_ROWS=${data#*$'\n'} ;; esac
-}
-
-scan_unread_surface_snapshot() {  # <state> <task-and-endpoint-snapshot>
-  local state=$1 snapshot=$2 task endpoint ident f lines line
-  local offset
+# An optional <start-fn> prints each task's scan start (task, endpoint, identity
+# as arguments) in place of the presentation cursor.
+scan_unread_surface_snapshot() {  # <state> <task-and-endpoint-snapshot> [<start-fn>]
+  local state=$1 snapshot=$2 task endpoint ident f lines line offset=''
   while IFS=$(printf '\t') read -r task endpoint ident; do
     [ -n "$task" ] || continue
     f="$state/$task.status"
-    offset=''
-    if [ "${3:-}" = main ]; then
-      status_main_delivery "$state" "$task" "$endpoint" "$ident" || return 1
-      offset=$MAIN_DELIVERY_OFFSET
-    fi
+    if [ -n "${3:-}" ]; then offset=$("$3" "$task" "$endpoint" "$ident") || return 1; fi
     lines=$(status_new_lines_since_cursor "$f" "$endpoint" "$offset") || return 1
     [ -n "$lines" ] || continue
     while IFS= read -r line; do

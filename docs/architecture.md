@@ -139,11 +139,12 @@ Because of that, a per-wake read of only the latest line can bury an earlier sti
 The drain coordinates that fold and its annotations through a locked fleet-wide snapshot whose `.status-presentation-cursor` manifest records each status file's identity plus independent annotation and outcome-backstop byte offsets.
 [`pi-supervision-branch.md`](pi-supervision-branch.md#lost-wake-outcome-backstop) owns the bounded lost-wake backstop that uses the latter offset.
 A queued signal annotation prints every status line still unread at the annotation cursor.
-Main separately records successful output in each task's `.main-delivery` receipt, bound to the status file identity.
-Its byte endpoint bounds the next UNREAD STATUS scan for notes and reserved-key pending-reply resolutions, even on an empty queue.
-The receipt also names the decision openings and divergent resolutions that fit on stdout by key and transition byte position.
-The next drain lists unseen entries first within each byte cap and retains delivery proof for previously printed entries still current.
-A branch drain can update the shared fold cache but cannot advance main's receipts.
+Main separately records successful output in each task's `.main-delivery` receipt, bound to the status file identity ([`bin/fm-wake-delivery-lib.sh`](../bin/fm-wake-delivery-lib.sh) owns it).
+Its byte floor bounds the next UNREAD STATUS scan for notes and reserved-key pending-reply resolutions, even on an empty queue.
+The receipt also names the decision openings and divergent resolutions that fit on stdout by key, transition byte position and, for a divergence, the hold's lifecycle identity, so a released and re-held call counts as new.
+The next drain lists unseen entries first within each byte cap and retains delivery proof for previously printed entries still current, including divergences while the backlog comparison is unavailable.
+A drain main does not read, a branch drain or the away-mode daemon's, can update the shared fold cache and move the floor past routine lines, but never past an unread note or resolution and never records an entry as delivered.
+An unreadable receipt is reported on main's next drain, which presents that task again and replaces it.
 The recovery query reads the same incremental fold and backlog comparison without committing their results.
 A missing receipt can replay older entries on the first main drain.
 A third bounded section, RECORD DIVERGENCE, prints on the same drains for the opposite failure: the status fold went quiet on a key that the durable captain-held task still shows as open, so the status side reads as complete while the two records contradict each other; `bin/fm-captain-hold.sh diverged` decides what counts and closes nothing, and `docs/captain-hold-lifecycle.md` owns the mechanism.

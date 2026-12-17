@@ -33,7 +33,8 @@
 #   fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
-#   fm-captain-hold.sh diverged [--resolved-snapshot] (internal stdin: origin, key, position as TSV)
+#   fm-captain-hold.sh diverged [--resolved-snapshot] (internal stdin: origin, key, position as TSV;
+#     each report row then starts with that position and the hold's lifecycle identity)
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
 #   fm-captain-hold.sh reconcile note <task-id> --note-file <path>
@@ -829,6 +830,11 @@ resolve_entry() {  # <origin-or-empty> <entry>; prints "<id> <how>" or fails
     fail "no captain-held task $entry and no migrated hold for it in this home's configured backlog (data directory $DATA); the nearest legacy identity $legacy also resolves to nothing"
   fi
   fail "no captain-held task $entry and no migrated hold for it in this home's configured backlog (data directory $DATA)"
+}
+
+# A hold's lifecycle identity: its hold-set stamp and recorded answer count.
+hold_lifecycle_identity() {  # <shown-task-body>
+  printf '%s#%s\n' "$(body_hold_set_timestamp "$(decode_shown_value "$1")")" "$(resolution_record_count "$1")"
 }
 
 body_hold_set_timestamp() {  # <decoded-task-body>
@@ -2321,7 +2327,7 @@ command_diverged() {
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
     if [ -n "$snapshot" ]; then
-      tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 == origin {print $2}')
+      tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 "" == origin "" {print $2}')
     else
       tokens=$(status_log_key_tokens "$f")
     fi
@@ -2338,7 +2344,7 @@ command_diverged() {
       while IFS= read -r key; do
         list_has_line "$tokens" "$key" || continue
         if [ -n "$snapshot" ]; then
-          position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 == origin && $2 == key {print $3}')
+          position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 "" == origin "" && $2 "" == key "" {print $3; exit}')
         else
           [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue
         fi
@@ -2350,7 +2356,7 @@ command_diverged() {
         # TAB-separated, so it goes through the same sanitizer every other
         # emitted field uses rather than being trusted to stay one clean line.
         title=$(sanitize_field "$(show_field_value "$show" title)")
-        if [ -n "$snapshot" ]; then printf '%s\t' "$position"; fi
+        if [ -n "$snapshot" ]; then printf '%s\t%s\t' "$position" "$(hold_lifecycle_identity "$(show_field "$show" body)")"; fi
         printf '%s\t%s\t%s\t%s\n' "$id" "$origin" "$key" "$title"
         break
       done <<INNER
@@ -2369,7 +2375,7 @@ EOF
 # printed to stderr, because a mechanical closer must never read "cannot tell"
 # as permission to close.
 command_open() {  # <task-id> [--identity] [--distinguish-absent]
-  local id='' identity=0 distinguish_absent=0 data state root file backend show shown_body
+  local id='' identity=0 distinguish_absent=0 data state root file backend
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --identity) identity=1 ;;
@@ -2416,11 +2422,7 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
           printf 'fm-captain-hold: captain call %s is open but its record could not be read\n' "$id" >&2
           exit 2
         }
-        show=$TASK_SHOW_OUTPUT
-        shown_body=$(show_field "$show" body)
-        printf '%s#%s\n' \
-          "$(body_hold_set_timestamp "$(decode_shown_value "$shown_body")")" \
-          "$(resolution_record_count "$shown_body")"
+        hold_lifecycle_identity "$(show_field "$TASK_SHOW_OUTPUT" body)"
       fi
       return 0
     fi
