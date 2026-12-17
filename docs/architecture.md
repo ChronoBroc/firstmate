@@ -143,6 +143,7 @@ Main separately records successful output in each task's `.main-delivery` receip
 Its byte floor bounds the next UNREAD STATUS scan for notes and reserved-key pending-reply resolutions, even on an empty queue.
 The receipt also names the decision openings and divergent resolutions that fit on stdout by key, transition byte position and, for a divergence, the hold's lifecycle identity, so a released and re-held call counts as new.
 The next drain lists unseen entries first within each byte cap and retains delivery proof for previously printed entries still current, including divergences while the backlog comparison is unavailable.
+A session-start drain shows main everything unseen but writes no receipt, because its output is captured and a harness may drop part of it, so each such item is shown again by main's next direct drain.
 A drain main does not read, a branch drain or the away-mode daemon's, can update the shared fold cache and move the floor past routine lines, but never past an unread note or resolution and never records an entry as delivered.
 An unreadable receipt is reported on main's next drain, which presents that task again and replaces it.
 The recovery query reads the same incremental fold and backlog comparison without committing their results.

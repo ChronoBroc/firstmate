@@ -84,7 +84,12 @@ case "$PRESENTATION_LOCK_TIMEOUT" in ''|*[!0-9]*|0) PRESENTATION_LOCK_TIMEOUT=10
 ACTOR=$(fm_lease_actor) || exit 2
 # The away-mode daemon drains as main but reads only the queue rows, so its
 # drains (FM_WAKE_DRAIN_AUDIENCE=daemon) never count as presenting to main.
+# Session start captures its drain (FM_WAKE_DRAIN_AUDIENCE=startup) and its
+# harness may drop part of that capture, so the drain shows main everything
+# unseen but records none of it as shown.
 MAIN_PRESENTER=false
+MAIN_RECEIPTS=true
+[ "${FM_WAKE_DRAIN_AUDIENCE:-}" != startup ] || MAIN_RECEIPTS=false
 [ "$ACTOR" != main ] || [ "${FM_WAKE_DRAIN_AUDIENCE:-}" = daemon ] || MAIN_PRESENTER=true
 ELIGIBLE_ROWS_FILE="$STATE/.branch-eligible-rows"
 ELIGIBLE_OWNER_FILE="$STATE/.branch-eligible-owner"
@@ -457,7 +462,8 @@ EOF
 # when the fold later advances the cursor. Prints nothing when nothing is
 # unread, which is the common case.
 print_unread_status_section() {
-  local snapshot=${1:-} unread task line shown=0
+  local snapshot=${1:-} unread task line shown=0 repeat='not re-printed after this presentation'
+  [ "$MAIN_RECEIPTS" = true ] || repeat="shown again by main's next direct drain"
 
   if [ -n "$snapshot" ]; then
     if [ "$MAIN_PRESENTER" = true ]; then
@@ -475,7 +481,7 @@ print_unread_status_section() {
     [ -n "$line" ] || continue
     line="$task $line"
     if [ "$shown" -eq 0 ]; then
-      printf 'UNREAD STATUS (new since last drain, not re-printed after this presentation):\n' || return 1
+      printf 'UNREAD STATUS (new since last drain, %s):\n' "$repeat" || return 1
     fi
     printf '%s\n' "$line" || return 1
     shown=$((shown + 1))
@@ -605,9 +611,10 @@ settled_wait_fit() {  # <text> <max>
 # settlement whether or not any wake carried it and whatever a supervision
 # session reported about it. Main only, never while an away record exists (the
 # return drain presents it instead), on every harness. Each entry is presented
-# once and exactly its record is removed only after the section reached
-# stdout, under $STATE/.branch-outcomes.lock, skipping removal to the next
-# drain while that lock stays busy; an open record is never removed. A settled
+# once (a session-start drain shows it without counting) and exactly its record
+# is removed only after the section reached stdout, under
+# $STATE/.branch-outcomes.lock, skipping removal to the next drain while that
+# lock stays busy; an open record is never removed. A settled
 # entry always carries its outcome seq and its settling line; the summary is
 # shortened first, then the wait text, to fit. Bounded, and silent when
 # nothing settled.
@@ -661,7 +668,7 @@ EOF
   if [ "$omitted" -gt 0 ]; then
     printf 'SETTLED WAITS: %d more held back (byte cap); they follow on the next drain\n' "$omitted" || return 1
   fi
-  [ -n "$cleared" ] || return 0
+  [ -n "$cleared" ] && [ "$MAIN_RECEIPTS" = true ] || return 0
   fm_lock_acquire_wait_bounded "$lock" "$PRESENTATION_LOCK_TIMEOUT" || return 0
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -871,6 +878,7 @@ print_status_sections() {
     rm -f -- "$prepared"
     return 1
   fi
+  [ "$MAIN_RECEIPTS" = true ] || STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED=
   if ! status_commit_presentation_snapshot "$STATE" "$acknowledged" || ! commit_main_delivery "$snapshot"; then
     rm -f -- "$prepared"
     return 1

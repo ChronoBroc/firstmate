@@ -573,6 +573,7 @@ test_keyless_resolution_names_no_hold() {
   FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold default --title "Unrelated call" \
     --reason "unrelated choice pending" --repo sample >/dev/null || fail "hold setup failed"
   printf 'blocked: access\nresolved: ok\nworking: next\n' > "$home/state/demo.status"
+  [ -z "$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" diverged)" ] || fail "the standalone report named a keyless resolution"
   assert_not_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "a keyless resolution diverged from a held call it never named"
   expect_code 1 "$(query_pending "$home")" "a keyless resolution read as a pending divergence"
   pass "a keyless resolution never names a held call"
@@ -590,6 +591,8 @@ test_stated_default_opening_diverges_on_keyless_close() {
   printf 'blocked [key=default]: access\n' > "$home/state/demo.status"
   assert_contains "$(main_drain "$home")" 'blocked: access' "opening missing"
   printf 'resolved: ok\nworking: next\n' >> "$home/state/demo.status"
+  [ "$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" diverged)" = $'demo-decision-default\tdemo\tdefault\tChoose access' ] \
+    || fail "the standalone report missed the divergence the drain presents"
   expect_code 0 "$(query_pending "$home")" "a keyless close of a stated default opening hid its divergence"
   assert_contains "$(main_drain "$home")" 'demo-decision-default [key=default] reads resolved' "divergence missing"
   expect_code 1 "$(query_pending "$home")" "presented divergence counted twice"
@@ -613,6 +616,7 @@ test_key_prose_names_no_keyless_pair() {
   FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold demo-decision-default --title "Unrelated call" \
     --reason "unrelated choice pending" --repo sample >/dev/null || fail "hold setup failed"
   printf 'working: example [key=default]\nblocked: access\nresolved: ok\nworking: next\n' > "$home/state/demo.status"
+  [ -z "$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" diverged)" ] || fail "the standalone report read key prose as naming the pair"
   assert_not_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "key prose on another line made a keyless pair diverge"
   expect_code 1 "$(query_pending "$home")" "key prose on another line read as a pending divergence"
   pass "key prose on another line never names a keyless pair"

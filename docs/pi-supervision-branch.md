@@ -328,6 +328,7 @@ Reparenting and pid reuse can invalidate a remembered chain, and this answer dec
 
 Every main-actor wake drain checks each task's newest non-blank status event against the latest supervision-branch outcome that causally covers that task's status log.
 When that event is terminal or otherwise captain-facing and remains uncovered, the drain prints it once in `STATUS OUTCOME BACKSTOP`.
+A session-start drain prints it without counting it as shown.
 It does so even if the original queue row was already acknowledged.
 Routine events stay silent, and valid open decisions remain owned by `OPEN DECISIONS`.
 

@@ -2259,10 +2259,11 @@ EOF
 # of fact can prove its first reading wrong - so the report says only that the
 # two records disagree and names both reconciliation directions above.
 #
-# Cost stays flat on a healthy home: one `tasks-axi list`, one key scan per
-# status log, and the precise per-key fold only for a key that already names a
-# still-open task. If tasks-axi is unavailable or its listing cannot be parsed,
-# the guard cannot read the structured record and prints nothing.
+# Cost stays flat on a healthy home: one `tasks-axi list` and the wake drain's
+# own decision fold, read from its cursor without advancing it, so this report
+# and the drain select the same resolutions. If tasks-axi is unavailable or its
+# listing cannot be parsed, the guard cannot read the structured record and
+# prints nothing.
 #
 # Output: one `<task-id>\t<origin>\t<key>\t<title>` line per divergence, in
 # status-log then key order; nothing when the two records agree.
@@ -2282,14 +2283,6 @@ open_task_ids() {
       if ($2 != "done") print id
     }
   '
-}
-
-# Every key token stated anywhere in a status log. A cheap candidate scan: it
-# over-includes tokens that are only prose, and status_key_closing_verb below is
-# what actually decides what the stream says about a key.
-status_log_key_tokens() {  # <status-file>
-  grep -o '\[key=[A-Za-z0-9._-]*\]' "$1" 2>/dev/null |
-    sed 's/^\[key=//; s/\]$//' | LC_ALL=C sort -u
 }
 
 # A markdown backlog with no file records no captain calls; any other adapter,
@@ -2312,9 +2305,11 @@ list_has_line() {  # <newline-separated-list> <value>
 }
 
 command_diverged() {
-  local ids resolve f origin tokens id keys key show title snapshot='' position
+  local ids f origin tokens id keys key show title snapshot='' position positioned=0 unknown=0 history
   if [ "${1:-}" = --resolved-snapshot ]; then
     shift
+    positioned=1
+    unknown=2
     snapshot=$(command cat) || return 2
     [ -n "$snapshot" ] || return 0
   fi
@@ -2328,19 +2323,20 @@ command_diverged() {
   # A read-only listing on a per-wake path, so it skips the mutation-oriented
   # compatibility floor and its extra probes: a listing this parser cannot read
   # simply yields no candidates and the report stays silent.
-  if [ -n "$snapshot" ] && backlog_absent; then return 0; fi
-  command -v tasks-axi >/dev/null 2>&1 || { [ -z "$snapshot" ] || return 2; return 0; }
-  ids=$(open_task_ids) || { [ -z "$snapshot" ] || return 2; return 0; }
+  if backlog_absent; then return 0; fi
+  command -v tasks-axi >/dev/null 2>&1 || return "$unknown"
+  ids=$(open_task_ids) || return "$unknown"
   [ -n "$ids" ] || return 0
-  resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
+  if [ "$positioned" -eq 0 ]; then
+    snapshot=$(status_presentation_snapshot "$STATE") || return 0
+    history=$(PENDING_QUERY=true scan_decision_history_snapshot "$STATE" "$snapshot") || return 0
+    snapshot=$(decision_history_resolutions <<< "$history") || return 0
+    [ -n "$snapshot" ] || return 0
+  fi
   for f in "$STATE"/*.status; do
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
-    if [ -n "$snapshot" ]; then
-      tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 "" == origin "" {print $2}')
-    else
-      tokens=$(status_log_key_tokens "$f")
-    fi
+    tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 "" == origin "" {print $2}')
     [ -n "$tokens" ] || continue
     while IFS= read -r id; do
       [ -n "$id" ] || continue
@@ -2353,12 +2349,8 @@ command_diverged() {
       esac
       while IFS= read -r key; do
         list_has_line "$tokens" "$key" || continue
-        if [ -n "$snapshot" ]; then
-          position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 "" == origin "" && $2 "" == key "" {print $3; exit}')
-        else
-          [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue
-        fi
-        task_show "$id" || { [ -z "$snapshot" ] || return 2; continue; }
+        position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 "" == origin "" && $2 "" == key "" {print $3; exit}')
+        task_show "$id" || { [ "$positioned" -eq 0 ] || return 2; continue; }
         show=$TASK_SHOW_OUTPUT
         [ "$(show_field "$show" state)" != "done" ] || continue
         [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
@@ -2366,7 +2358,7 @@ command_diverged() {
         # TAB-separated, so it goes through the same sanitizer every other
         # emitted field uses rather than being trusted to stay one clean line.
         title=$(sanitize_field "$(show_field_value "$show" title)")
-        if [ -n "$snapshot" ]; then printf '%s\t%s\t' "$position" "$(hold_lifecycle_identity "$(show_field "$show" body)")"; fi
+        if [ "$positioned" -eq 1 ]; then printf '%s\t%s\t' "$position" "$(hold_lifecycle_identity "$(show_field "$show" body)")"; fi
         printf '%s\t%s\t%s\t%s\n' "$id" "$origin" "$key" "$title"
         break
       done <<INNER

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Main's delivery receipts for bin/fm-wake-drain.sh, which sources this file and
-# owns STATE, PENDING_QUERY, MAIN_PRESENTER and the section renderers it calls.
+# owns STATE, PENDING_QUERY, MAIN_PRESENTER, MAIN_RECEIPTS and the section
+# renderers it calls.
 #
 # Each task's state/.<task>.main-delivery holds the status file identity, main's
 # unread floor, then one token per decision opening or record divergence that
 # reached main's stdout. Every byte before the floor either reached main or
 # holds nothing UNREAD STATUS would show, so a drain main does not read (branch
 # or the away-mode daemon) may move the floor past routine lines only, and never
-# writes tokens. Only a drain presenting to main records what it printed.
+# writes tokens. Only a drain presenting to main records what it printed, and a
+# session-start drain, whose output is captured, writes no receipt at all.
 
 # Read one receipt into MAIN_DELIVERY_OFFSET and MAIN_DELIVERY_ROWS. A receipt
 # for another file identity, or past the snapshot endpoint, reads as absent.
@@ -133,7 +135,7 @@ EOF
   print_open_decisions_section "$ordered" || return 1
   # shellcheck disable=SC2154 # unseen belongs to the calling presentation
   if [ "$PENDING_QUERY" = true ] && [ "$unseen" = true ]; then return 0; fi
-  resolved=$(printf '%s\n' "$history" | awk -F '\t' '$3 == "@resolved" {print $1 FS $2 FS $4}') || return 1
+  resolved=$(decision_history_resolutions <<< "$history") || return 1
   [ -n "$resolved" ] || return 0
   bound=${FM_DIVERGENCE_TIMEOUT:-20}
   case "$bound" in ''|*[!0-9]*|0) bound=20 ;; esac
@@ -153,6 +155,7 @@ EOF
 # routine lines, keeping main's tokens.
 commit_main_delivery() {  # <snapshot>
   local snapshot=$1 task endpoint ident tmp floor rows
+  [ "$MAIN_RECEIPTS" = true ] || return 0
   while IFS=$'\t' read -r task endpoint ident; do
     [ -n "$task" ] || continue
     if [ "$MAIN_PRESENTER" = true ]; then
