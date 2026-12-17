@@ -406,12 +406,114 @@ test_stale_reclaim_follows_delivery_record() {
   state="$home/state"
   announce_and_die "$state" 1.2.handback
   FM_STATE_OVERRIDE="$state" bash -c '
-    . "$1" && fm_recovery_marker_handback "$STATE/.watcher-down"
+    . "$1" && fm_recovery_marker_handback "$STATE/.watcher-down" delivered
   ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "host handback"
   reclaim_watch_lock "$state" || fail "handback stale reclaim"
   [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.handback ] \
     || fail "stale reclaim reopened a generation the host handed back: $(cat "$state/.watcher-down")"
+
+  home=$(make_home stale-watcher-handback)
+  state="$home/state"
+  announce_and_die "$state" 1.2.republished
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1" && fm_recovery_marker_handback "$STATE/.watcher-down"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "watcher handback"
+  reclaim_watch_lock "$state" || fail "watcher handback stale reclaim"
+  [ "$(cat "$state/.watcher-down")" = pending:downtime:1.2.republished ] \
+    || fail "a watcher that died after its handback and before its wake was not retried: $(cat "$state/.watcher-down")"
   pass "stale reclaim retries only an announced generation no owner delivered"
+}
+
+# A live successor announces G and the host then hands G back and emits it.
+# docs/watcher-continuity.md: G is delivered once, so the successor neither
+# prints G when it resumes nor returns it to pending when stopped first.
+test_live_successor_honors_host_delivery() {
+  local mode home state holder i
+  for mode in resume term; do
+    home=$(make_home "successor-$mode")
+    state="$home/state"
+    printf '%s\n' pending:downtime:1.2.host > "$state/.watcher-down"
+    FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1"
+      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+      WATCHER_RECOVERY_ARMING=1
+      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+      WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+      : > "$STATE/announced"
+      while [ ! -e "$STATE/go" ]; do sleep 0.05; done
+      if [ "$3" = resume ]; then
+        . "$2"
+        wake "check: rearm-resurface" > "$STATE/successor-out"
+        [ -z "$WATCHER_RECOVERY_TOKEN" ] || exit 12
+        : > "$STATE/kept-watching"
+        fm_recovery_transition "$STATE/.watcher-down" release-lock "$STATE/.watch.lock" downtime
+      else
+        fm_recovery_transition "$STATE/.watcher-down" release-lock "$STATE/.watch.lock" downtime "" "$WATCHER_RECOVERY_TOKEN"
+      fi
+    ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" "$mode" &
+    holder=$!
+    i=0
+    while [ ! -e "$state/announced" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+    [ -e "$state/announced" ] || { kill "$holder"; fail "$mode successor fixture"; }
+    FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1" && fm_recovery_marker_handback "$STATE/.watcher-down" delivered
+    ' _ "$ROOT/bin/fm-wake-lib.sh" || { kill "$holder"; fail "$mode host handback"; }
+    : > "$state/go"
+    wait "$holder" || fail "$mode successor exited $?"
+    if [ "$mode" = resume ]; then
+      [ -e "$state/kept-watching" ] || fail "resumed successor stopped watching"
+      [ ! -s "$state/successor-out" ] || fail "resumed successor delivered G again: $(cat "$state/successor-out")"
+    fi
+    [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.host ] \
+      || fail "$mode successor reopened the host's delivery: $(cat "$state/.watcher-down")"
+    FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1"
+      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 10
+      [ "$FM_RECOVERY_MARKER_ACTION" = wait ]
+    ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "$mode next arm announced G again"
+    pass "a $mode successor honors the host's delivery of its generation"
+  done
+}
+
+# A same-pid process reclaims a lock as its own abandoned hold only on proof.
+# Here the owner record names its pid but no start time, and another reclaimer
+# swaps in a live replacement while that record is read: the replacement stays.
+test_self_reclaim_spares_live_replacement() {
+  local home state live rc
+  home=$(make_home self-reclaim-replacement)
+  state="$home/state"
+  sleep 300 &
+  live=$!
+  mkdir "$state/.fixture.lock.owner.replacement"
+  printf '%s\n' "$live" > "$state/.fixture.lock.owner.replacement/pid"
+  rc=0
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    lock="$STATE/.fixture.lock"
+    fm_lock_acquire_wait "$lock" || exit 10
+    rm -f "$lock/pid-start"
+    cat() {
+      case "$*" in
+        */pid-start)
+          rm -f "$lock"
+          command cat "$@"
+          local s=$?
+          ln -s "$STATE/.fixture.lock.owner.replacement" "$lock"
+          unset -f cat
+          return "$s"
+          ;;
+      esac
+      command cat "$@"
+    }
+    fm_lock_try_acquire "$lock" && exit 11
+    exit 0
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || rc=$?
+  [ "$(readlink "$state/.fixture.lock" 2>/dev/null)" = "$state/.fixture.lock.owner.replacement" ] \
+    || { kill "$live"; fail "self-reclaim removed a live replacement (rc=$rc)"; }
+  kill "$live" 2>/dev/null || true
+  wait "$live" 2>/dev/null || true
+  [ "$rc" -eq 0 ] || fail "self-reclaim took a live replacement's lock (rc=$rc)"
+  pass "a same-pid reclaim without start-time proof spares a live replacement"
 }
 
 # Restart clears a stale singleton through the same steal-mutex reclaim as a
@@ -694,6 +796,8 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 test_stale_checkpoint_recovery
 test_stale_reclaim_follows_delivery_record
 test_restart_clear_races_checkpoint_reclaim
+test_live_successor_honors_host_delivery
+test_self_reclaim_spares_live_replacement
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main
 test_hostless_recovery_interrupted_during_query_stays_pending

@@ -97,14 +97,21 @@ wake() {
     heartbeat*) echo $(( $(cat "$STATE/.heartbeat-streak" 2>/dev/null || echo 0) + 1 )) > "$STATE/.heartbeat-streak" ;;
     *) echo 0 > "$STATE/.heartbeat-streak" ;;
   esac
+  if [ "$1" = "check: rearm-resurface" ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ]; then
+    fm_recovery_marker_record_delivery "$STATE/.watcher-down" "${WATCHER_RECOVERY_TOKEN##*:}" || output_status=$?
+    case "$output_status" in
+      0) ;;
+      3)
+        # shellcheck disable=SC2034 # Owned by bin/fm-watch.sh's recovery loop.
+        WATCHER_RECOVERY_PENDING=0
+        WATCHER_RECOVERY_TOKEN=
+        return 0
+        ;;
+      *) exit 1 ;;
+    esac
+  fi
   trap '' HUP INT TERM
   [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || trap '' PIPE
-  local delivered=
-  if [ "$1" = "check: rearm-resurface" ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ]; then
-    trap '' PIPE
-    delivered="$STATE/.watcher-down.delivered"
-    printf '%s\n' "${WATCHER_RECOVERY_TOKEN##*:}" > "$delivered" || exit 1
-  fi
   if echo "$1"; then
     output_status=0
     watch_delivery_publish "$1" || true
@@ -112,7 +119,6 @@ wake() {
     FM_WATCH_DELIVERED_REASON=$1
   else
     output_status=1
-    [ -z "$delivered" ] || rm -f -- "$delivered"
   fi
   if [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ]; then
     "$FM_WAKE_POST_OUTPUT_ACTION" "$output_status" || true

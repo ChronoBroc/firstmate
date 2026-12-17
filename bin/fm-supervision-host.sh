@@ -1345,7 +1345,7 @@ while :; do
     # back as already announced, so the successor left running does not
     # resurface the episode this very close delivers.
     if [ -n "$SUCCESSOR_GENERATION" ] \
-      && ! fm_recovery_marker_handback "$STATE/.watcher-down" >/dev/null 2>&1; then
+      && ! fm_recovery_marker_handback "$STATE/.watcher-down" delivered >/dev/null 2>&1; then
       log_line "pass-through	downtime-unrestored	$(printf '%s\n' "$REASON" | head -n 1)"
       exit 1
     fi

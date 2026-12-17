@@ -638,17 +638,41 @@ fm_lock_prepare_owner() {
     || printf '%s\n' "$_FM_LOCK_SELF_START" > "$ownerdir/pid-start" 2>/dev/null || true
 }
 
-# False when <lockdir> records a start time other than this process's own, so
-# a lock left by an earlier holder of this reused pid is never taken as ours.
-_fm_lock_start_is_self() {  # <lockdir> <current-pid>
-  local recorded
-  recorded=$(cat "$1/pid-start" 2>/dev/null || true)
-  [ -n "$recorded" ] || return 0
+# True only when one owner record of <lockdir> proves this very process holds
+# it: that record names this pid and this process's own start time, and a watch
+# lock's recorded identity, when present, is this process's. A missing start
+# time is no proof, so a lock left by an earlier holder of a reused pid is never
+# taken as ours. Removal then goes through fm_lock_remove_self_held.
+_FM_LOCK_SELF_LINK=
+_fm_lock_held_by_self() {  # <lockdir> <current-pid>
+  local lockdir=$1 owner=$1 recorded identity
+  _FM_LOCK_SELF_LINK=
+  if [ -L "$lockdir" ]; then
+    _FM_LOCK_SELF_LINK=$(readlink "$lockdir" 2>/dev/null) || return 1
+    owner=$(fm_lock_link_owner "$lockdir" 2>/dev/null) || return 1
+  fi
+  [ "$(cat "$owner/pid" 2>/dev/null || true)" = "$2" ] || return 1
+  recorded=$(cat "$owner/pid-start" 2>/dev/null || true)
+  [ -n "$recorded" ] || return 1
   if [ "$_FM_LOCK_SELF_START_PID" != "$2" ]; then
     _FM_LOCK_SELF_START=$(fm_pid_start_time "$2" 2>/dev/null || true)
     _FM_LOCK_SELF_START_PID=$2
   fi
-  [ -z "$_FM_LOCK_SELF_START" ] || [ "$recorded" = "$_FM_LOCK_SELF_START" ]
+  [ "$recorded" = "$_FM_LOCK_SELF_START" ] || return 1
+  [ "$lockdir" -ef "$STATE/.watch.lock" ] || return 0
+  recorded=$(cat "$owner/pid-identity" 2>/dev/null || true)
+  [ -n "$recorded" ] || return 0
+  identity=$(fm_pid_identity "$2" 2>/dev/null) || return 1
+  [ "$identity" = "$recorded" ]
+}
+
+# Remove the self-held <lockdir> that _fm_lock_held_by_self just proved, only
+# while a linked lock still names the owner record it checked.
+fm_lock_remove_self_held() {  # <lockdir>
+  if [ -n "$_FM_LOCK_SELF_LINK" ]; then
+    fm_lock_points_to_owner "$1" "$_FM_LOCK_SELF_LINK" || return 1
+  fi
+  fm_lock_remove_path "$1"
 }
 
 # fm_lock_holder_alive <lockdir> <pid>
@@ -1024,9 +1048,11 @@ _fm_recovery_marker_write_locked() {
 # Apply the downtime republication states owned by docs/watcher-continuity.md
 # while preserving an outstanding generation-bound acknowledgement. A handback
 # source republishes the current episode as already announced: the close it
-# hands to main is that episode's delivery. An undelivered:<token> source is a
-# watcher close that returns its own undelivered announcement, read exactly as
-# <token>, to pending.
+# hands to main is that episode's delivery, recorded only for a delivered
+# handback. An undelivered:<token> source is a watcher close that returns its
+# own undelivered announcement, read exactly as <token>, to pending, and a
+# stale source is a stale-lock reclamation that returns any announced downtime
+# to pending; neither reopens a generation whose delivery is recorded.
 _fm_recovery_marker_publish() {
   local marker=$1 kind=${2:-downtime} bound=${3:-} source=${4:-watcher}
   local lock saved_token generation='' status=pending previous_append_token='' guard=${5:-} undelivered=''
@@ -1035,7 +1061,7 @@ _fm_recovery_marker_publish() {
   case "$source" in
     undelivered:*) undelivered=${source#undelivered:}; source=watcher ;;
   esac
-  case "$source" in watcher|append|handback|stale) ;; *) return 1 ;; esac
+  case "$source" in watcher|append|handback|delivered-handback|stale) ;; *) return 1 ;; esac
   if [ "$source" = append ]; then
     FM_WAKE_APPEND_RECOVERY_PREVIOUS_TOKEN=
     FM_WAKE_APPEND_RECOVERY_PUBLISHED_TOKEN=
@@ -1077,25 +1103,34 @@ _fm_recovery_marker_publish() {
         announced:downtime:*)
           if [ "$source" != append ]; then
             generation=${FM_RECOVERY_MARKER_TOKEN##*:}
-            if [ "$FM_RECOVERY_MARKER_TOKEN" != "$undelivered" ] \
-              && { [ "$source" != stale ] || _fm_recovery_generation_delivered "$marker" "$generation"; }; then
+            if { [ "$FM_RECOVERY_MARKER_TOKEN" != "$undelivered" ] && [ "$source" != stale ]; } \
+              || _fm_recovery_generation_delivered "$marker" "$generation"; then
               status=announced
             fi
           fi
           ;;
       esac
     fi
+    case "$FM_RECOVERY_MARKER_TOKEN" in
+      *:handling:*)
+        [ "$source" = handback ] || [ "$source" = delivered-handback ] \
+          || rm -f -- "${marker}.delivered.$generation" \
+          || { FM_RECOVERY_MARKER_TOKEN=$saved_token; fm_lock_release "$lock"; return 1; }
+        ;;
+    esac
     FM_RECOVERY_MARKER_TOKEN=$saved_token
-    [ "$source" != handback ] || status=announced
+    case "$source" in handback|delivered-handback) status=announced ;; esac
   fi
   if ! _fm_recovery_marker_write_locked "$marker" "$kind" "$generation" "$status"; then
     fm_lock_release "$lock"
     return 1
   fi
-  if [ "$source" = handback ] \
-    && ! printf '%s\n' "${FM_RECOVERY_MARKER_WRITTEN_TOKEN##*:}" > "${marker}.delivered"; then
-    fm_lock_release "$lock"
-    return 1
+  if [ "$source" = delivered-handback ]; then
+    fm_recovery_marker_record_delivery "$marker" "${FM_RECOVERY_MARKER_WRITTEN_TOKEN##*:}"
+    case "$?" in
+      0|3) ;;
+      *) fm_lock_release "$lock"; return 1 ;;
+    esac
   fi
   if [ -n "$previous_append_token" ] \
     && [ "$previous_append_token" != "$FM_RECOVERY_MARKER_WRITTEN_TOKEN" ]; then
@@ -1105,11 +1140,19 @@ _fm_recovery_marker_publish() {
   fm_lock_release "$lock"
 }
 
+# One delivery record per generation, created exclusively and never replaced:
+# of competing deliveries of <generation> exactly one records it (0); every
+# other one returns 3 and must not deliver.
+fm_recovery_marker_record_delivery() {  # <marker> <generation>
+  local record="$1.delivered.$2"
+  case "$2" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  ( set -C; : > "$record" ) 2>/dev/null && return 0
+  [ -f "$record" ] && [ ! -L "$record" ] && return 3
+  return 1
+}
+
 _fm_recovery_generation_delivered() {  # <marker> <generation>
-  local record="$1.delivered" line
-  [ -f "$record" ] && [ ! -L "$record" ] || return 1
-  IFS= read -r line < "$record" || return 1
-  [ "$line" = "$2" ]
+  [ -f "$1.delivered.$2" ] && [ ! -L "$1.delivered.$2" ]
 }
 
 _fm_recovery_marker_restore_token_locked() {
@@ -1381,8 +1424,7 @@ _fm_recovery_marker_arm_check() {
       return 0
       ;;
     pending:downtime:*)
-      if ! rm -f -- "${marker}.delivered" \
-        || ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced; then
+      if ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced; then
         fm_lock_release "$lock"
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
         return 1
@@ -1513,7 +1555,11 @@ fm_recovery_transition() {
       _fm_recovery_marker_handling_settled "$marker"
       ;;
     handback)
-      _fm_recovery_marker_publish "$marker" downtime "" handback
+      case "$target" in
+        '') _fm_recovery_marker_publish "$marker" downtime "" handback ;;
+        delivered) _fm_recovery_marker_publish "$marker" downtime "" delivered-handback ;;
+        *) return 1 ;;
+      esac
       ;;
     release-lock)
       [ -n "$target" ] || return 1
@@ -1551,8 +1597,8 @@ fm_recovery_marker_publish() {
   fm_recovery_transition "$1" publish "${2:-downtime}"
 }
 
-fm_recovery_marker_handback() {
-  fm_recovery_transition "$1" handback
+fm_recovery_marker_handback() {  # <marker> [delivered]
+  fm_recovery_transition "$1" handback "${2:-}"
 }
 
 fm_recovery_marker_ack() {
@@ -1655,9 +1701,8 @@ fm_lock_try_acquire_steal_mutex() {  # <steal-lock>
   fm_lock_try_create "$lockdir" && return 0
   fm_current_pid current || return 1
   fm_lock_reap_dead_link "$lockdir.steal" || true
-  if [ "$(cat "$lockdir/pid" 2>/dev/null || true)" = "$current" ] \
-    && _fm_lock_start_is_self "$lockdir" "$current"; then
-    fm_lock_remove_path "$lockdir" || true
+  if _fm_lock_held_by_self "$lockdir" "$current"; then
+    fm_lock_remove_self_held "$lockdir" || true
   elif [ -e "$lockdir" ] || [ -L "$lockdir" ]; then
     fm_lock_reap_dead_link "$lockdir" || return 1
   fi
@@ -1678,7 +1723,7 @@ fm_lock_try_acquire() {
 
   fm_current_pid current || return 1
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
-  if [ -n "$pid" ] && [ "$pid" = "$current" ] && _fm_lock_start_is_self "$lockdir" "$current"; then
+  if [ -n "$pid" ] && [ "$pid" = "$current" ] && _fm_lock_held_by_self "$lockdir" "$current"; then
     # The recorded holder is THIS very process. Single-threaded bash can only
     # observe that when an interrupting trap abandoned the frame that held the
     # lock mid-critical-section (e.g. TERM inside a recovery-marker section,
@@ -1687,7 +1732,7 @@ fm_lock_try_acquire() {
     # interrupted frame. Spinning here deadlocks the exit path against itself
     # - the hang reproduced by the self-held reclaim regression in
     # tests/fm-wake-queue.test.sh - so reclaim the abandoned hold instead.
-    fm_lock_remove_path "$lockdir" || true
+    fm_lock_remove_self_held "$lockdir" || true
     if fm_lock_try_create "$lockdir"; then
       return 0
     fi
