@@ -250,6 +250,10 @@ SH
     || fail "backstop retry failed after the output consumer recovered"
   grep -F 'output-task done: retry after the output consumer fails' "$retry_out" >/dev/null \
     || fail "the output failure consumed the backstop receipt: $(cat "$retry_out")"
+  printf 'blocked: retry decision\nworking: progress\n' > "$state/another.status"
+  PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "failed decision write changed exit"
+  [ ! -s "$out" ] || fail "fixture: decision reached stdout"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" --pending-for-main || fail "a failed output consumed the decision"
   pass "a failed output consumer leaves the backstop unacknowledged for retry"
 }
 

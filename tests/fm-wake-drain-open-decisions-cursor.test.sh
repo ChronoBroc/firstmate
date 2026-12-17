@@ -348,7 +348,7 @@ test_previous_fold_cache_is_refolded_under_current_semantics() {
 }
 
 test_terminal_supersession_reaches_cached_drains() {
-  local dir state status cursor out kind terminal expected closing ident size span pass_number
+  local dir state status cursor out kind terminal expected ident size span pass_number
   for kind in scout ship secondmate; do
     for terminal in 'done' failed; do
       dir=$(make_case "terminal-$kind-$terminal")
@@ -358,8 +358,8 @@ test_terminal_supersession_reaches_cached_drains() {
       FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2> "$dir/drain.err" || fail "initial blocked drain failed"
       assert_contains "$(cat "$out")" 'task [key=access] blocked: waiting' "initial blocker must surface"
       printf '%s: report saved\nnote: cleanup complete\n' "$terminal" >> "$status"
-      expected=''; closing=$terminal
-      if [ "$kind" = secondmate ]; then expected=$'access\tblocked\twaiting'; closing=blocked; fi
+      expected=''
+      if [ "$kind" = secondmate ]; then expected=$'access\tblocked\twaiting'; fi
       for pass_number in 1 2; do
         if [ "$pass_number" = 2 ]; then
           ident=$(sed -n 's/^ident=//p' "$cursor")
@@ -372,9 +372,9 @@ test_terminal_supersession_reaches_cached_drains() {
         else
           assert_not_contains "$(cat "$out")" 'OPEN DECISIONS' "$kind pre-terminal blocker resurfaced after $terminal or cache migration"
         fi
-        bash -c '. "$1"; [ "$(status_open_decisions "$2")" = "$3" ] && [ "$(status_open_decisions_incremental "$2")" = "$3" ] && [ "$(status_key_closing_verb "$2" access)" = "$4" ]' \
-          _ "$ROOT/bin/fm-classify-lib.sh" "$status" "$expected" "$closing" \
-          || fail "$kind whole-file, incremental, and key-history reads disagree with terminal supersession"
+        bash -c '. "$1"; [ "$(status_open_decisions "$2")" = "$3" ] && [ "$(status_open_decisions_incremental "$2")" = "$3" ]' \
+          _ "$ROOT/bin/fm-classify-lib.sh" "$status" "$expected" \
+          || fail "$kind whole-file and incremental reads disagree with terminal supersession"
       done
       span=$(bash -c '. "$1"; status_span_first_actionable "$2" 0' _ "$ROOT/bin/fm-classify-lib.sh" "$status")
       if [ "$kind" = secondmate ]; then

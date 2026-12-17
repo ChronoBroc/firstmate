@@ -1636,7 +1636,7 @@ families_for_changed_path() {
     bin/fm-daemon*|bin/fm-turnend-guard*|bin/fm-guard.sh)
       printf '%s\n' watcher-wake-lock
       case "$path" in
-        bin/fm-wake-drain.sh|bin/fm-wake-lib.sh) printf '%s\n' __script__:fm-supervision-host-recovery.test.sh ;;
+        bin/fm-wake-drain.sh|bin/fm-wake-lib.sh|bin/fm-wake-delivery-lib.sh) printf '%s\n' __script__:fm-supervision-host-recovery.test.sh ;;
       esac
       ;;
     bin/fm-afk*)

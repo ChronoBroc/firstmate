@@ -1750,6 +1750,51 @@ EOF
   pass "fm-session-start.sh composes the real fm-lock.sh, fm-bootstrap.sh, and fm-wake-drain.sh output verbatim"
 }
 
+# Harness adapters keep only the first 512 KiB of the digest
+# (docs/sessionstart-nudge.md), so nothing a startup drain prints proves main saw it.
+test_startup_capture_never_counts_as_shown_to_main() {
+  local rec root home fakebin path full captured drained rc
+  rec=$(new_world startup-capture)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  path="$fakebin:$BASE_PATH"
+  {
+    awk 'BEGIN {for (i = 0; i < 300; i++) printf "note: history %d %02000d\n", i, 0}'
+    printf 'note: fresh answer\nblocked [key=access]: credential missing\nworking: next\n'
+  } > "$home/state/demo.status"
+  printf 'blocked [key=bad/value]: malformed key\n' > "$home/state/other.status"
+  printf 'v=fm-captain-wait-v1\nseq=1\nendpoint=10\nident=replaced-log\nwait=needs-decision [key=fmt]: which format?\nsummary=asked\n' \
+    > "$home/state/.demo.captain-wait.1.fmt"
+
+  full="$home/digest.out"
+  run_session_start "$home" "$root" "$path" > "$full" || fail "session start failed"
+  assert_grep 'demo note: fresh answer' "$full" "fixture: the startup drain did not print the fresh note"
+  captured=$(LC_ALL=C head -c 524288 "$full")
+  assert_not_contains "$captured" 'fresh answer' "fixture: the history did not pass the capture limit"
+  assert_not_contains "$captured" 'credential missing' "fixture: the blocker fit inside the capture limit"
+  assert_absent "$home/state/.demo.main-delivery" "startup wrote a main delivery receipt"
+  assert_present "$home/state/.demo.captain-wait.1.fmt" "startup retired a settled wait main may not have seen"
+  rc=0; FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" --pending-for-main || rc=$?
+  expect_code 0 "$rc" "recovery read startup output as shown to main"
+
+  drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "main's drain failed: $drained"
+  assert_contains "$drained" 'demo note: fresh answer' "main's direct drain lost the note"
+  assert_contains "$drained" 'demo [key=access] blocked: credential missing' "main's direct drain lost the blocker"
+  assert_contains "$drained" 'other blocked [key=bad/value]: malformed key' "startup consumed the outcome backstop"
+  assert_contains "$drained" 'SETTLED WAITS' "main's direct drain lost the settled wait"
+  rc=0; FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" --pending-for-main || rc=$?
+  expect_code 1 "$rc" "items main's direct drain showed still read as pending"
+
+  cp "$home/state/.demo.main-delivery" "$home/receipt.before"
+  printf 'working: routine\n' >> "$home/state/demo.status"
+  run_session_start "$home" "$root" "$path" >/dev/null || fail "second session start failed"
+  cmp -s "$home/receipt.before" "$home/state/.demo.main-delivery" || fail "startup advanced an existing main delivery receipt"
+  pass "session start never counts its captured drain as shown to main"
+}
+
 test_branch_outcome_replay_respects_captain_barrier_and_lease_sweep() {
   local rec root home fakebin out
   rec=$(new_world branch-recovery)
@@ -3208,6 +3253,7 @@ test_endpoint_bound_rejects_padded_zero
 test_perl_timeout_fallback_reports_signal_death_nonzero
 test_abnormal_digest_death_banners_and_exits_zero
 test_composition_invokes_real_scripts
+test_startup_capture_never_counts_as_shown_to_main
 test_branch_outcome_replay_respects_captain_barrier_and_lease_sweep
 test_non_pi_session_start_leaves_branch_state_untouched
 test_session_start_seeds_the_outcome_display_tail_while_away

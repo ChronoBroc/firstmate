@@ -13,10 +13,8 @@
 # functions over crafted status files and assert their folded output, never the
 # fold's own source text. Also covers status_event_recorded: a recorded line
 # stays recorded across a later resolved line for its key. Also covers
-# status_key_closing_verb, which reports how
-# the status side currently reads one key so a consumer can tell a settled key
-# from one handed to a durable captain-held task (bin/fm-captain-hold.sh
-# diverged). Cross-drain cursor persistence and the incremental
+# the resolutions the positioned fold records, which tell a settled key from one
+# handed to a durable captain-held task (bin/fm-captain-hold.sh diverged). Cross-drain cursor persistence and the incremental
 # cost bound live in tests/fm-wake-drain-open-decisions-cursor.test.sh; the
 # drain wiring lives in tests/fm-wake-drain-open-decisions.test.sh.
 set -u
@@ -278,12 +276,15 @@ test_key_only_before_colon_still_opens_no_regression
 test_blocked_and_resolved_are_tag_order_independent
 test_incremental_agrees_with_full_fold_across_appends
 
-# status_key_closing_verb reports HOW the status side currently reads one key,
-# which is what lets a consumer tell a settled key from a key handed to a
-# durable captain-held task. The two closing verbs must stay distinguishable:
-# `resolved` claims the question is settled outright, while `captain-held` is
-# the verified transfer to that task, so treating them alike would either lose
-# the record-divergence signal or invent one on every correct transfer.
+# How the positioned fold reads one key: its opening verb while open, `resolved`
+# once the resolve verb closed it, and nothing for any other close or no
+# transition. A `captain-held` close is the verified transfer to a durable task,
+# so recording it as a resolution would invent a record divergence.
+key_reading() {  # <status-file> <key>
+  PENDING_QUERY=true _fm_decision_history "$1" \
+    | awk -F '\t' -v key="$2" '$1 "" == key "" {print ($2 == "@resolved" ? "resolved" : $2)}'
+}
+
 test_closing_verb_separates_resolution_from_durable_transfer() {
   local dir f
   dir=$(case_dir closing-verb)
@@ -297,17 +298,17 @@ captain-held [key=access]: tracked by sample-access-call
 blocked [key=creds]: need the deploy token
 done: everything else shipped
 EOF
-  [ "$(status_key_closing_verb "$f" route)" = resolved ] \
-    || fail "a resolved key did not report the resolve verb: '$(status_key_closing_verb "$f" route)'"
-  [ "$(status_key_closing_verb "$f" access)" = captain-held ] \
-    || fail "a durable-transfer close reported the wrong verb: '$(status_key_closing_verb "$f" access)'"
-  [ "$(status_key_closing_verb "$f" creds)" = blocked ] \
-    || fail "a still-open key must report its opening verb: '$(status_key_closing_verb "$f" creds)'"
-  [ -z "$(status_key_closing_verb "$f" never-mentioned)" ] \
+  [ "$(key_reading "$f" route)" = resolved ] \
+    || fail "a resolved key did not report the resolve verb: '$(key_reading "$f" route)'"
+  [ -z "$(key_reading "$f" access)" ] \
+    || fail "a durable-transfer close read as a resolution: '$(key_reading "$f" access)'"
+  [ "$(key_reading "$f" creds)" = blocked ] \
+    || fail "a still-open key must report its opening verb: '$(key_reading "$f" creds)'"
+  [ -z "$(key_reading "$f" never-mentioned)" ] \
     || fail "a key with no transition line reported a verb"
-  [ -z "$(status_key_closing_verb "$dir/absent.status" route)" ] \
+  [ -z "$(key_reading "$dir/absent.status" route)" ] \
     || fail "an absent status file reported a verb"
-  pass "status_key_closing_verb separates resolution, durable transfer, and still-open"
+  pass "the positioned fold separates resolution, durable transfer, and still-open"
 }
 
 # The reported verb is the LAST transition, read through the same fold rule as
@@ -321,29 +322,28 @@ test_closing_verb_tracks_the_last_transition_in_both_positions() {
 needs-decision: [key=route] colon-first open
 resolved: [key=route] colon-first close
 EOF
-  [ "$(status_key_closing_verb "$f" route)" = resolved ] \
-    || fail "a colon-first resolution was not seen: '$(status_key_closing_verb "$f" route)'"
+  [ "$(key_reading "$f" route)" = resolved ] \
+    || fail "a colon-first resolution was not seen: '$(key_reading "$f" route)'"
 
   printf 'needs-decision [key=route]: re-opened after a bad answer\n' >> "$f"
-  [ "$(status_key_closing_verb "$f" route)" = needs-decision ] \
-    || fail "a re-opened key still reported closed: '$(status_key_closing_verb "$f" route)'"
+  [ "$(key_reading "$f" route)" = needs-decision ] \
+    || fail "a re-opened key still reported closed: '$(key_reading "$f" route)'"
 
   printf 'resolved [key=route]: answered: south after all\n' >> "$f"
-  [ "$(status_key_closing_verb "$f" route)" = resolved ] \
-    || fail "the last of several transitions was not reported: '$(status_key_closing_verb "$f" route)'"
+  [ "$(key_reading "$f" route)" = resolved ] \
+    || fail "the last of several transitions was not reported: '$(key_reading "$f" route)'"
 
   printf 'working: a later append that only mentions [key=route] as prose\n' >> "$f"
-  [ "$(status_key_closing_verb "$f" route)" = resolved ] \
-    || fail "a prose mention changed the reported verb: '$(status_key_closing_verb "$f" route)'"
-  pass "status_key_closing_verb reports the last real transition, in either key position"
+  [ "$(key_reading "$f" route)" = resolved ] \
+    || fail "a prose mention changed the reported verb: '$(key_reading "$f" route)'"
+  pass "the positioned fold reports the last real transition, in either key position"
 }
 
 test_closing_verb_separates_resolution_from_durable_transfer
 test_closing_verb_tracks_the_last_transition_in_both_positions
 
-# The per-key read pre-selects candidate lines by their leading verb before the
-# bash fold sees them, and the resolve/durable-transfer verbs are overridable, so
-# an overridden verb buried behind unrelated history must still close its key.
+# The resolve/durable-transfer verbs are overridable, so an overridden verb
+# buried behind unrelated history must still close its key.
 test_closing_verb_honors_overridden_transition_verbs() {
   local dir f i
   dir=$(case_dir closing-verb-overrides)
@@ -354,47 +354,14 @@ test_closing_verb_honors_overridden_transition_verbs() {
     printf 'note: routine reply\nworking: still going\nContinuation prose here.\n' >> "$f"
   done
   printf 'answered [key=route]: settled\n' >> "$f"
-  [ "$(FM_CLASSIFY_RESOLVE_VERB=answered status_key_closing_verb "$f" route)" = answered ] \
+  [ "$(FM_CLASSIFY_RESOLVE_VERB=answered key_reading "$f" route)" = resolved ] \
     || fail "an overridden resolve verb stopped closing its key"
-  [ "$(status_key_closing_verb "$f" route)" = blocked ] \
+  [ "$(key_reading "$f" route)" = blocked ] \
     || fail "without the override the same line must leave the key open"
   printf 'blocked [key=access]: waiting\nawaiting-captain [key=access]: handed off\n' >> "$f"
-  [ "$(FM_CLASSIFY_CAPTAIN_HELD_VERB=awaiting-captain status_key_closing_verb "$f" access)" = awaiting-captain ] \
+  [ -z "$(FM_CLASSIFY_CAPTAIN_HELD_VERB=awaiting-captain key_reading "$f" access)" ] \
     || fail "an overridden durable-transfer verb stopped closing its key"
   pass "overridden resolve and durable-transfer verbs still close keys behind unrelated history"
-}
-
-test_closing_verb_filters_unrelated_history_without_subshell_growth() {
-  local dir f want tag size i level small large
-  dir=$(case_dir closing-verb-processes)
-  f="$dir/task.status"
-  printf 'kind=secondmate\n' > "$dir/task.meta"
-  for want in route default; do
-    tag="[key=$want]"
-    [ "$want" != default ] || tag=''
-    for size in 1 1000; do
-      printf 'blocked corr=0123456789abcdef %s: waiting\n' "$tag" > "$f"
-      for ((i = 0; i < size; i++)); do
-        printf 'note: routine reply\nworking: mentions [key=%s] in prose\ndone: another task finished\nfailed: unrelated work\nPR ready https://example.com/pull/1\n\n' "$want" >> "$f"
-        if [ "$want" != default ]; then
-          printf 'blocked [key=other]: another question\nresolved [key=other]: answered\n' >> "$f"
-        fi
-      done
-      printf 'resolved corr=0123456789abcdef: %s answered\nnote: cleanup complete\n' "$tag" >> "$f"
-      : > "$dir/children-$size"
-      (
-        level=$BASH_SUBSHELL
-        set -T
-        trap 'if [ "$BASH_SUBSHELL" -gt "$level" ]; then printf x >> "$dir/children-$size"; fi' DEBUG
-        status_key_closing_verb "$f" "$want" > "$dir/output"
-      )
-      [ "$(cat "$dir/output")" = resolved ] || fail "$want lost its resolution behind unrelated history"
-    done
-    small=$(wc -c < "$dir/children-1")
-    large=$(wc -c < "$dir/children-1000")
-    [ "$large" -le "$((small + 20))" ] || fail "$want launches subprocess work for unrelated history ($small -> $large)"
-  done
-  pass "per-key reads retain resolutions without subprocess work growing with unrelated history"
 }
 
 test_closing_verb_filter_preserves_terminal_chronology() {
@@ -413,18 +380,17 @@ test_closing_verb_filter_preserves_terminal_chronology() {
           failed) printf 'failed corr=0123456789abcdef [key=other]: task failed\n' >> "$f" ;;
         esac
         printf 'note: cleanup complete\n' >> "$f"
-        expected=$terminal
+        expected=''
         [ "$kind" != secondmate ] || expected=blocked
-        [ "$(status_key_closing_verb "$f" "$want")" = "$expected" ] || fail "$kind/$want lost $terminal chronology"
+        [ "$(key_reading "$f" "$want")" = "$expected" ] || fail "$kind/$want lost $terminal chronology"
         printf 'needs-decision: [key=%s] reopened\nnote: more cleanup\n' "$want" >> "$f"
-        [ "$(status_key_closing_verb "$f" "$want")" = needs-decision ] || fail "$kind/$want lost a post-terminal reopening"
+        [ "$(key_reading "$f" "$want")" = needs-decision ] || fail "$kind/$want lost a post-terminal reopening"
       done
     done
   done
-  pass "per-key filtering retains ship/scout terminals, reopenings, and secondmate blockers"
+  pass "the positioned fold retains ship/scout terminals, reopenings, and secondmate blockers"
 }
 
-test_closing_verb_filters_unrelated_history_without_subshell_growth
 test_closing_verb_honors_overridden_transition_verbs
 test_closing_verb_filter_preserves_terminal_chronology
 
@@ -439,13 +405,13 @@ test_bare_prose_cannot_impersonate_a_terminal_declaration() {
       printf 'needs-decision [key=route]: A or B?\npaused: waiting on the vendor\nSteps remaining:\n %s\n' \
         "$word" > "$f"
       assert_fold "$f" "$open" "$kind: bare '$word' prose"
-      [ "$(status_key_closing_verb "$f" route)" = needs-decision ] \
+      [ "$(key_reading "$f" route)" = needs-decision ] \
         || fail "$kind: bare '$word' prose closed a still-open key"
       f="$dir/$kind-$word-real.status"
       printf 'kind=%s\n' "$kind" > "$dir/$kind-$word-real.meta"
       printf 'needs-decision [key=route]: A or B?\n%s: real outcome\n' "$word" > "$f"
       assert_fold "$f" '' "$kind: genuine $word supersedes"
-      [ "$(status_key_closing_verb "$f" route)" = "$word" ] \
+      [ -z "$(key_reading "$f" route)" ] \
         || fail "$kind: genuine $word no longer supersedes the open key"
     done
   done

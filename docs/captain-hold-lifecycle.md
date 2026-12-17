@@ -482,14 +482,14 @@ A captain call closed wrongly leaves review entirely, so both reconciliation dir
 Three states are deliberately not divergence:
 
 - A `captain-held [key=...]` close is the verified transfer `complete` writes, so the structured row staying open behind it is correct.
-  `bin/fm-classify-lib.sh`'s `status_key_closing_verb` is what keeps the two closing verbs distinguishable.
+  The decision fold in `bin/fm-classify-lib.sh` records only the resolve verb as a resolution, which keeps the two closing verbs distinguishable.
 - A still-open keyed status decision belongs to the OPEN DECISIONS fold.
 - The absence of a routed work item is legitimate rather than incomplete.
   When the decision is the deliverable, there is nothing to route, so routed work is no part of the test.
 
 ### Cost and scope
 
-Cost stays flat: one `tasks-axi list`, one key scan per status log, and the precise per-key fold only for a key that already names a still-open task.
+Cost stays flat: one `tasks-axi list` and the wake drain's own incremental decision fold, read without advancing its cursor, so the report and the drain agree on what was resolved.
 The comparison is refused unless the status directory is the active home's own.
 Because tasks-axi reads that home's backlog, a mismatch would report one home's logs against another's tasks.
 If tasks-axi is unavailable or its listing cannot be parsed, the guard cannot read the structured record and prints nothing.
@@ -666,7 +666,7 @@ That suite drives its Lavish session through a protocol-shaped stub.
 
 ### Classifier and projection suites
 
-`tests/fm-classify-decision-key.test.sh` pins `status_key_closing_verb` itself.
+`tests/fm-classify-decision-key.test.sh` pins which resolutions the decision fold records.
 It separates a resolution from the durable-transfer close and from a still-open key.
 It reports the last real transition across re-openings and both key positions, and treats a prose mention as no transition.
 

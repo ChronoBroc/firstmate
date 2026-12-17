@@ -38,6 +38,8 @@ SCRIPT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 # shellcheck source=bin/fm-captain-wait-lib.sh
 . "$SCRIPT_DIR/fm-captain-wait-lib.sh"
+# shellcheck source=bin/fm-wake-delivery-lib.sh
+. "$SCRIPT_DIR/fm-wake-delivery-lib.sh"
 
 DRAIN_TMP=
 DRAIN_VIEW_TMP=
@@ -80,6 +82,15 @@ case "$PRESENTATION_LOCK_TIMEOUT" in ''|*[!0-9]*|0) PRESENTATION_LOCK_TIMEOUT=10
 # safe to split: the branch's ack can never remove a row it was not granted,
 # so it can never swallow a main-owned row still waiting for main.
 ACTOR=$(fm_lease_actor) || exit 2
+# The away-mode daemon drains as main but reads only the queue rows, so its
+# drains (FM_WAKE_DRAIN_AUDIENCE=daemon) never count as presenting to main.
+# Session start captures its drain (FM_WAKE_DRAIN_AUDIENCE=startup) and its
+# harness may drop part of that capture, so the drain shows main everything
+# unseen but records none of it as shown.
+MAIN_PRESENTER=false
+MAIN_RECEIPTS=true
+[ "${FM_WAKE_DRAIN_AUDIENCE:-}" != startup ] || MAIN_RECEIPTS=false
+[ "$ACTOR" != main ] || [ "${FM_WAKE_DRAIN_AUDIENCE:-}" = daemon ] || MAIN_PRESENTER=true
 ELIGIBLE_ROWS_FILE="$STATE/.branch-eligible-rows"
 ELIGIBLE_OWNER_FILE="$STATE/.branch-eligible-owner"
 MAIN_ROWS_FILE="$STATE/.main-eligible-rows"
@@ -445,16 +456,22 @@ EOF
 }
 
 # Print still-unread informational status lines (note: answers and pending-reply
-# resolutions) that the OPEN DECISIONS fold never carries. Uses the same
-# cursor-backed unread span as the annotation path, and runs on every drain -
-# including the empty-queue fast path - so a buried answer cannot be swallowed
-# when the fold later advances the cursor. Prints nothing when nothing is
-# unread, which is the common case.
+# resolutions) that the OPEN DECISIONS fold never carries. A drain presenting
+# to main reads from main's delivery receipt (bin/fm-wake-delivery-lib.sh); any
+# other drain reads from the annotation path's presentation cursor. Runs on
+# every drain - including the empty-queue fast path - so a buried answer cannot
+# be swallowed when another drain advances that cursor. Prints nothing when
+# nothing is unread, which is the common case.
 print_unread_status_section() {
-  local snapshot=${1:-} unread task line shown=0
+  local snapshot=${1:-} unread task line shown=0 repeat='not re-printed after this presentation'
+  [ "$MAIN_RECEIPTS" = true ] || repeat="shown again by main's next direct drain"
 
   if [ -n "$snapshot" ]; then
-    unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot") || return 1
+    if [ "$MAIN_PRESENTER" = true ]; then
+      unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot" main_unread_start) || return 1
+    else
+      unread=$(scan_unread_surface_snapshot "$STATE" "$snapshot") || return 1
+    fi
   else
     unread=$(scan_unread_surface_lines "$STATE") || return 1
   fi
@@ -465,7 +482,7 @@ print_unread_status_section() {
     [ -n "$line" ] || continue
     line="$task $line"
     if [ "$shown" -eq 0 ]; then
-      printf 'UNREAD STATUS (new since last drain, not re-printed after this presentation):\n' || return 1
+      printf 'UNREAD STATUS (new since last drain, %s):\n' "$repeat" || return 1
     fi
     printf '%s\n' "$line" || return 1
     shown=$((shown + 1))
@@ -476,34 +493,14 @@ EOF
   [ "$shown" -gt 0 ] || return 0
 }
 
-# Print the consolidated OPEN DECISIONS section: every still-open
-# needs-decision/blocked, fleet-wide, folded from the durable status logs by
-# fm-classify-lib.sh's status_open_decisions fold (via its cursor-backed
-# scan_open_decisions_incremental wrapper) rather than from the annotations
-# above, so a decision buried under later unrelated appends cannot be silently
-# missed. Informational `note:` lines and pending-reply resolutions are not
-# decisions; print_unread_status_section owns their one-shot surface. Runs on
-# every drain - including the empty-queue fast path - because the decision can
-# still be open even when nothing new is queued for
-# its task this turn. The incremental wrapper bounds this scan's cost to bytes
-# appended to each task's status log since the LAST drain, not that log's whole
-# lifetime, while still never dropping an old buried decision (see
-# fm-classify-lib.sh's "incremental (cursor-backed) open-decisions fold").
-# Bounded and silent: prints nothing when no decision is open, which is the
-# common case.
+# Render positioned decision rows from the captured fold.
 print_open_decisions_section() {
-  local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
-  local output='' used=0 shown=0 omitted=0 bytes
+  local open=$1 task key verb note line item_bytes=220 global_bytes=4000
+  local output='' used=0 shown=0 omitted=0 bytes token seen
 
-  if [ -n "$snapshot" ]; then
-    open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
-  else
-    open=$(scan_open_decisions_incremental "$STATE") || return 1
-  fi
-  [ -n "$open" ] || return 0
-
-  while IFS=$(printf '\t') read -r task key verb note; do
+  while IFS=$'\t' read -r seen token task key verb _ _ note; do
     [ -n "$task" ] || continue
+    if [ "$seen" = true ]; then delivery_record "$token"; else unseen=true; fi
     # State the folded key on EVERY entry, "default" included. This section's
     # own hint asks the operator to pass that key to fm-send, and the note is
     # unedited worker prose that may itself carry a "[key=...]" token the key
@@ -523,6 +520,7 @@ print_open_decisions_section() {
       omitted=$((omitted + 1))
       continue
     fi
+    [ "$seen" = true ] || delivery_record "$token"
     output="$output$line
 "
     used=$((used + bytes))
@@ -559,21 +557,12 @@ EOF
 # never changes the drain's exit status - a supervision turn must still present
 # its wakes when the backlog tool is having a bad day.
 print_record_divergence_section() {
-  local diverged task origin key title line shown=0 omitted=0 bound
+  local diverged=$1 task origin key title line shown=0 omitted=0 token seen
   local output='' used=0 bytes item_bytes=220 global_bytes=2000
 
-  # Apply bin/fm-timeout-lib.sh's bound contract, defaulting a bad override.
-  bound=${FM_DIVERGENCE_TIMEOUT:-20}
-  case "$bound" in ''|*[!0-9]*|0) bound=20 ;; esac
-
-  # Bounded, because this runs at the top of every supervision turn: a backlog
-  # tool having a bad day must cost the drain a few seconds at worst, never the
-  # presentation of the wakes it exists to deliver.
-  diverged=$(fm_run_timed "$bound" "$SCRIPT_DIR/fm-captain-hold.sh" diverged 2>/dev/null) || return 0
-  [ -n "$diverged" ] || return 0
-
-  while IFS=$(printf '\t') read -r task origin key title; do
+  while IFS=$'\t' read -r seen token _ _ task origin key title; do
     [ -n "$task" ] || continue
+    if [ "$seen" = true ]; then delivery_record "$token"; else unseen=true; fi
     line="$task [key=$key] reads resolved in $origin's status log but is still held for the captain"
     [ -z "$title" ] || line="$line: $title"
     fm_cap_line_var "$line" $((item_bytes - 1))
@@ -583,6 +572,7 @@ print_record_divergence_section() {
       omitted=$((omitted + 1))
       continue
     fi
+    [ "$seen" = true ] || delivery_record "$token"
     output="$output$line
 "
     used=$((used + bytes))
@@ -622,9 +612,10 @@ settled_wait_fit() {  # <text> <max>
 # settlement whether or not any wake carried it and whatever a supervision
 # session reported about it. Main only, never while an away record exists (the
 # return drain presents it instead), on every harness. Each entry is presented
-# once and exactly its record is removed only after the section reached
-# stdout, under $STATE/.branch-outcomes.lock, skipping removal to the next
-# drain while that lock stays busy; an open record is never removed. A settled
+# once (a session-start drain shows it without counting) and exactly its record
+# is removed only after the section reached stdout, under
+# $STATE/.branch-outcomes.lock, skipping removal to the next drain while that
+# lock stays busy; an open record is never removed. A settled
 # entry always carries its outcome seq and its settling line; the summary is
 # shortened first, then the wait text, to fit. Bounded, and silent when
 # nothing settled.
@@ -678,7 +669,7 @@ EOF
   if [ "$omitted" -gt 0 ]; then
     printf 'SETTLED WAITS: %d more held back (byte cap); they follow on the next drain\n' "$omitted" || return 1
   fi
-  [ -n "$cleared" ] || return 0
+  [ -n "$cleared" ] && [ "$MAIN_RECEIPTS" = true ] || return 0
   fm_lock_acquire_wait_bounded "$lock" "$PRESENTATION_LOCK_TIMEOUT" || return 0
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -866,16 +857,17 @@ cap_outcome_line() {  # <line> <max-bytes>
 }
 
 print_status_sections() {
+  local delivered='' unseen=false
   local snapshot=${1:-} fully_presented=${2:-} acknowledged prepared
   if [ -z "$snapshot" ]; then snapshot=$(status_presentation_snapshot "$STATE") || return 1; fi
   [ -n "$snapshot" ] || return 0
   acknowledged=$(status_acknowledge_presented_snapshot "$STATE" "$snapshot" "$fully_presented") || return 1
   prepared=$(mktemp "$STATE/.status-presentation.prepared.XXXXXX") || return 1
   if ! {
-    print_unread_status_section "$snapshot" \
+    print_main_delivery_notice "$snapshot" \
+      && print_unread_status_section "$snapshot" \
       && print_status_outcome_backstop_section "$snapshot" \
-      && print_open_decisions_section "$snapshot" \
-      && print_record_divergence_section
+      && prepare_decision_sections "$snapshot"
   } > "$prepared"; then
     rm -f -- "$prepared"
     return 1
@@ -887,7 +879,8 @@ print_status_sections() {
     rm -f -- "$prepared"
     return 1
   fi
-  if ! status_commit_presentation_snapshot "$STATE" "$acknowledged"; then
+  [ "$MAIN_RECEIPTS" = true ] || STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED=
+  if ! status_commit_presentation_snapshot "$STATE" "$acknowledged" || ! commit_main_delivery "$snapshot"; then
     rm -f -- "$prepared"
     return 1
   fi
@@ -926,52 +919,12 @@ print_status_presentation() {  # [<deduped-raw-rows>]
   return "$rc"
 }
 
-# 0 when a task in <snapshot> holds an open decision the OPEN DECISIONS fold
-# has not yet presented: its key is open in the status log but absent from
-# the open set the fold's cursor recorded at its last presentation (read
-# through status_open_decisions_cursor_offset, which writes no cursor). 1 when
-# every open decision was presented, 2 when a log or cursor cannot be read.
-unpresented_open_decision() {  # <task-and-endpoint-snapshot>
-  local task endpoint ident f open presented key
-  while IFS=$(printf '\t') read -r task endpoint ident; do
-    [ -n "$task" ] || continue
-    f="$STATE/$task.status"
-    open=$(status_open_decisions "$f") || return 2
-    [ -n "$open" ] || continue
-    presented=$({ FM_STATUS_CURSOR_SNAPSHOT_FILE=/dev/fd/3 status_open_decisions_cursor_offset "$f" >/dev/null; } 3>&1) \
-      || return 2
-    presented=$(printf '%s\n' "$presented" | tail -n +4 | cut -f1)
-    while IFS=$(printf '\t') read -r key _; do
-      [ -n "$key" ] || continue
-      printf '%s\n' "$presented" | grep -qxF -- "$key" || return 0
-    done <<EOF
-$open
-EOF
-  done <<EOF
-$snapshot
-EOF
-  return 1
-}
-
-# --pending-for-main: whether main's next drain would present something main
-# has not yet seen beyond the queue's own rows - a captain-facing status event
-# the STATUS OUTCOME BACKSTOP would print (print_status_outcome_backstop_section
-# decides, its receipt left uncommitted), or a captain outcome not yet
-# processed (BRANCH OUTCOMES), or a captain wait that has settled or can no
-# longer be confirmed (SETTLED WAITS, which presents each once and drops its
-# record), judged without consuming the record, or an open decision the OPEN
-# DECISIONS fold has not yet presented (unpresented_open_decision). An open
-# decision or record divergence main's drain already presented does not count. A status log the
-# snapshot or the backstop's event read cannot read is unknown here, though
-# an ordinary drain skips it (_FM_STATUS_READS_STRICT), and the backstop waits
-# for the outcome lock in this process, so the caller's deadline ends the wait
-# with the query. Moves no queue
-# row, cursor, or receipt. Main only. Prints nothing; exits 0 when something
-# waits, 1 when nothing does, and 2 when a source cannot be read, which callers
-# treat as something waiting. The watcher and host share this check through
-# fm_attended_wake_offer in bin/fm-wake-lib.sh.
+# --pending-for-main runs the status presenters without committing delivery,
+# then checks settled waits and branch outcomes without consuming them.
+# 0 pending, 1 empty, 2 unknown. Only 1 releases an attended recovery.
 pending_for_main() {
   local snapshot backstop rows jq_rc config path rc _FM_STATUS_READS_STRICT=1
+  local delivered='' unseen=false
   snapshot=$(status_presentation_snapshot "$STATE") || return 2
   backstop=$(print_status_outcome_backstop_section "$snapshot") || return 2
   case "$backstop" in
@@ -980,8 +933,10 @@ pending_for_main() {
     *) return 0 ;;
   esac
   rc=0
-  unpresented_open_decision "$snapshot" || rc=$?
+  main_unread_pending "$snapshot" || rc=$?
   [ "$rc" -eq 1 ] || return "$rc"
+  prepare_decision_sections "$snapshot" >/dev/null || return 2
+  [ "$unseen" = false ] || return 0
   ! fm_afk_contract_away_present "$STATE" || return 1
   while IFS= read -r path; do
     [ -n "$path" ] || continue

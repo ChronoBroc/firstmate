@@ -389,7 +389,266 @@ test_attended_recovery_with_a_routine_row_reaches_main_only_for_unseen_work() {
   pass "host: an attended recovery holding a routine row reaches main for an unprocessed captain outcome only"
 }
 
+recovery_offer_code() {
+  local rc=0
+  FM_HOME="$1" "$FAKE_CLAUDE" -c '
+    STATE="$FM_HOME/state"
+    . "$1"
+    fm_attended_wake_offer "check: rearm-resurface"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" >/dev/null || rc=$?
+  printf '%s' "$rc"
+}
+
+test_main_delivery_boundary() {
+  local home state out grant="$ROOT/bin/fm-wake-grant.sh"
+  home=$(make_home delivery-cap attended)
+  state="$home/state"
+  awk 'BEGIN {for(i=1;i<=21;i++) printf "blocked [key=k%d]: %0200d\n",i,i}' > "$state/demo.status"
+  out=$(main_drain "$home")
+  assert_contains "$out" 'more omitted' "fixture: section did not reach its cap"
+  assert_not_contains "$out" '[key=k21]' "fixture: final entry fit"
+  expect_code 0 "$(query_pending "$home")" "omitted opening counted as delivered"
+  assert_contains "$(main_drain "$home")" '[key=k21]' "omitted entry starved"
+  expect_code 1 "$(query_pending "$home")" "earlier entries lost their delivery proof"
+
+  home=$(make_home delivery-branch attended)
+  state="$home/state"
+  printf 'blocked: access\nnote: branch only\nworking: next\n' > "$state/demo.status"
+  printf '1\t1\tsignal\tdemo.turn-ended\tsignal: %s/demo.turn-ended\n' "$state" > "$state/.wake-queue"
+  : > "$state/demo.turn-ended"
+  FM_HOME="$home" "$grant" activate "$$" recovery-branch || fail "branch activation failed"
+  FM_HOME="$home" "$grant" publish recovery-branch 1 || fail "grant failed"
+  out=$(FM_SUPERVISION_ACTOR=branch main_drain "$home")
+  assert_contains "$out" 'blocked: access' "fixture: branch did not present the question"
+  expect_code 0 "$(query_pending "$home")" "branch presentation counted for main"
+  out=$(main_drain "$home")
+  assert_contains "$out" 'note: branch only' "branch consumed main's unread note"
+  assert_contains "$out" 'blocked: access' "branch consumed main's decision"
+  pass "only entries delivered to main count, including across capped drains"
+}
+
+test_reopened_decision() {
+  local home key
+  for key in '' ' [key=access]'; do
+    home=$(make_home "reopened-${#key}" attended)
+    printf 'blocked%s: access\n' "$key" > "$home/state/demo.status"
+    assert_contains "$(main_drain "$home")" 'blocked: access' "first opening missing"
+    printf 'resolved%s: ok\nblocked%s: access\nworking: next\n' "$key" "$key" >> "$home/state/demo.status"
+    expect_code 0 "$(query_pending "$home")" "identical reopening must reach main"
+    assert_contains "$(main_drain "$home")" 'blocked: access' "reopening missing"
+    expect_code 1 "$(query_pending "$home")" "presented reopening counted twice"
+  done
+  pass "recovery distinguishes identical keyless and keyed reopenings"
+}
+
+test_unread_recovery() {
+  local home row event
+  for event in 'note: substantive answer' 'resolved [key=pending-reply-x]: pending-reply-ok: received'; do
+    home=$(make_home "unread-${#event}" attended)
+    printf '%s\nworking: next\n' "$event" > "$home/state/demo.status"
+    : > "$home/state/demo.turn-ended"
+    for row in '' "1\t1\tsignal\tdemo.turn-ended\tsignal: $home/state/demo.turn-ended\n"; do
+      expect_code 1 "$(recovery_offer_eligible "$home" "$row")" "fixture: ineligible queue"
+      expect_code 1 "$(recovery_offer_code "$home")" "unread event must keep recovery with main"
+    done
+    assert_contains "$(main_drain "$home")" "$event" "offer swallowed unread event"
+    expect_code 1 "$(query_pending "$home")" "presented event counted twice"
+  done
+  pass "both recovery offers preserve buried notes and pending-reply answers"
+}
+
+branch_drain() {  # <home> <seq>; one real branch-actor drain over a granted row
+  local home=$1 state="$1/state" grant="$ROOT/bin/fm-wake-grant.sh"
+  printf '%s\t%s\tsignal\tdemo.turn-ended\tsignal: %s/demo.turn-ended\n' "$2" "$2" "$state" >> "$state/.wake-queue"
+  : > "$state/demo.turn-ended"
+  FM_HOME="$home" "$grant" activate "$$" "recovery-branch-$2" >/dev/null || fail "branch activation failed"
+  FM_HOME="$home" "$grant" publish "recovery-branch-$2" "$2" >/dev/null || fail "grant failed"
+  FM_SUPERVISION_ACTOR=branch main_drain "$home"
+}
+
+test_branch_progress_recovery_cost() {
+  local home state reader reads size
+  home=$(make_home branch-progress-cost attended)
+  state="$home/state"
+  printf 'note: presented\n' > "$state/demo.status"
+  assert_contains "$(main_drain "$home")" 'note: presented' "receipt setup failed"
+  awk 'BEGIN {for(i=0;i<3000;i++) print "working: routine progress"}' >> "$state/demo.status"
+  branch_drain "$home" 1 >/dev/null || fail "branch drain failed"
+  size=$(wc -c < "$state/demo.status" | tr -d '[:space:]')
+  reads="$home/span-reads"; reader="$home/span-reader"
+  cat > "$reader" <<'SH'
+#!/usr/bin/env bash
+printf '%s\t%s\n' "$2" "$3" >> "$FM_TEST_SPAN_READS"
+exec perl -e 'open my $f, "<", $ARGV[0] or exit 1; seek $f, $ARGV[1], 0 or exit 1; defined(read $f, my $b, $ARGV[2]) or exit 1; print $b or exit 1' "$1" "$2" "$3"
+SH
+  chmod +x "$reader"
+  expect_code 1 "$(query_pending "$home" FM_STATUS_SPAN_READER="$reader" FM_TEST_SPAN_READS="$reads")" \
+    "branch-consumed routine progress read as pending"
+  # The outcome backstop reads only the trailing 64 KiB; any earlier read
+  # re-scans progress the branch already consumed.
+  [ -z "$(awk -F '\t' -v min=$((size - 65536)) '$1 < min' "$reads")" ] \
+    || fail "recovery re-read progress the branch already consumed (log is $size bytes): $(cat "$reads")"
+  expect_code 0 "$(recovery_offer_code "$home")" "branch-consumed history reached main"
+
+  printf 'note: answer during branch progress\n' >> "$state/demo.status"
+  awk 'BEGIN {for(i=0;i<1500;i++) print "working: more routine progress"}' >> "$state/demo.status"
+  assert_contains "$(branch_drain "$home" 2)" 'note: answer during branch progress' "fixture: branch did not see the note"
+  : > "$reads"
+  expect_code 0 "$(query_pending "$home" FM_STATUS_SPAN_READER="$reader" FM_TEST_SPAN_READS="$reads")" \
+    "a note only the branch saw read as delivered to main"
+  [ -n "$(awk -F '\t' -v start="$size" '$1 == start' "$reads")" ] \
+    || fail "recovery did not scan from the unread note: $(cat "$reads")"
+  # The note sits at the floor; 1500 routine lines (about 45 KB) follow it.
+  [ "$(awk -F '\t' -v start="$size" '$1 >= start {n += $2} END {print n + 0}' "$reads")" -le 8192 ] \
+    || fail "recovery copied the routine suffix after the unread note: $(cat "$reads")"
+  assert_contains "$(main_drain "$home")" 'note: answer during branch progress' "main lost the branch-seen note"
+  expect_code 1 "$(query_pending "$home")" "presented note counted twice"
+  pass "branch-only progress keeps the recovery scan bounded without hiding main's unread notes"
+}
+
+test_daemon_drain_is_not_main_delivery() {
+  local home state out
+  home=$(make_home daemon-drain attended)
+  state="$home/state"
+  printf 'blocked [key=access]: credential missing\nnote: daemon saw this\nworking: next\n' > "$state/demo.status"
+  out=$(FM_HOME="$home" FM_WAKE_DRAIN_AUDIENCE=daemon "$FAKE_CLAUDE" -c '"$0" 2>&1' "$ROOT/bin/fm-wake-drain.sh") \
+    || fail "daemon drain failed: $out"
+  assert_contains "$out" 'credential missing' "fixture: the daemon drain did not present the blocker"
+  expect_code 0 "$(query_pending "$home")" "a daemon-consumed blocker and note read as delivered to main"
+  out=$(main_drain "$home")
+  assert_contains "$out" 'credential missing' "main lost the daemon-consumed blocker"
+  assert_contains "$out" 'note: daemon saw this' "main lost the daemon-consumed note"
+  expect_code 1 "$(query_pending "$home")" "presented entries counted twice"
+  pass "an away-mode daemon drain never counts as delivery to main"
+}
+
+test_invalid_receipt_recovers() {
+  local home state out
+  home=$(make_home invalid-receipt attended)
+  state="$home/state"
+  printf 'blocked [key=access]: credential missing\n' > "$state/demo.status"
+  assert_contains "$(main_drain "$home")" 'credential missing' "receipt setup failed"
+  printf '%s\n' "$(head -1 "$state/.demo.main-delivery")" > "$state/.demo.main-delivery"
+  expect_code 2 "$(query_pending "$home")" "an unreadable receipt must leave recovery unknown"
+  out=$(main_drain "$home")
+  assert_contains "$out" 'MAIN DELIVERY RECEIPT UNREADABLE: demo' "unreadable receipt was not reported"
+  assert_contains "$out" 'credential missing' "unreadable receipt hid the open decision"
+  expect_code 1 "$(query_pending "$home")" "the drain did not replace the unreadable receipt"
+  pass "an unreadable receipt is reported and replaced instead of hiding status"
+}
+
+test_recovery_divergence() {
+  local home
+  command -v tasks-axi >/dev/null || { pass "skip divergence without tasks-axi"; return; }
+  home=$(make_home divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold sample-call --title "Choose access" \
+    --reason "access choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'needs-decision [key=sample-call]: access\n' > "$home/state/demo.status"
+  assert_contains "$(main_drain "$home")" 'needs-decision: access' "opening missing"
+  printf 'resolved [key=sample-call]: open\nworking: next\n' >> "$home/state/demo.status"
+  expect_code 0 "$(query_pending "$home")" "first divergence must reach main"
+  assert_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "divergence missing"
+  expect_code 1 "$(query_pending "$home")" "presented divergence counted twice"
+  printf 'released\n' > "$home/answer.txt"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" answer sample-call --decision-file "$home/answer.txt" --release >/dev/null \
+    || fail "release setup failed"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold sample-call --title "Choose access" \
+    --reason "access choice pending again" --repo sample >/dev/null || fail "re-hold setup failed"
+  expect_code 0 "$(query_pending "$home")" "a re-held call reused the released call's receipt"
+  assert_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "re-held divergence missing"
+  expect_code 1 "$(query_pending "$home")" "presented re-held divergence counted twice"
+  pass "new record divergence reaches main once per hold lifecycle"
+}
+
+test_keyless_resolution_names_no_hold() {
+  local home
+  command -v tasks-axi >/dev/null || { pass "skip keyless divergence without tasks-axi"; return; }
+  home=$(make_home keyless-divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold default --title "Unrelated call" \
+    --reason "unrelated choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'blocked: access\nresolved: ok\nworking: next\n' > "$home/state/demo.status"
+  [ -z "$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" diverged)" ] || fail "the standalone report named a keyless resolution"
+  assert_not_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "a keyless resolution diverged from a held call it never named"
+  expect_code 1 "$(query_pending "$home")" "a keyless resolution read as a pending divergence"
+  pass "a keyless resolution never names a held call"
+}
+
+test_stated_default_opening_diverges_on_keyless_close() {
+  local home probe
+  command -v tasks-axi >/dev/null || { pass "skip stated default divergence without tasks-axi"; return; }
+  home=$(make_home stated-default-divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold demo-decision-default --title "Choose access" \
+    --reason "access choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'blocked [key=default]: access\n' > "$home/state/demo.status"
+  assert_contains "$(main_drain "$home")" 'blocked: access' "opening missing"
+  printf 'resolved: ok\nworking: next\n' >> "$home/state/demo.status"
+  [ "$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" diverged)" = $'demo-decision-default\tdemo\tdefault\tChoose access' ] \
+    || fail "the standalone report missed the divergence the drain presents"
+  expect_code 0 "$(query_pending "$home")" "a keyless close of a stated default opening hid its divergence"
+  assert_contains "$(main_drain "$home")" 'demo-decision-default [key=default] reads resolved' "divergence missing"
+  expect_code 1 "$(query_pending "$home")" "presented divergence counted twice"
+  probe="$home/grep-probe"
+  mkdir -p "$probe"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *.status) printf "%%s\\n" "$a" >> "%s";; esac; done\nexec %s "$@"\n' \
+    "$home/grep-reads" "$(command -v grep)" > "$probe/grep"
+  chmod +x "$probe/grep"
+  expect_code 1 "$(query_pending "$home" PATH="$probe:$PATH")" "probed query changed its answer"
+  [ ! -s "$home/grep-reads" ] || fail "recovery grepped whole status logs: $(cat "$home/grep-reads")"
+  pass "a keyless close of a stated default opening still diverges from its held call"
+}
+
+test_key_prose_names_no_keyless_pair() {
+  local home
+  command -v tasks-axi >/dev/null || { pass "skip key prose divergence without tasks-axi"; return; }
+  home=$(make_home key-prose-divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold demo-decision-default --title "Unrelated call" \
+    --reason "unrelated choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'working: example [key=default]\nblocked: access\nresolved: ok\nworking: next\n' > "$home/state/demo.status"
+  [ -z "$(FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" diverged)" ] || fail "the standalone report read key prose as naming the pair"
+  assert_not_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "key prose on another line made a keyless pair diverge"
+  expect_code 1 "$(query_pending "$home")" "key prose on another line read as a pending divergence"
+  pass "key prose on another line never names a keyless pair"
+}
+
+test_unavailable_backlog_comparison_is_unknown() {
+  local home fake
+  home=$(make_home divergence-unavailable attended)
+  fake="$home/failing-axi"
+  mkdir -p "$fake" "$home/data"
+  printf '#!/bin/sh\nexit 1\n' > "$fake/tasks-axi"
+  chmod +x "$fake/tasks-axi"
+  printf 'blocked [key=access]: credential missing\n' > "$home/state/demo.status"
+  assert_contains "$(main_drain "$home")" 'credential missing' "opening missing"
+  printf 'resolved [key=access]: ok\nworking: next\n' >> "$home/state/demo.status"
+  expect_code 2 "$(query_pending "$home" PATH="$fake:$PATH" TASKS_AXI_BACKEND=beads)" \
+    "an unreadable non-markdown backlog read as holding no divergence"
+  pass "an unavailable backlog comparison leaves recovery unknown"
+}
+
 fm_test_run \
+  test_keyless_resolution_names_no_hold \
+  test_stated_default_opening_diverges_on_keyless_close \
+  test_key_prose_names_no_keyless_pair \
+  test_unavailable_backlog_comparison_is_unknown \
+  test_main_delivery_boundary \
+  test_reopened_decision \
+  test_unread_recovery \
+  test_branch_progress_recovery_cost \
+  test_daemon_drain_is_not_main_delivery \
+  test_invalid_receipt_recovers \
+  test_recovery_divergence \
   test_attended_recovery_with_nothing_for_main_stays_off_main \
   test_attended_first_park_recovery_without_a_queue_file_stays_off_main \
   test_idle_retirement_acknowledges_only_its_handling_episode \
