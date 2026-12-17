@@ -200,6 +200,21 @@ test_live_successor_honors_host_delivery() {
 # docs/watcher-continuity.md: after a handled host turn, a row left for main
 # makes the handling episode a recoverable downtime episode, so its reused
 # generation is delivered again even though an earlier watcher delivered it.
+# deliver_recovery <push-lib> <tag>: from a shell that sourced fm-wake-lib.sh,
+# take the singleton, let the arm check announce the recovery and print its
+# wake to $STATE/delivery.<tag>. The token stays in WATCHER_RECOVERY_TOKEN and
+# the singleton stays held for the caller.
+# shellcheck disable=SC1090,SC2034,SC2153 # Runs in the child shell that sourced fm-wake-lib.sh.
+deliver_recovery() {
+  fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+  WATCHER_RECOVERY_ARMING=1
+  fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+  [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
+  WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+  ( . "$1"; wake "check: rearm-resurface" ) > "$STATE/delivery.$2" || exit 13
+}
+export -f deliver_recovery
+
 test_settled_handling_reuse_delivers_again() {
   local home state
   home=$(make_home settled-reuse)
@@ -207,21 +222,13 @@ test_settled_handling_reuse_delivers_again() {
   printf '%s\n' pending:downtime:1.2.reuse > "$state/.watcher-down"
   FM_STATE_OVERRIDE="$state" bash -c '
     . "$1"
-    deliver() {
-      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
-      WATCHER_RECOVERY_ARMING=1
-      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
-      [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
-      WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
-      ( . "$2"; wake "check: rearm-resurface" ) > "$STATE/delivery.$3" || exit 13
-      fm_lock_release "$STATE/.watch.lock"
-    }
-    deliver "$1" "$2" first
+    deliver_recovery "$2" first
+    fm_lock_release "$STATE/.watch.lock"
     fm_recovery_marker_begin_handling "$STATE/.watcher-down" 1.2.reuse || exit 14
     printf "%s\n" "row left for main" > "$FM_WAKE_QUEUE"
     fm_recovery_marker_handling_settled "$STATE/.watcher-down" || exit 15
     [ "$(cat "$STATE/.watcher-down")" = pending:downtime:1.2.reuse ] || exit 16
-    deliver "$1" "$2" second
+    deliver_recovery "$2" second
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" || fail "settled reuse fixture (rc=$?)"
   assert_contains "$(cat "$state/delivery.first")" "check: rearm-resurface" "first delivery missing"
   assert_contains "$(cat "$state/delivery.second")" "check: rearm-resurface" "settled handling reuse was not delivered again"
@@ -238,20 +245,12 @@ test_arm_check_prunes_retired_delivery_records() {
   printf '%s\n' pending:downtime:1.2.old > "$state/.watcher-down"
   FM_STATE_OVERRIDE="$state" bash -c '
     . "$1"
-    deliver() {
-      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
-      WATCHER_RECOVERY_ARMING=1
-      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
-      [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
-      WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
-      ( . "$2"; wake "check: rearm-resurface" ) > "$STATE/delivery.$3" || exit 13
-      printf "%s\n" "${WATCHER_RECOVERY_TOKEN##*:}" > "$STATE/generation.$3"
-    }
-    deliver "$1" "$2" old
+    deliver_recovery "$2" old
     fm_recovery_marker_ack "$STATE/.watcher-down" 1.2.old || exit 14
     fm_lock_release "$STATE/.watch.lock"
     printf "%s\n" "row left for main" > "$FM_WAKE_QUEUE"
-    deliver "$1" "$2" new
+    deliver_recovery "$2" new
+    printf "%s\n" "${WATCHER_RECOVERY_TOKEN##*:}" > "$STATE/generation.new"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" || fail "prune fixture (rc=$?)"
   assert_contains "$(cat "$state/delivery.new")" "check: rearm-resurface" "new generation was not delivered"
   [ ! -e "$state/.watcher-down.delivered.1.2.old" ] || fail "the acknowledged generation kept its delivery record"
@@ -259,6 +258,69 @@ test_arm_check_prunes_retired_delivery_records() {
   [ "$(cat "$state/.watcher-down")" = "announced:downtime:$(cat "$state/generation.new")" ] \
     || fail "stale reclaim reopened the delivered new generation: $(cat "$state/.watcher-down")"
   pass "an arm check prunes a retired delivery record and keeps the current one"
+}
+
+# Pruning runs inside the arm check's queue-and-marker critical section, so a
+# marker change right after the arm releases its locks cannot drop the record
+# of a delivered generation G. In "rollback" an append publishes provisional H
+# and rolls back to G; in "successor" the host delivers the successor's G and
+# an append opens H before the successor's wake. Either way G is not
+# announced again (docs/watcher-continuity.md, once per generation).
+test_prune_spares_delivery_after_arm_section() {
+  local mode home state
+  for mode in rollback successor; do
+    home=$(make_home "prune-$mode")
+    state="$home/state"
+    printf '%s\n' "row left for main" > "$state/.wake-queue"
+    if [ "$mode" = rollback ]; then
+      printf '%s\n' announced:downtime:1.2.kept > "$state/.watcher-down"
+      : > "$state/.watcher-down.delivered.1.2.kept"
+    else
+      printf '%s\n' pending:downtime:1.2.kept > "$state/.watcher-down"
+    fi
+    FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1"
+      lib=$1 mode=$3
+      eval "real_release() $(declare -f fm_lock_release | tail -n +2)"
+      fm_lock_release() {
+        real_release "$@"
+        [ "$1" = "$FM_WAKE_QUEUE_LOCK" ] && [ -z "${hooked:-}" ] || return 0
+        hooked=1
+        if [ "$mode" = rollback ]; then
+          fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 20
+          _fm_recovery_marker_publish "$STATE/.watcher-down" downtime "" append || exit 21
+        else
+          bash -c '"'"'
+            . "$1"
+            fm_recovery_marker_handback "$STATE/.watcher-down" delivered || exit 22
+            fm_wake_append check later "a later row" || exit 23
+          '"'"' _ "$lib" || exit $?
+        fi
+      }
+      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+      WATCHER_RECOVERY_ARMING=1
+      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+      if [ "$3" = rollback ]; then
+        _fm_wake_append_recovery_restore_locked || exit 12
+        real_release "$FM_WAKE_QUEUE_LOCK"
+      else
+        WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+        ( . "$2"; wake "check: rearm-resurface" ) > "$STATE/successor-out" || exit 13
+      fi
+    ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" "$mode" \
+      || fail "$mode prune fixture (rc=$?)"
+    if [ "$mode" = rollback ]; then
+      [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.kept ] \
+        || fail "rollback fixture did not restore G: $(cat "$state/.watcher-down")"
+      reclaim_watch_lock "$state" || fail "rollback reclaim"
+      [ "$(cat "$state/.watcher-down")" = announced:downtime:1.2.kept ] \
+        || fail "a pruned record let stale reclaim reopen delivered G: $(cat "$state/.watcher-down")"
+    else
+      [ ! -s "$state/successor-out" ] \
+        || fail "a pruned record let the successor print host-delivered G: $(cat "$state/successor-out")"
+    fi
+    pass "pruning inside the arm section spares delivered G ($mode)"
+  done
 }
 
 # A same-pid process reclaims a lock as its own abandoned hold only on proof.
@@ -370,3 +432,4 @@ test_live_successor_honors_host_delivery
 test_settled_handling_reuse_delivers_again
 test_self_reclaim_spares_live_replacement
 test_arm_check_prunes_retired_delivery_records
+test_prune_spares_delivery_after_arm_section

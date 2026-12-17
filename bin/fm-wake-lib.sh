@@ -1151,19 +1151,21 @@ fm_recovery_marker_record_delivery() {  # <marker> <generation>
 
 # Only the singleton watcher runs the arm check, holding no outstanding
 # announcement of its own, and every other reader consults the marker's current
-# generation, so after it no record but the current generation's is needed.
-# Pruning is best effort: a busy marker lock leaves the records for a later arm.
-_fm_recovery_marker_prune_deliveries() {  # <marker> [bound]
-  local marker=$1 saved_token=$FM_RECOVERY_MARKER_TOKEN keep='' record
-  fm_recovery_lock_wait "$marker.lock" "${2:-}" || return 0
-  if fm_recovery_marker_read "$marker"; then
-    keep="$marker.delivered.${FM_RECOVERY_MARKER_TOKEN##*:}"
+# generation. Called inside the arm check's queue-and-marker critical section,
+# which excludes an append's provisional publication and its rollback and every
+# marker writer, it keeps the current generation's record and drops the rest;
+# an unreadable marker keeps every record.
+_fm_recovery_marker_prune_deliveries_locked() {  # <marker>
+  local marker=$1 saved_token=$FM_RECOVERY_MARKER_TOKEN keep record
+  if ! fm_recovery_marker_read "$marker"; then
+    FM_RECOVERY_MARKER_TOKEN=$saved_token
+    return 0
   fi
+  keep="$marker.delivered.${FM_RECOVERY_MARKER_TOKEN##*:}"
   FM_RECOVERY_MARKER_TOKEN=$saved_token
   for record in "$marker".delivered.*; do
     [ "$record" = "$keep" ] || rm -f -- "$record"
   done
-  fm_lock_release "$marker.lock"
 }
 
 _fm_recovery_generation_delivered() {  # <marker> <generation>
@@ -1407,6 +1409,7 @@ _fm_recovery_marker_arm_check() {
       fi
       FM_RECOVERY_MARKER_ACTION='recover'
     fi
+    _fm_recovery_marker_prune_deliveries_locked "$marker"
     fm_lock_release "$lock"
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
@@ -1426,6 +1429,7 @@ _fm_recovery_marker_arm_check() {
       return 1
     fi
     FM_RECOVERY_MARKER_ACTION='recover'
+    _fm_recovery_marker_prune_deliveries_locked "$marker"
     fm_lock_release "$lock"
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
@@ -1434,6 +1438,7 @@ _fm_recovery_marker_arm_check() {
   case "$line" in
     pending:handling:*|announced:handling:*|announced:downtime:*)
       FM_RECOVERY_MARKER_ACTION='wait'
+      _fm_recovery_marker_prune_deliveries_locked "$marker"
       fm_lock_release "$lock"
       fm_lock_release "$FM_WAKE_QUEUE_LOCK"
       return 0
@@ -1459,6 +1464,7 @@ _fm_recovery_marker_arm_check() {
       fi
       ;;
   esac
+  _fm_recovery_marker_prune_deliveries_locked "$marker"
   fm_lock_release "$lock"
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
@@ -1561,8 +1567,7 @@ fm_recovery_transition() {
       _fm_recovery_marker_retire_idle "$marker" "$target"
       ;;
     arm-check)
-      _fm_recovery_marker_arm_check "$marker" "$bound" || return
-      _fm_recovery_marker_prune_deliveries "$marker" "$bound"
+      _fm_recovery_marker_arm_check "$marker" "$bound"
       ;;
     reopen-announced)
       _fm_recovery_marker_reopen_announced "$marker" "$bound"
