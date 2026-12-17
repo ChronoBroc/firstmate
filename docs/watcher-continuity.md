@@ -278,6 +278,7 @@ Known limits, filed for follow-up as `fm-recovery-interrupted-host-handback`:
 - A host that dies after its handback marks the generation announced and before it records the delivery leaves that announcement unretried.
 - A home upgraded while a checkpoint from an earlier version left a stale singleton after printing generation G may see G announced once more, because that version recorded no delivery and a delivered generation then looks like an interrupted one.
 - If a durable append opens generation H between a failed empty-recovery handling of G and the watcher's republication, the watcher records its delivery for G rather than H, so a later stale-lock reclamation can announce H once more.
+- If a checkpoint is interrupted before delivering G and a concurrent append publishes a provisional generation H while that checkpoint's cleanup or a stale-lock reclamation removes its singleton, an append that then fails rolls the marker back to announced G with no singleton left to reclaim, so G may stay undelivered.
 
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
