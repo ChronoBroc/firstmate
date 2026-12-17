@@ -1745,14 +1745,8 @@ fm_lock_try_acquire() {
   fm_current_pid current || return 1
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   if [ -n "$pid" ] && [ "$pid" = "$current" ] && _fm_lock_held_by_self "$lockdir" "$current"; then
-    # The recorded holder is THIS very process. Single-threaded bash can only
-    # observe that when an interrupting trap abandoned the frame that held the
-    # lock mid-critical-section (e.g. TERM inside a recovery-marker section,
-    # with the EXIT path then re-acquiring the same lock), and every
-    # lock-taking trap path in this repo exits rather than resuming the
-    # interrupted frame. Spinning here deadlocks the exit path against itself
-    # - the hang reproduced by the self-held reclaim regression in
-    # tests/fm-wake-queue.test.sh - so reclaim the abandoned hold instead.
+    # This process holds the lock in a frame an exiting trap abandoned, so
+    # reclaim that hold rather than wait on itself.
     fm_lock_remove_self_held "$lockdir" || true
     if fm_lock_try_create "$lockdir"; then
       return 0
