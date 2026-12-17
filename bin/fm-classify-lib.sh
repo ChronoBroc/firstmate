@@ -963,8 +963,10 @@ _fm_decision_fold_emit() {  # <value> [<out-var>]
 
 # An optional <out-var> receives the folded set without forking, so a whole-file
 # fold costs no process per status line; it must not be named like a local here.
-# A caller that wants the out-var without the timed view passes '' as [timed].
-_fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb> <kind> [timed] [<out-var>]
+# A caller that wants the out-var without a timed or positioned view passes ''
+# as the view. The positioned view needs the line's byte <position> and keeps
+# @resolved rows; the cursor format below describes its columns.
+_fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb> <kind> [timed|positioned] [<out-var>] [<position>]
   local open=$1 line=$2 resolve=$3 held=$4 kind=$5 timed=${6:-} out=${7-}
   local verb key note unstamped epoch stated until old_key old_verb old_epoch old_note old_stated
   # Both colon tests below ask where the head ends, the same question the note
@@ -2152,6 +2154,8 @@ EOF
 # the replacement log unread at byte 0. Informational `note:` lines and
 # reserved-key pending-reply resolutions are the fleet-wide unread surface;
 # they are not open decisions and are not persisted in the folded open-set.
+# What main itself has been shown of that surface is tracked separately, by the
+# delivery receipts in bin/fm-wake-delivery-lib.sh.
 
 # Read the legacy per-task open-decisions cursor used to seed the presentation
 # offset before the fleet manifest exists. A fold-version mismatch, identity

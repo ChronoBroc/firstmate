@@ -2263,7 +2263,8 @@ EOF
 # own decision fold, read from its cursor without advancing it, so this report
 # and the drain select the same resolutions. If tasks-axi is unavailable or its
 # listing cannot be parsed, the guard cannot read the structured record and
-# prints nothing.
+# prints nothing; under --resolved-snapshot it also exits 2, so the drain never
+# takes an unreadable record for agreement.
 #
 # Output: one `<task-id>\t<origin>\t<key>\t<title>` line per divergence, in
 # status-log then key order; nothing when the two records agree.
