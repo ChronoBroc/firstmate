@@ -1144,7 +1144,7 @@ _fm_recovery_marker_publish() {
 fm_recovery_marker_record_delivery() {  # <marker> <generation>
   local record="$1.delivered.$2"
   case "$2" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
-  ( set -C; : > "$record" ) 2>/dev/null && return 0
+  ( trap '' HUP INT TERM; set -C; : > "$record" ) 2>/dev/null && return 0
   [ -f "$record" ] && [ ! -L "$record" ] && return 3
   return 1
 }

@@ -470,6 +470,43 @@ test_stop_after_delivery_record_keeps_output() {
   pass "a stop after the delivery record neither drops output nor keeps a duplicate polling"
 }
 
+# The checkpoint timeout signals the watcher's whole process group, so it can
+# also reach the child that creates the delivery record. A FIFO at the record
+# path holds that creation open while the group INT arrives; the creation must
+# still complete and the wake still print.
+test_group_stop_during_delivery_record_keeps_output() {
+  local home state pid rc=0
+  home=$(make_home record-group-signal)
+  state="$home/state"
+  printf '%s\n' pending:downtime:1.2.group > "$state/.watcher-down"
+  mkfifo "$state/.watcher-down.delivered.1.2.group" || fail "fixture fifo"
+  set -m
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+    WATCHER_RECOVERY_ARMING=1
+    fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+    [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
+    WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+    . "$2"
+    watcher_stop_signals
+    wake "check: rearm-resurface"
+    echo "kept polling"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" > "$state/delivery" 2>/dev/null &
+  pid=$!
+  set +m
+  sleep 1
+  kill -INT -- "-$pid" 2>/dev/null || fail "group signal"
+  sleep 0.2
+  exec 3<> "$state/.watcher-down.delivered.1.2.group"
+  wait "$pid" || rc=$?
+  exec 3<&-
+  [ "$rc" -eq 0 ] || fail "a group INT during the delivery record stopped the wake (rc=$rc)"
+  [ "$(cat "$state/delivery")" = "check: rearm-resurface" ] \
+    || fail "a group INT during the delivery record suppressed the output: $(cat "$state/delivery")"
+  pass "a group stop while the delivery record is created keeps the output"
+}
+
 test_stale_checkpoint_recovery
 test_stale_reclaim_follows_delivery_record
 test_restart_clear_races_checkpoint_reclaim
@@ -479,3 +516,4 @@ test_self_reclaim_spares_live_replacement
 test_arm_check_prunes_retired_delivery_records
 test_prune_spares_delivery_after_arm_section
 test_stop_after_delivery_record_keeps_output
+test_group_stop_during_delivery_record_keeps_output
