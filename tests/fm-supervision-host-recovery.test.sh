@@ -579,7 +579,7 @@ test_keyless_resolution_names_no_hold() {
 }
 
 test_stated_default_opening_diverges_on_keyless_close() {
-  local home
+  local home probe
   command -v tasks-axi >/dev/null || { pass "skip stated default divergence without tasks-axi"; return; }
   home=$(make_home stated-default-divergence attended)
   mkdir -p "$home/data"
@@ -593,7 +593,29 @@ test_stated_default_opening_diverges_on_keyless_close() {
   expect_code 0 "$(query_pending "$home")" "a keyless close of a stated default opening hid its divergence"
   assert_contains "$(main_drain "$home")" 'demo-decision-default [key=default] reads resolved' "divergence missing"
   expect_code 1 "$(query_pending "$home")" "presented divergence counted twice"
+  probe="$home/grep-probe"
+  mkdir -p "$probe"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *.status) printf "%%s\\n" "$a" >> "%s";; esac; done\nexec %s "$@"\n' \
+    "$home/grep-reads" "$(command -v grep)" > "$probe/grep"
+  chmod +x "$probe/grep"
+  expect_code 1 "$(query_pending "$home" PATH="$probe:$PATH")" "probed query changed its answer"
+  [ ! -s "$home/grep-reads" ] || fail "recovery grepped whole status logs: $(cat "$home/grep-reads")"
   pass "a keyless close of a stated default opening still diverges from its held call"
+}
+
+test_key_prose_names_no_keyless_pair() {
+  local home
+  command -v tasks-axi >/dev/null || { pass "skip key prose divergence without tasks-axi"; return; }
+  home=$(make_home key-prose-divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold demo-decision-default --title "Unrelated call" \
+    --reason "unrelated choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'working: example [key=default]\nblocked: access\nresolved: ok\nworking: next\n' > "$home/state/demo.status"
+  assert_not_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "key prose on another line made a keyless pair diverge"
+  expect_code 1 "$(query_pending "$home")" "key prose on another line read as a pending divergence"
+  pass "key prose on another line never names a keyless pair"
 }
 
 test_unavailable_backlog_comparison_is_unknown() {
@@ -614,6 +636,7 @@ test_unavailable_backlog_comparison_is_unknown() {
 fm_test_run \
   test_keyless_resolution_names_no_hold \
   test_stated_default_opening_diverges_on_keyless_close \
+  test_key_prose_names_no_keyless_pair \
   test_unavailable_backlog_comparison_is_unknown \
   test_main_delivery_boundary \
   test_reopened_decision \

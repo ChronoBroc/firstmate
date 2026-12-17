@@ -966,7 +966,7 @@ _fm_decision_fold_emit() {  # <value> [<out-var>]
 # A caller that wants the out-var without the timed view passes '' as [timed].
 _fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb> <kind> [timed] [<out-var>]
   local open=$1 line=$2 resolve=$3 held=$4 kind=$5 timed=${6:-} out=${7-}
-  local verb key note unstamped epoch stated until old_key old_verb old_epoch old_note
+  local verb key note unstamped epoch stated until old_key old_verb old_epoch old_note old_stated
   # Both colon tests below ask where the head ends, the same question the note
   # and key readers ask, so they read the same unstamped copy those readers do.
   # A worker-written time tag must never decide whether a decision opens or
@@ -1008,12 +1008,16 @@ _fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb
     needs-decision|blocked)
       if [ "$timed" = positioned ]; then
         epoch=$8
-        while IFS=$'\t' read -r old_key old_verb old_epoch old_note; do
-          [ "$old_key" = "$key" ] && [ "$old_verb" = "$verb" ] && [ "$old_note" = "$note" ] && epoch=$old_epoch
+        _fm_decision_key "$line" '' stated
+        stated=${stated:+1}
+        while IFS=$'\t' read -r old_key old_verb old_epoch old_stated old_note; do
+          [ "$old_key" = "$key" ] && [ "$old_verb" = "$verb" ] && [ "$old_note" = "$note" ] || continue
+          epoch=$old_epoch
+          [ "$old_stated" != 1 ] || stated=1
         done <<EOF
 $open
 EOF
-        note="$epoch"$'\t'"$note"
+        note="$epoch"$'\t'"${stated:-0}"$'\t'"$note"
       elif [ "$timed" = timed ]; then
         # The timed view adds emission-time and deferral-date columns, without
         # changing any open/closed rule. Keyless or unstamped events have
@@ -1051,9 +1055,17 @@ EOF
           "$key"$'\t@resolved\t'*|*$'\n'"$key"$'\t@resolved\t'*) _fm_decision_fold_emit "$open" "$out"; return 0 ;;
         esac
         if [ "$verb" = "$resolve" ] && _fm_open_set_has "$open" "$key"; then
+          _fm_decision_key "$line" '' stated
+          while [ -z "$stated" ] && IFS=$'\t' read -r old_key old_verb old_epoch old_stated old_note; do
+            [ "$old_key" != "$key" ] || [ "$old_stated" != 1 ] || stated=$key
+          done <<EOF
+$open
+EOF
           _fm_decision_drop "$open" "$key" open
-          _fm_decision_fold_emit "${open:+$open$'\n'}$key"$'\t@resolved\t'"$8" "$out"
-          return 0
+          if [ -n "$stated" ]; then
+            _fm_decision_fold_emit "${open:+$open$'\n'}$key"$'\t@resolved\t'"$8" "$out"
+            return 0
+          fi
         fi
       fi
       _fm_decision_drop "$open" "$key" open
@@ -1344,8 +1356,10 @@ EOF
 # shared fold rule retires removes one.
 #
 # The cursor format is `version` (FM_OPEN_DECISIONS_FOLD_VERSION plus the task
-# kind, as `<n>:<kind>`), `offset`, `ident`, then key, verb, byte position and note.
-# @resolved rows retain the last explicit closure until the next opening.
+# kind, as `<n>:<kind>`), `offset`, `ident`, then key, verb, byte position,
+# whether the opening named its key (1 or 0), and note. @resolved rows retain
+# the first closure of a named opening, or a closure naming its key, until the
+# next opening.
 # The optional timed view uses a separate `.timed` cursor and adds `:timed3`
 # to the version; status_open_decisions_incremental owns its row format.
 # FM_OPEN_DECISIONS_FOLD_VERSION must be bumped whenever
@@ -1410,7 +1424,9 @@ _fm_open_decisions_cursor_path() {  # <status-file>
 # cursor persisted under that reading predates this one, so it must still be
 # discarded and rebuilt from byte 0 under the new reading.
 # 10: presentation rows carry transition positions and explicit resolutions.
-FM_OPEN_DECISIONS_FOLD_VERSION=10
+# 11: openings record whether they named their key; only a named opening or
+# closure leaves an @resolved row.
+FM_OPEN_DECISIONS_FOLD_VERSION=11
 
 # Portable device:inode identity for the rotation/recreation check below.
 _fm_open_decisions_file_ident() {  # <file> -> strongest available identity
@@ -1640,7 +1656,7 @@ status_open_decisions_incremental() {
   if [ "${3:-}" = timed ]; then _fm_decision_history "$@"; return; fi
   history=$(_fm_decision_history "$@") || return 1
   [ -n "$history" ] || return 0
-  printf '%s\n' "$history" | awk -F '\t' '$2 != "@resolved" {sub(/^[^\t]*\t[^\t]*\t[0-9]+\t/, $1 FS $2 FS); print}'
+  printf '%s\n' "$history" | awk -F '\t' '$2 != "@resolved" {sub(/^[^\t]*\t[^\t]*\t[0-9]+\t[01]\t/, $1 FS $2 FS); print}'
 }
 
 # Incremental sibling of scan_open_decisions: same fleet-wide directory walk and
@@ -2154,7 +2170,7 @@ scan_open_decisions_snapshot() {
   local history
   history=$(scan_decision_history_snapshot "$@") || return 1
   [ -n "$history" ] || return 0
-  printf '%s\n' "$history" | awk -F '\t' '$3 != "@resolved" {sub(/^[^\t]*\t[^\t]*\t[^\t]*\t[0-9]+\t/, $1 FS $2 FS $3 FS); print}'
+  printf '%s\n' "$history" | awk -F '\t' '$3 != "@resolved" {sub(/^[^\t]*\t[^\t]*\t[^\t]*\t[0-9]+\t[01]\t/, $1 FS $2 FS $3 FS); print}'
 }
 
 scan_decision_history_snapshot() {  # <state> <task-and-endpoint-snapshot>

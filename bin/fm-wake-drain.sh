@@ -491,7 +491,7 @@ print_open_decisions_section() {
   local open=$1 task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes token seen
 
-  while IFS=$'\t' read -r seen token task key verb _ note; do
+  while IFS=$'\t' read -r seen token task key verb _ _ note; do
     [ -n "$task" ] || continue
     if [ "$seen" = true ]; then delivery_record "$token"; else unseen=true; fi
     # State the folded key on EVERY entry, "default" included. This section's

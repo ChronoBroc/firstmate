@@ -146,6 +146,8 @@ The next drain lists unseen entries first within each byte cap and retains deliv
 A drain main does not read, a branch drain or the away-mode daemon's, can update the shared fold cache and move the floor past routine lines, but never past an unread note or resolution and never records an entry as delivered.
 An unreadable receipt is reported on main's next drain, which presents that task again and replaces it.
 The recovery query reads the same incremental fold and backlog comparison without committing their results.
+A divergence counts only when the opening or its closure named the key, never a keyless pair or key prose on another line.
+Known limit: each recovery query still rescans every worker's retained resolution history against the backlog, and a follow-up (fm-recovery-resolution-history-index) tracks indexing it.
 A missing receipt can replay older entries on the first main drain.
 A third bounded section, RECORD DIVERGENCE, prints on the same drains for the opposite failure: the status fold went quiet on a key that the durable captain-held task still shows as open, so the status side reads as complete while the two records contradict each other; `bin/fm-captain-hold.sh diverged` decides what counts and closes nothing, and `docs/captain-hold-lifecycle.md` owns the mechanism.
 A failed read, output, or concurrent-replacement check prevents the snapshot cursor from advancing across uncertain bytes, and teardown retires a task's manifest row before that task ID can be reused.

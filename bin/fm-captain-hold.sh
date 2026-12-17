@@ -2312,7 +2312,7 @@ list_has_line() {  # <newline-separated-list> <value>
 }
 
 command_diverged() {
-  local ids resolve f origin tokens id keys key show title snapshot='' position stated
+  local ids resolve f origin tokens id keys key show title snapshot='' position
   if [ "${1:-}" = --resolved-snapshot ]; then
     shift
     snapshot=$(command cat) || return 2
@@ -2338,7 +2338,6 @@ command_diverged() {
     origin=$(basename "$f"); origin=${origin%.status}
     if [ -n "$snapshot" ]; then
       tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 "" == origin "" {print $2}')
-      [ -z "$tokens" ] || stated=$(status_log_key_tokens "$f")
     else
       tokens=$(status_log_key_tokens "$f")
     fi
@@ -2355,7 +2354,6 @@ command_diverged() {
       while IFS= read -r key; do
         list_has_line "$tokens" "$key" || continue
         if [ -n "$snapshot" ]; then
-          list_has_line "$stated" "$key" || continue
           position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 "" == origin "" && $2 "" == key "" {print $3; exit}')
         else
           [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue
