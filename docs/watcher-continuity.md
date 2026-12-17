@@ -257,8 +257,9 @@ Away and quiet supervision retain their own routing.
 The branch offer must find an empty queue (including a queue file never created) or only rows the branch may claim.
 Any main-owned row, blank record needing repair, or unsafe scan leaves the wake for main.
 Even with an eligible queue, `bin/fm-wake-drain.sh --pending-for-main` must confirm within five seconds that main has no unseen work.
-That covers what main's next drain would still present: a status event its captain-facing status outcome backstop would show, an open decision not yet presented, an unprocessed captain outcome where main's `BRANCH OUTCOMES` section handles outcomes, and a settled or unverifiable wait (`pending_for_main` in `bin/fm-wake-drain.sh` owns the query).
-An already presented decision or divergence alone does not wake main again.
+The query checks the status outcome backstop, unread notes and pending-reply resolutions, open decisions, record divergences, settled or unverifiable waits and unprocessed captain outcomes where main handles branch outcomes.
+It uses [the drain's presentation receipts](architecture.md) without advancing them.
+An opening or divergence already shown to main stays quiet across routine progress, but a resolution followed by the same question opens a new wait even without a key.
 An unreadable source, query failure or timeout leaves the wake for main.
 
 Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.

@@ -33,7 +33,7 @@
 #   fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
-#   fm-captain-hold.sh diverged
+#   fm-captain-hold.sh diverged [--resolved-snapshot] (internal stdin: origin, key, position as TSV)
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
 #   fm-captain-hold.sh reconcile note <task-id> --note-file <path>
@@ -2267,7 +2267,9 @@ EOF
 open_task_ids() {
   local data
   data=$(fm_backlog_data_absolute "$DATA") || return 1
-  fm_backlog_row_list "$data" 2>/dev/null | awk -F, '
+  local rows
+  rows=$(fm_backlog_row_list "$data" 2>/dev/null) || return 1
+  printf '%s\n' "$rows" | awk -F, '
     /^  [A-Za-z0-9._-]+,/ {
       id = $1
       sub(/^ +/, "", id)
@@ -2292,7 +2294,12 @@ list_has_line() {  # <newline-separated-list> <value>
 }
 
 command_diverged() {
-  local ids resolve f origin tokens id keys key show title
+  local ids resolve f origin tokens id keys key show title snapshot='' position
+  if [ "${1:-}" = --resolved-snapshot ]; then
+    shift
+    snapshot=$(command cat) || return 2
+    [ -n "$snapshot" ] || return 0
+  fi
   [ "$#" -eq 0 ] || { usage >&2; exit 2; }
   # Both records must belong to the SAME home or the comparison is meaningless:
   # tasks-axi reads $FM_HOME's backlog, so a state dir pointed somewhere else
@@ -2304,13 +2311,20 @@ command_diverged() {
   # compatibility floor and its extra probes: a listing this parser cannot read
   # simply yields no candidates and the report stays silent.
   command -v tasks-axi >/dev/null 2>&1 || return 0
-  ids=$(open_task_ids) || return 0
+  ids=$(open_task_ids) || {
+    [ -z "$snapshot" ] || [ ! -e "$DATA/backlog.md" ] || return 2
+    return 0
+  }
   [ -n "$ids" ] || return 0
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   for f in "$STATE"/*.status; do
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
-    tokens=$(status_log_key_tokens "$f")
+    if [ -n "$snapshot" ]; then
+      tokens=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" '$1 == origin {print $2}')
+    else
+      tokens=$(status_log_key_tokens "$f")
+    fi
     [ -n "$tokens" ] || continue
     while IFS= read -r id; do
       [ -n "$id" ] || continue
@@ -2323,8 +2337,12 @@ command_diverged() {
       esac
       while IFS= read -r key; do
         list_has_line "$tokens" "$key" || continue
-        [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue
-        task_show "$id" || continue
+        if [ -n "$snapshot" ]; then
+          position=$(printf '%s\n' "$snapshot" | awk -F '\t' -v origin="$origin" -v key="$key" '$1 == origin && $2 == key {print $3}')
+        else
+          [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue
+        fi
+        task_show "$id" || { [ -z "$snapshot" ] || return 2; continue; }
         show=$TASK_SHOW_OUTPUT
         [ "$(show_field "$show" state)" != "done" ] || continue
         [ "$(show_field_value "$show" hold_kind)" = captain ] || continue
@@ -2332,6 +2350,7 @@ command_diverged() {
         # TAB-separated, so it goes through the same sanitizer every other
         # emitted field uses rather than being trusted to stay one clean line.
         title=$(sanitize_field "$(show_field_value "$show" title)")
+        if [ -n "$snapshot" ]; then printf '%s\t' "$position"; fi
         printf '%s\t%s\t%s\t%s\n' "$id" "$origin" "$key" "$title"
         break
       done <<INNER

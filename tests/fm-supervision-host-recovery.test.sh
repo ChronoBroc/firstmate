@@ -389,7 +389,116 @@ test_attended_recovery_with_a_routine_row_reaches_main_only_for_unseen_work() {
   pass "host: an attended recovery holding a routine row reaches main for an unprocessed captain outcome only"
 }
 
+recovery_offer_code() {
+  local rc=0
+  FM_HOME="$1" "$FAKE_CLAUDE" -c '
+    STATE="$FM_HOME/state"
+    . "$1"
+    fm_attended_wake_offer "check: rearm-resurface"
+  ' _ "$ROOT/bin/fm-wake-lib.sh" >/dev/null || rc=$?
+  printf '%s' "$rc"
+}
+
+test_main_delivery_boundary() {
+  local home state out grant="$ROOT/bin/fm-wake-grant.sh"
+  home=$(make_home delivery-cap attended)
+  state="$home/state"
+  awk 'BEGIN {for(i=1;i<=21;i++) printf "blocked [key=k%d]: %0200d\n",i,i}' > "$state/demo.status"
+  out=$(main_drain "$home")
+  assert_contains "$out" 'more omitted' "fixture: section did not reach its cap"
+  assert_not_contains "$out" '[key=k21]' "fixture: final entry fit"
+  expect_code 0 "$(query_pending "$home")" "omitted opening counted as delivered"
+  assert_contains "$(main_drain "$home")" '[key=k21]' "omitted entry starved"
+  expect_code 1 "$(query_pending "$home")" "earlier entries lost their delivery proof"
+
+  home=$(make_home delivery-branch attended)
+  state="$home/state"
+  printf 'blocked: access\nnote: branch only\nworking: next\n' > "$state/demo.status"
+  printf '1\t1\tsignal\tdemo.turn-ended\tsignal: %s/demo.turn-ended\n' "$state" > "$state/.wake-queue"
+  : > "$state/demo.turn-ended"
+  FM_HOME="$home" "$grant" activate "$$" recovery-branch || fail "branch activation failed"
+  FM_HOME="$home" "$grant" publish recovery-branch 1 || fail "grant failed"
+  out=$(FM_SUPERVISION_ACTOR=branch main_drain "$home")
+  assert_contains "$out" 'blocked: access' "fixture: branch did not present the question"
+  expect_code 0 "$(query_pending "$home")" "branch presentation counted for main"
+  out=$(main_drain "$home")
+  assert_contains "$out" 'note: branch only' "branch consumed main's unread note"
+  assert_contains "$out" 'blocked: access' "branch consumed main's decision"
+  pass "only entries delivered to main count, including across capped drains"
+}
+
+test_reopened_decision() {
+  local home key
+  for key in '' ' [key=access]'; do
+    home=$(make_home "reopened-${#key}" attended)
+    printf 'blocked%s: access\n' "$key" > "$home/state/demo.status"
+    assert_contains "$(main_drain "$home")" 'blocked: access' "first opening missing"
+    printf 'resolved%s: ok\nblocked%s: access\nworking: next\n' "$key" "$key" >> "$home/state/demo.status"
+    expect_code 0 "$(query_pending "$home")" "identical reopening must reach main"
+    assert_contains "$(main_drain "$home")" 'blocked: access' "reopening missing"
+    expect_code 1 "$(query_pending "$home")" "presented reopening counted twice"
+  done
+  pass "recovery distinguishes identical keyless and keyed reopenings"
+}
+
+test_unread_recovery() {
+  local home row event
+  for event in 'note: substantive answer' 'resolved [key=pending-reply-x]: pending-reply-ok: received'; do
+    home=$(make_home "unread-${#event}" attended)
+    printf '%s\nworking: next\n' "$event" > "$home/state/demo.status"
+    : > "$home/state/demo.turn-ended"
+    for row in '' "1\t1\tsignal\tdemo.turn-ended\tsignal: $home/state/demo.turn-ended\n"; do
+      expect_code 1 "$(recovery_offer_eligible "$home" "$row")" "fixture: ineligible queue"
+      expect_code 1 "$(recovery_offer_code "$home")" "unread event must keep recovery with main"
+    done
+    assert_contains "$(main_drain "$home")" "$event" "offer swallowed unread event"
+    expect_code 1 "$(query_pending "$home")" "presented event counted twice"
+  done
+  pass "both recovery offers preserve buried notes and pending-reply answers"
+}
+
+test_empty_recovery_cost() {
+  local home state size
+  home=$(make_home large-recovery attended)
+  state="$home/state"
+  printf 'note: presented\n' > "$state/demo.status"
+  assert_contains "$(main_drain "$home")" 'note: presented' "receipt setup failed"
+  # Seed an already consumed history without timing the initial drain.
+  awk 'BEGIN {for(i=0;i<300000;i++) print "working: routine progress"}' >> "$state/demo.status"
+  size=$(wc -c < "$state/demo.status" | tr -d '[:space:]')
+  sed "s/^offset=.*/offset=$size/" "$state/.demo.open-decisions-cursor" > "$home/cache"
+  mv "$home/cache" "$state/.demo.open-decisions-cursor"
+  awk -v size="$size" 'BEGIN {OFS="\t"} {$3=$4=size; print}' "$state/.status-presentation-cursor" > "$home/manifest"
+  mv "$home/manifest" "$state/.status-presentation-cursor"
+  if [ -f "$state/.demo.main-delivery" ]; then sed -i.bak "2s/.*/$size/" "$state/.demo.main-delivery"; fi
+  expect_code 0 "$(recovery_offer_code "$home")" "consumed history exceeded the recovery deadline"
+  pass "empty recovery stays within the host deadline at EOF"
+}
+
+test_recovery_divergence() {
+  local home
+  command -v tasks-axi >/dev/null || { pass "skip divergence without tasks-axi"; return; }
+  home=$(make_home divergence attended)
+  mkdir -p "$home/data"
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  FM_HOME="$home" "$ROOT/bin/fm-captain-hold.sh" hold sample-call --title "Choose access" \
+    --reason "access choice pending" --repo sample >/dev/null || fail "hold setup failed"
+  printf 'needs-decision [key=sample-call]: access\n' > "$home/state/demo.status"
+  assert_contains "$(main_drain "$home")" 'needs-decision: access' "opening missing"
+  printf 'resolved [key=sample-call]: open\nworking: next\n' >> "$home/state/demo.status"
+  expect_code 0 "$(query_pending "$home")" "first divergence must reach main"
+  assert_contains "$(main_drain "$home")" 'RECORD DIVERGENCE' "divergence missing"
+  expect_code 1 "$(query_pending "$home")" "presented divergence counted twice"
+  pass "new record divergence reaches main once"
+}
+
 fm_test_run \
+  test_main_delivery_boundary \
+  test_reopened_decision \
+  test_unread_recovery \
+  test_empty_recovery_cost \
+  test_recovery_divergence \
   test_attended_recovery_with_nothing_for_main_stays_off_main \
   test_attended_first_park_recovery_without_a_queue_file_stays_off_main \
   test_idle_retirement_acknowledges_only_its_handling_episode \
