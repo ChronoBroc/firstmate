@@ -213,6 +213,10 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   [ ! -e "$dir/state/.lock-session" ] \
     || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/.lock-session")"
 
+  # Model a pre-upgrade front with its distinct, previously recorded loop.
+  rm -f "$dir/state/.lock-owner" "$dir/state/.lock-format"
+  printf 'S1\nanchor=%s\nanchor-start=%s\n' "$spare" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$spare")" > "$dir/state/.lock-session"
+
   # Phase 1: the healthy contiguous chain, the session's own id. Line 1 stays on
   # the front-end, an ancestor, and the sidecar records the id with the spare,
   # the session's CLAUDE_PID, as its model-loop anchor.
@@ -233,6 +237,8 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   [ "$(ps -o ppid= -p "$ptyhost" 2>/dev/null | tr -d ' ')" = 1 ] || fail "the pty-host was not reparented to init after the daemon ended"
   kill -0 "$frontend" 2>/dev/null || fail "the front-end died with the daemon, so the recycled case cannot be exercised"
 
+  # Exercise legacy continuity before registration under the new format.
+  rm -f "$dir/state/.lock-owner" "$dir/state/.lock-format"
   # Phases 2-4: before the spare proves anything, a different id, the right id
   # from a CLAUDE_PID outside the run, and no id at all are each a non-owner
   # over the broken chain.

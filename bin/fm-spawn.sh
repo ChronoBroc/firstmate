@@ -6846,10 +6846,15 @@ BUSY_GEN=
     # home's tracked Stop guard and its settings.local.json both stay.
     busy_cmd_prefix="$(shell_quote "$FM_ROOT/bin/fm-busy-event.sh") apply $(shell_quote "$STATE_REAL") $(shell_quote "$ID")"
     busy_suffix="--gen $(shell_quote "$BUSY_GEN") --source claude-hook"
+    session_arg=
+    if [ "$KIND" = secondmate ]; then
+      session_arg=" --session-home $(shell_quote "$WT")"
+      busy_suffix="$busy_suffix$session_arg"
+    fi
     j_submit=$(json_escape "$busy_cmd_prefix busy $busy_suffix --event user-prompt-submit 2>/dev/null || true")
     j_stopfail=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event stop-failure 2>/dev/null || true")
     j_sessionend=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event session-end 2>/dev/null || true")
-    j_progress=$(json_escape "$(shell_quote "$FM_ROOT/bin/fm-busy-event.sh") progress $(shell_quote "$STATE_REAL") $(shell_quote "$ID") --gen $(shell_quote "$BUSY_GEN") 2>/dev/null || true")
+    j_progress=$(json_escape "$(shell_quote "$FM_ROOT/bin/fm-busy-event.sh") progress $(shell_quote "$STATE_REAL") $(shell_quote "$ID") --gen $(shell_quote "$BUSY_GEN")$session_arg 2>/dev/null || true")
     j_board_answer=$(json_escape "$(shell_quote "$FM_ROOT/bin/fm-board-receipt-hook.sh") claude $(shell_quote "$STATE_REAL") $(shell_quote "$ID")")
     stop_entry=
     if [ "$KIND" = secondmate ] && grep -qF '.fm-busy-stop' "$WT/bin/fm-turnend-guard.sh" 2>/dev/null; then

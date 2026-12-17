@@ -126,8 +126,10 @@ test_missing_state_is_silent() {
 test_owned_lock_is_silent() {
   local root="$TMP_ROOT/already-ran"
   make_primary "$root"
-  printf '%s\n' "$$" > "$root/state/.lock"
-  expect_silent_zero "owned lock nudge" run_nudge "$root"
+  ln -s "$(command -v bash)" "$root/codex"
+  # shellcheck disable=SC2016 # Resolve the engine PID in the fixture shell.
+  expect_silent_zero "owned lock nudge" env FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE="$root" FM_HOME="$root" \
+    "$root/codex" -c 'echo "$$" > "$FM_HOME/state/.lock"; "$1"; exit $?' _ "$NUDGE"
   pass "fm-sessionstart-nudge: a lock holder in process ancestry is already run"
 }
 
@@ -146,10 +148,11 @@ test_namespace_pid1_lock_holder_is_silent() {
     return 0
   fi
   make_primary "$root"
+  ln -s "$(command -v bash)" "$root/codex"
 
   # Non-vacuity: inside the same namespace, with no lock at all, the hook must
   # still produce its nudge, so silence below means the owner was recognized.
-  out=$(unshare -rpf --mount-proc bash -c \
+  out=$(unshare -rpf --mount-proc "$root/codex" -c \
     "FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE='$root' FM_HOME='$root' '$NUDGE'; exit \$?") || status=$?
   expect_code 0 "$status" "namespace nudge without a lock"
   [ "$out" = "$NUDGE_LINE" ] \
@@ -157,7 +160,7 @@ test_namespace_pid1_lock_holder_is_silent() {
 
   printf '1\n' > "$root/state/.lock"
   status=0
-  out=$(unshare -rpf --mount-proc bash -c \
+  out=$(unshare -rpf --mount-proc "$root/codex" -c \
     "FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE='$root' FM_HOME='$root' '$NUDGE'; exit \$?") || status=$?
   expect_code 0 "$status" "namespace pid 1 lock nudge"
   [ -z "$out" ] \

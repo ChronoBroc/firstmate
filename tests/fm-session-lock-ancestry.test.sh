@@ -514,6 +514,8 @@ test_anchor_pid_is_the_model_loop_process_only_for_a_trusted_id() {
 cygwin_fakebin() {  # <dir>
   local dir=$1 fakebin
   fakebin=$(fm_fakebin "$dir")
+  printf '%s\n' '#!/usr/bin/env bash' 'echo 123456789' > "$fakebin/powershell.exe"
+  chmod +x "$fakebin/powershell.exe"
   cat > "$fakebin/uname" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' 'MINGW64_NT-10.0-26200'
@@ -771,12 +773,14 @@ $current_row"
   [ "$status" -eq 0 ] || fail "fm-lock.sh refused a tagged owner absent from the Windows table: $out"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a dead tagged owner was not replaced by the current session"
 
+  rm -f "$home/state/.lock-owner" "$home/state/.lock-format"
   printf 'win:7204\n' > "$home/state/.lock"
   printf 'S1\n' > "$home/state/.lock-session"
   if out=$(attempt_lock 7300 S2 "$reused_table" 0 '' 2>&1); then status=0; else status=$?; fi
   [ "$status" -eq 0 ] || fail "fm-lock.sh refused a reused tagged pid naming a non-harness: $out"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a reused non-harness pid was not reclaimed"
 
+  rm -f "$home/state/.lock-owner" "$home/state/.lock-format"
   printf 'win:7204\n' > "$home/state/.lock"
   printf 'S1\nanchor=win:7204\n' > "$home/state/.lock-session"
   if out=$(attempt_lock 7300 S2 "$live_table" 0 '' 2>&1); then status=0; else status=$?; fi
@@ -790,6 +794,7 @@ $current_row"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a recorded tagged anchor reused by a non-harness was not reclaimed"
 
   for record in '' '   ' not-a-pid 0 00 000 0000 win: win:7abc; do
+    rm -f "$home/state/.lock-owner" "$home/state/.lock-format"
     printf '%s\n' "$record" > "$home/state/.lock"
     printf 'S1\n' > "$home/state/.lock-session"
     if out=$(attempt_lock 7300 S2 "$dead_table" 0 '' 2>&1); then status=0; else status=$?; fi

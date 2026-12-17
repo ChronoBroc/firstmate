@@ -328,6 +328,7 @@ test_e2e_sibling_model_loops_under_a_shared_front_end() {
   [ "$(ps -o ppid= -p "$dup" | tr -d ' ')" = "$front" ] || fail "the duplicate model loop is not a child of the front-end"
 
   printf '%s\n' "$front" > "$dir/state/.lock"
+  printf 'S1\nanchor=%s\nanchor-start=%s\n' "$orig" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$orig")" > "$dir/state/.lock-session"
   fire_twin "$dir" sib-orig 1
   expect_code 0 "$(twin_value "$dir" sib-orig 1 lock.rc)" "the original loop could not confirm the front-end's lock: $(cat "$dir/state/sib-orig-1/lock.out")"
   [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$front" ] || fail "the original loop moved line 1 off its own front-end"
@@ -458,3 +459,5 @@ test_e2e_legacy_shared_front_end_refuses_the_first_claimant() {
 test_e2e_live_twin_of_a_session_never_takes_the_lock
 test_e2e_sibling_model_loops_under_a_shared_front_end
 test_e2e_legacy_shared_front_end_refuses_the_first_claimant
+
+python3 "$ROOT/tests/session-owner.py" "$TMP_ROOT" claude || fail "session ownership controls failed"

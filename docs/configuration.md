@@ -146,6 +146,31 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, while persistent-secondmate recovery is owned by `secondmate-provisioning`.
 
+### Session lock recovery
+
+Run `bin/fm-lock.sh status --identity` in the affected home to inspect the registered loop or identify a legacy lock.
+Upgrade a home and its hook writer together.
+Run `bin/fm-session-start.sh` in the original session to register an unambiguous legacy owner.
+The same command repairs a missing PID file when the surviving registration proves the caller is the owner.
+A refused session stays read-only.
+Restore process visibility and state directory permissions before retrying an unreadable lock.
+On Windows the tagged loop requires PowerShell access to its process creation time.
+
+A shared launcher alone cannot distinguish the original from a resumed duplicate.
+This can also happen when a helper chain changed and a legacy sidecar records only an ID.
+Use attended recovery only after checking which loop belongs to the intended terminal.
+
+1. Finish or stop outstanding operations and close the duplicate normally.
+2. In an independent operator terminal, confirm the home and the original model loop PID from its known terminal and process tree.
+3. Run `bin/fm-lock.sh identify PID` and copy the complete stamp.
+4. Run `bin/fm-lock.sh recover --loop PID --start 'STAMP'` and confirm the displayed state directory, previous holder and selected loop.
+5. Within five minutes run `bin/fm-session-start.sh` in the selected session and verify the result with `bin/fm-lock.sh status --identity`.
+
+The one-use grant checks the selected process birth and legacy lock again at redemption.
+The operator command cannot run from a managed session or override a registered owner.
+If the original cannot be identified, close the candidate sessions and the old launcher normally, confirm exit and start one session.
+Preserve the home, task leases and worktrees throughout recovery.
+
 ## Orchestrator behavior (AGENTS.md)
 
 The shared orchestrator behavior lives in [`AGENTS.md`](../AGENTS.md).

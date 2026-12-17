@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
 # Shared session-lock harness identity.
 #
-# ONE owner of the "which verified-harness process holds this home's session
-# lock, and does the current process run inside that same session?" decision.
-# bin/fm-lock.sh uses it to acquire and inspect state/.lock and its
-# state/.lock-session sidecar; bin/fm-claude-stop-autoarm.sh uses it to prove a
-# Stop hook fires inside the lock-owning primary session before it may arm or
-# rewake. One ordered rule decides ownership (fm_session_lock_decide): a
-# recorded model-loop anchor still running outside this process's contiguous
-# harness ancestry is a live holder; otherwise the recorded pid being a member
-# of that ancestry owns, or the trusted Claude session id below matching the
-# id recorded beside a live lock whose live recorded anchor is in that
-# ancestry. No signal ever fails open: no id, no sidecar, an untrusted id, or a
-# different recorded id grants no ownership beyond the ancestry verdict, and a
-# live recorded anchor outside the ancestry still refuses whatever id it was
-# recorded under (docs/turnend-guard.md "Foreign session-lock owner").
+# fm_session_lock_decide checks a registered loop's incarnation or applies
+# legacy continuity before migration. The launcher and session id alone
+# cannot select a child loop. See docs/turnend-guard.md, Foreign session-lock owner.
 # A second decision is owned here too: fm_session_lock_pid_blocks_reclaim
 # answers whether a recorded owner may be reclaimed, so recovery callers
 # delegate that question instead of re-deriving liveness from the fields.
@@ -699,6 +688,9 @@ fm_session_lock_pid_verdict() {
   # live and keep a stale lock from ever being reclaimed - the same
   # permanent read-only wedge this change exists to remove.
   if kill -0 "$pid" 2>/dev/null; then
+    case "$(ps -p "$pid" -o stat= 2>/dev/null)" in
+      Z*) FM_SESSION_LOCK_PID_VERDICT=dead; return 0 ;;
+    esac
     # Alive. Its identity may still be unreadable, and that is the case
     # this verdict exists for: the owner is live, so its lock must not
     # be reclaimed.

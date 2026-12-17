@@ -14,7 +14,7 @@
 #       the old gen are rejected as stale from then on.
 #
 #   apply <state-dir> <id> <busy|idle|unknown> (--gen G | --current-gen)
-#         --source S --event E [--turn-ended]
+#         --source S --event E [--turn-ended] [--session-home DIR]
 #       Append one lifecycle event: validate the gen against the armed
 #       sidecar, advance seq under the lock, atomically replace the record.
 #       A non-busy event also clears active stream evidence and closes any
@@ -30,7 +30,7 @@
 #       paths (fm-recovery) may pass --current-gen to bind to the incarnation
 #       armed right now.
 #
-#   progress <state-dir> <id> --gen G
+#   progress <state-dir> <id> --gen G [--session-home DIR]
 #       Refresh state/<id>.progress for observed native-harness activity under
 #       the incarnation lock. This neither changes busy state nor emits a
 #       turn-ended notification. Arm and retire clear the marker, and an old
@@ -58,8 +58,8 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   fm-busy-event.sh arm <state-dir> <id> [--state busy|idle|unknown] [--source S] [--event E]
-  fm-busy-event.sh apply <state-dir> <id> <busy|idle|unknown> (--gen G | --current-gen) --source S --event E [--turn-ended]
-  fm-busy-event.sh progress <state-dir> <id> --gen G
+  fm-busy-event.sh apply <state-dir> <id> <busy|idle|unknown> (--gen G | --current-gen) --source S --event E [--turn-ended] [--session-home DIR]
+  fm-busy-event.sh progress <state-dir> <id> --gen G [--session-home DIR]
   fm-busy-event.sh stream <state-dir> <id> <open|progress|close> --gen G --request N
   fm-busy-event.sh retire <state-dir> <id> (--gen G | --current-gen)
 See the header comment for the full contract.
@@ -84,6 +84,7 @@ shift 2
 case "$ID" in *[!A-Za-z0-9._-]*) echo "error: invalid task id" >&2; exit 1 ;; esac
 [ -d "$STATE" ] || { echo "error: state dir not found: $STATE" >&2; exit 1; }
 
+SESSION_HOME=
 NEW_STATE=
 GEN=
 USE_CURRENT_GEN=0
@@ -106,6 +107,7 @@ fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --state) NEW_STATE=${2:-}; shift 2 || usage ;;
+    --session-home) SESSION_HOME=${2:-}; shift 2 || usage ;;
     --gen) GEN=${2:-}; shift 2 || usage ;;
     --current-gen) USE_CURRENT_GEN=1; shift ;;
     --source) SOURCE=${2:-}; shift 2 || usage ;;
@@ -237,6 +239,32 @@ if [ "$USE_CURRENT_GEN" != 1 ] || [ "$CMD" != retire ]; then
 fi
 
 lock_acquire || { umask "$old_umask"; exit 1; }
+# A secondmate hook writes its parent record under the child's session identity.
+hook_owns_session() {
+  local child=$SESSION_HOME key value kind='' wt='' marker
+  case "$CMD:$SOURCE" in progress:*|apply:claude-hook) ;; *) return 0 ;; esac
+  if [ -f "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+    while IFS='=' read -r key value; do
+      case "$key" in kind) kind=$value ;; worktree) wt=$value ;; esac
+    done < "$STATE/$ID.meta" || return 1
+  fi
+  if [ -z "$child" ]; then
+    [ "$kind" = secondmate ] || return 0
+    child=$wt
+  fi
+  [ -n "$child" ] && [ -f "$child/.fm-secondmate-home" ] && [ ! -L "$child/.fm-secondmate-home" ] || return 1
+  IFS= read -r marker < "$child/.fm-secondmate-home" && [ "$marker" = "$ID" ] || return 1
+  [ -z "$wt" ] || [ "$child" -ef "$wt" ] || return 1
+  if [ ! -e "$child/state/.lock" ] && [ ! -L "$child/state/.lock" ] &&
+    [ ! -e "$child/state/.lock-format" ] && [ ! -e "$child/state/.main-sessions" ] &&
+    [ ! -e "$child/state/.lock-session" ] && [ ! -e "$child/state/.lock-owner" ]; then
+    return 0
+  fi
+  # shellcheck source=/dev/null
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh" || return 1
+  fm_session_lock_owned_by_self "$child/state"
+}
+hook_owns_session || { lock_release; exit 1; }
 CURRENT=$(fm_busy_current_gen "$STATE" "$ID") || {
   if [ "$CMD" = retire ] && [ ! -e "$GEN_FILE" ] && [ ! -L "$GEN_FILE" ]; then
     if ! { rm -f "$REC" "$STATE/$ID.progress" && clear_stream_incarnation; }; then
