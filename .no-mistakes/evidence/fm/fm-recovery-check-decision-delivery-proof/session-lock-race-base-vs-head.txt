@@ -1,0 +1,2 @@
+base run1 rc=1 load={ 42.64 45.54 45.05 }: not ok - concurrent session-lock acquisition produced 2 winners
+head run1 rc=1 load={ 49.69 48.43 46.38 }: not ok - concurrent session-lock acquisition produced 2 winners

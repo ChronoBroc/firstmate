@@ -1,0 +1,131 @@
+######## head
+== 1a identical keyless blocker reopened in downtime, then routine progress
+  worker> blocked: access
+  $ bin/fm-wake-drain.sh 
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=default] blocked: access
+  $ --pending-for-main -> 1 (nothing waiting)
+  worker> resolved: ok
+  worker> blocked: access
+  worker> working: next
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=default] blocked: access
+  $ --pending-for-main -> 1 (nothing waiting)
+== 1b same key reused
+  worker> needs-decision [key=fmt]: which format?
+  $ bin/fm-wake-drain.sh 
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=fmt] needs-decision: which format?
+  worker> resolved [key=fmt]: csv
+  worker> needs-decision [key=fmt]: which delimiter?
+  worker> working: next
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=fmt] needs-decision: which delimiter?
+  $ --pending-for-main -> 1 (nothing waiting)
+== 3 buried note / pending-reply answer
+  worker> note: substantive answer
+  worker> working: next
+  $ --pending-for-main -> 0 (pending)
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    demo note: substantive answer
+  $ --pending-for-main -> 1 (nothing waiting)
+  worker> resolved [key=pending-reply-x]: pending-reply-ok: received
+  worker> working: next
+  $ --pending-for-main -> 0 (pending)
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    demo resolved [key=pending-reply-x]: pending-reply-ok: received
+  $ --pending-for-main -> 1 (nothing waiting)
+== 4 record divergence in downtime
+  backlog> sample-call held for captain (rc 0)
+  worker> needs-decision [key=sample-call]: access
+  $ bin/fm-wake-drain.sh 
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=sample-call] needs-decision: access
+  worker> resolved [key=sample-call]: open
+  worker> working: next
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    RECORD DIVERGENCE (answered in the status log, still held in the backlog - nothing was closed automatically):
+    sample-call [key=sample-call] reads resolved in demo's status log but is still held for the captain: Choose access
+    RECORD DIVERGENCE: reconcile each one - record the captain's own words with bin/fm-captain-hold.sh answer <task> --decision-file <path>, or re-open the status decision when that resolution was not the
+  $ --pending-for-main -> 1 (nothing waiting)
+== control: routine progress only
+  worker> working: one
+  worker> working: two
+  $ --pending-for-main -> 1 (nothing waiting)
+  $ bin/fm-wake-drain.sh 
+  $ --pending-for-main -> 1 (nothing waiting)
+== receipt hardening
+  worker> blocked [key=a]: one
+  worker> note: n1
+  worker> working: next
+  $ bin/fm-wake-drain.sh 
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    demo note: n1
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=a] blocked: one
+  receipt:
+    strong:16777233:775050136:1797518608.430020127
+    44
+    demo decision a 0
+  (worker log replaced with an identical-prefix new file)
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    demo note: n1
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=a] blocked: one
+  $ --pending-for-main -> 1 (nothing waiting)
+  (receipt replaced by symlink)
+  $ --pending-for-main -> 2 (unknown)
+  $ bin/fm-wake-drain.sh 
+    MAIN DELIVERY RECEIPT UNREADABLE: demo - its unread status and decisions are presented again.
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    demo note: n1
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=a] blocked: one
+  $ --pending-for-main -> 1 (nothing waiting)
+  (stdout consumer closed: drain >&-)
+  worker> note: lost output
+  worker> working: next
+    drain rc 0
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    demo note: lost output
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    demo [key=a] blocked: one
+  $ --pending-for-main -> 1 (nothing waiting)
+== failed backlog lookup while a divergence is already shown
+  backlog> sample-call held for captain (rc 0)
+  worker> needs-decision [key=sample-call]: access
+  worker> resolved [key=sample-call]: open
+  worker> working: next
+  $ bin/fm-wake-drain.sh 
+    RECORD DIVERGENCE (answered in the status log, still held in the backlog - nothing was closed automatically):
+    sample-call [key=sample-call] reads resolved in demo's status log but is still held for the captain: Choose access
+    RECORD DIVERGENCE: reconcile each one - record the captain's own words with bin/fm-captain-hold.sh answer <task> --decision-file <path>, or re-open the status decision when that resolution was not the
+  $ --pending-for-main -> 1 (nothing waiting)
+  (tasks-axi failing)
+  $ --pending-for-main -> 2 (unknown)
+  (tasks-axi back)
+  $ --pending-for-main -> 1 (nothing waiting)
+== numeric-looking worker ids 01 and 1
+  $ bin/fm-wake-drain.sh 
+    UNREAD STATUS (new since last drain, not re-printed after this presentation):
+    01 note: from 01
+  $ --pending-for-main -> 0 (pending)
+  $ bin/fm-wake-drain.sh 
+    OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):
+    1 [key=default] blocked: b
+  $ --pending-for-main -> 1 (nothing waiting)
+  receipt 01: 
+  receipt 1: 1 decision default 14|

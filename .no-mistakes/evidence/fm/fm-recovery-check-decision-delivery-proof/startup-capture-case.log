@@ -1,0 +1,5 @@
+ok - session start never counts its captured drain as shown to main
+timeout 500 bash   5.04s user 6.76s system 63% cpu 18.431 total
+rc=0
+ok - fm-session-start.sh composes the real fm-lock.sh, fm-bootstrap.sh, and fm-wake-drain.sh output verbatim
+rc=0

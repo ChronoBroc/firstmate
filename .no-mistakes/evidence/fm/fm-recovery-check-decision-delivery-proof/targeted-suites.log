@@ -1,0 +1,134 @@
+FM_TEST_BEGIN 2026-12-17T14:40:59Z tests/fm-classify-decision-key.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - a stated [key=X] opens X whether it precedes or follows the verb colon
+ok - a keyless needs-decision still opens and closes the default key
+ok - a resolution closes its decision regardless of either line's key position
+ok - blocked [key=X] opens X in both key positions
+ok - two colon-form keyed decisions never collapse into one shared bucket
+ok - a [key=x] mentioned mid-note is prose, never an opened or closed key
+ok - a malformed stated key is rejected in both positions, never folded as default
+ok - status_line_verb strips every bracket tag before the colon, in any order, and recovers the bare verb
+ok - a [corr=...] tag ahead of [key=...] no longer swallows the verb: opens and closes under the stated key
+ok - a [corr=...] tag with no stated key opens under 'default', exactly like a bare needs-decision line
+ok - a [key=x] tag alone (no corr tag) still opens x - no regression from the tag-stripping fix
+ok - blocked/resolved parse their bare verb with any bracket-tag order preceding the colon
+ok - the incremental fold matches the full fold across appends in both key positions
+ok - the positioned fold separates resolution, durable transfer, and still-open
+ok - the positioned fold reports the last real transition, in either key position
+ok - overridden resolve and durable-transfer verbs still close keys behind unrelated history
+ok - the positioned fold retains ship/scout terminals, reopenings, and secondmate blockers
+ok - prose without a colon cannot impersonate a ship or scout terminal declaration
+ok - a stated default retraction closes its decision and leaves an unrelated keyless wait standing
+ok - a declared wait outlives answers for other keys beyond the event window, and its own resolved line retracts it
+ok - only a colon-bearing or keyed line is a decision transition in the fold
+ok - a recorded line stays recorded across a later resolve
+FM_TEST_END 2026-12-17T14:41:09Z tests/fm-classify-decision-key.test.sh exit=0 duration_ms=9750 gate_skip=false
+FM_TEST_BEGIN 2026-12-17T14:41:09Z tests/fm-session-start.test.sh family=session-bootstrap expected_gate_skip=none
+ok - context digest distinguishes ABSENT, empty-but-present, and populated files
+ok - a lock refusal prints a loud read-only banner, skips every mutating step, and still completes the digest
+ok - a same-session duplicate is refused the live holder's lock at session start and stays read-only
+ok - session start stays read-only when lock ownership cannot be published
+ok - locked session start freezes trace context and lock refusal leaves it unchanged
+not ok - concurrent session-lock acquisition produced 2 winners
+FM_TEST_END 2026-12-17T14:45:38Z tests/fm-session-start.test.sh exit=1 duration_ms=268872 gate_skip=false
+FM_TEST_BEGIN 2026-12-17T14:45:38Z tests/fm-wake-drain-open-decisions-cursor.test.sh family=standalone expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-17T14:45:38Z tests/fm-wake-drain-outcome-backstop.test.sh family=standalone expected_gate_skip=none
+ok - a newest keyless done, blocked, or needs-decision event with no newer branch outcome surfaces on the next main drain
+ok - a newer task-matching branch outcome suppresses the backstop and routine latest events stay silent
+ok - only a strictly newer outcome for the same task can suppress its latest captain event
+ok - a branch annotation and queue acknowledgement cannot consume the main drain's loss backstop
+ok - status byte position distinguishes handled and later same-second events
+ok - drain cost and suppression are independent of append-only outcome history
+ok - backstop receipts prevent repeats without consuming delayed signal annotations
+ok - a failed output consumer leaves the backstop unacknowledged for retry
+ok - receipt failure may repeat a presented backstop but cannot lose it
+ok - captain-facing decisions rejected by the fold surface once
+ok - a missing outcome index self-heals on the first drain and suppresses its handled status
+ok - a fresh home with a status log and no index surfaces the backstop on its first drain
+ok - a genuine outcome-store fault fails closed without Pi-specific restart advice
+ok - held-lock initialization rejects callers outside the lock owner's process tree
+ok - held-lock initialization accepts a descendant of the outcome lock owner
+ok - index self-heal runs only while the outcome lock is held
+ok - an over-bound unclassifiable routine event stays silent
+ok - the outcome backstop caps each item and its total task output deterministically
+FM_TEST_END 2026-12-17T14:46:55Z tests/fm-wake-drain-outcome-backstop.test.sh exit=0 duration_ms=76891 gate_skip=false
+ok - terminal supersession reaches whole-file reads, incremental drains, old caches, and captured spans
+ok - folded decisions are rebuilt when task-kind evidence changes
+ok - a truncated/rewritten log falls back to a full re-fold instead of dropping or misreading the decision
+ok - a same-size file rotation (new inode) is detected and falls back to a full re-fold
+ok - a failed presentation read preserves status state for retry
+ok - a cursor-cache read failure refolds decisions without replaying handled unread status
+ok - a pre-fix cursor is rebuilt so a previously skipped corr-tagged decision surfaces
+ok - an old fold cache is rebuilt once before same-version incremental reads resume
+ok - a buried decision survives many growing drains with bounded read cost, and resolution durably clears it at bounded cost too
+FM_TEST_END 2026-12-17T14:47:26Z tests/fm-wake-drain-open-decisions-cursor.test.sh exit=0 duration_ms=107783 gate_skip=false
+FM_TEST_BEGIN 2026-12-17T14:47:26Z tests/fm-supervision-host-recovery.test.sh family=afk expected_gate_skip=none
+1..20
+ok - a keyless resolution never names a held call
+ok - a keyless close of a stated default opening still diverges from its held call
+ok - key prose on another line never names a keyless pair
+ok - an unavailable backlog comparison leaves recovery unknown
+ok - only entries delivered to main count, including across capped drains
+ok - recovery distinguishes identical keyless and keyed reopenings
+ok - both recovery offers preserve buried notes and pending-reply answers
+ok - branch-only progress keeps the recovery scan bounded without hiding main's unread notes
+ok - an away-mode daemon drain never counts as delivery to main
+ok - an unreadable receipt is reported and replaced instead of hiding status
+ok - new record divergence reaches main once per hold lifecycle
+ok - host: an attended recovery with nothing queued and nothing waiting for main stays off main
+ok - host: an attended first-park recovery with no queue file yet stays off main
+ok - wake lib: idle retirement acknowledges only the handling episode it absorbed, never a later outage
+ok - offer: a recovery close whose queue holds a blank record stays main's
+ok - host: an empty recovery whose pending query cannot take the outcome lock reaches main within the bound
+ok - drain: the pending-for-main query counts only what main has not seen, and unreadable sources as unknown
+ok - host: an attended recovery holding only routine rows is handled on the engine and stays off main
+ok - host: an attended recovery reaches main for an unprocessed captain outcome, not for a decision main has seen
+ok - host: an attended recovery holding a routine row reaches main for an unprocessed captain outcome only
+FM_TEST_COMPLETE
+FM_TEST_END 2026-12-17T14:55:38Z tests/fm-supervision-host-recovery.test.sh exit=0 duration_ms=491888 gate_skip=false
+FM_TEST_BEGIN 2026-12-17T14:55:38Z tests/fm-afk-return.test.sh family=afk expected_gate_skip=none
+ok - return catch-up owns live blocker remediation, reports itself to Bearings as content, preserves evidence once, and clears idempotently
+ok - tmux and Herdr blockers require the same explicit durable reclassification before ordinary work
+ok - needs-decision remains reportable without masquerading as a firstmate-actionable blocker
+ok - AFK return re-drains published wakes until handling acknowledges
+ok - away-mode re-entry fails closed while the prior return catch-up is pending
+ok - /quiet off's return path behaves identically for a quiet-content flag as for a legacy away-content one
+ok - check retries recorded terminal teardown and keeps catch-up gated until success
+ok - an unreadable superseded mandate stays required until its record validates
+ok - the retained contract epoch requires its final archive on every check
+ok - the return brief renders health, the words with the session account, waiting, could-not-fix, handled, and cost from durable records, and the gate shrinks to what the away session could not fix
+ok - the return brief lists landed work whose worker is still up, from the durable merge marker only, without gating on it and never offering a secondmate for teardown
+ok - the return brief points at the drain for branch outcomes on a host home and leaves the read cursor to it, and a Pi home's brief is unchanged
+ok - the all-silent return keeps the outcome stored without promising a drain presentation
+ok - a drain that cannot record its branch-outcome presentation keeps the return's catch-up gated until a check records it
+ok - a refreshed posture keeps its original window, superseded mandate, and earlier outcomes
+ok - a malformed posture record stays live and gates return catch-up
+ok - an epochless malformed record remains required until restored valid
+ok - an unreadable outcome store gates catch-up until a successful reread
+ok - an unavailable held listing gates catch-up until a successful reread
+ok - an unreadable status stays private and gates until a successful reread
+ok - a status-file-less leftover record gates return; a readable status on that same record is the proven path that passes
+ok - a leftover record with a readable status file lets return catch-up clear
+ok - the read-only guard treats the away-posture record as active away mode without the legacy flag
+ok - the return brief leads with supervisor health and names every detected gap
+ok - the return brief does not report an already-acked watcher-down marker as an open gap
+ok - the return brief reports a wake mid-handling at return as information, and only an open downtime episode as a gap
+ok - the return brief's failures section names an engine latch inside the away window with its time, error count, and cooldown state
+ok - a lost second trip append does not attach the current pause to a recovered episode
+ok - a recovered row preceding the stale retry time does not invent a second trip
+ok - a later failed probe does not change the trip-row error count
+ok - the return brief excludes prior-session latch rows
+ok - the return brief retains in-window trips and failed turns across a main restart
+ok - a return with only the legacy away flag still renders the brief and measures the window from the flag
+FM_TEST_END 2026-12-17T14:58:40Z tests/fm-afk-return.test.sh exit=0 duration_ms=181692 gate_skip=false
+FM_TEST_SUMMARY total=6 failed=1 skipped_gate=0 duration_ms=1061267
+FM_TEST_SUMMARY_FAMILY family=afk count=2 duration_ms=673580 failed=0
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=9750 failed=0
+FM_TEST_SUMMARY_FAMILY family=session-bootstrap count=1 duration_ms=268872 failed=1
+FM_TEST_SUMMARY_FAMILY family=standalone count=2 duration_ms=184674 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-supervision-host-recovery.test.sh duration_ms=491888
+FM_TEST_SLOWEST rank=2 script=tests/fm-session-start.test.sh duration_ms=268872
+FM_TEST_SLOWEST rank=3 script=tests/fm-afk-return.test.sh duration_ms=181692
+FM_TEST_SLOWEST rank=4 script=tests/fm-wake-drain-open-decisions-cursor.test.sh duration_ms=107783
+FM_TEST_SLOWEST rank=5 script=tests/fm-wake-drain-outcome-backstop.test.sh duration_ms=76891
+FM_TEST_SLOWEST rank=6 script=tests/fm-classify-decision-key.test.sh duration_ms=9750
+exit=1

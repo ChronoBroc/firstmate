@@ -1,0 +1,26 @@
+--- reopened-blocker: main not woken
+    written in downtime: resolved: ok
+    written in downtime: blocked: access
+    written in downtime: working: next
+    host ledger: start	gen=host-81669-1797520516	primary=claude
+    host ledger: no-op	nothing for the branch to claim	check: rearm-resurface
+    main's next drain: demo [key=default] blocked: access
+--- buried-note: main not woken
+    written in downtime: note: substantive answer
+    written in downtime: working: next
+    host ledger: start	gen=host-20546-1797520539	primary=claude
+    host ledger: no-op	nothing for the branch to claim	check: rearm-resurface
+    main's next drain: demo note: substantive answer
+--- divergence: main not woken
+    written in downtime: resolved [key=sample-call]: open
+    written in downtime: working: next
+    host ledger: start	gen=host-68380-1797520564	primary=claude
+    host ledger: no-op	nothing for the branch to claim	check: rearm-resurface
+    main's next drain: sample-call [key=sample-call] reads resolved in demo's status log but is still held for the captain: Choose access
+--- control-routine: main not woken
+    written in downtime: working: next
+    host ledger: start	gen=host-13082-1797520589	primary=claude
+    host ledger: no-op	nothing for the branch to claim	check: rearm-resurface
+    main's next drain: demo [key=default] blocked: access
+LIVE-HOST-DONE
+rc=0
