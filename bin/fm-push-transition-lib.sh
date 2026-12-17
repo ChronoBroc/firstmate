@@ -88,17 +88,12 @@ triage_log() {
   fi
 }
 
-# Stop-signal dispositions, installed with bin/fm-watch.sh's EXIT trap. HUP and TERM
-# keep bash's native fatal-signal handling, which runs watcher_cleanup through
-# the EXIT trap and then exits on every supported bash. A trap body such as
-# 'exit 1' is not reliable for them: bash 5.2 runs a pending trap inside the
-# parse of the next command substitution, the body then fails to parse ("trap:
-# line 2: unexpected EOF while looking for matching `)'", or nothing at all),
-# and the signal is consumed, so a stop request could leave this watcher
-# polling forever while its stopper waits (fixed upstream in bash 5.3). Bash
-# 3.2 holds HUP and TERM until a running command substitution's child exits, so
-# pane reads and the event wait go through watcher_waited instead. INT keeps
-# its trap because bash ignores a direct SIGINT while a child runs.
+# Stop-signal dispositions, installed with bin/fm-watch.sh's EXIT trap. HUP and
+# TERM keep bash's native fatal-signal handling, which runs watcher_cleanup
+# through the EXIT trap, rather than a trap body bash 5.2 can drop while it
+# parses a command substitution. Pane reads and the event wait go through
+# watcher_waited so a stop is not held behind a command substitution. INT exits
+# through its trap because bash ignores a direct SIGINT while a child runs.
 watcher_stop_signals() {
   trap - HUP TERM
   trap 'exit 1' INT

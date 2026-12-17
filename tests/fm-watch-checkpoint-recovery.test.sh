@@ -426,9 +426,8 @@ test_restart_clear_races_checkpoint_reclaim() {
 }
 
 # docs/watcher-continuity.md: the checkpoint timeout's INT must not separate a
-# delivery record from its output. Before the record and output shared one
-# protected section, an INT landing right after the record left it behind with
-# nothing printed; a duplicate's deferred INT still stops the watcher.
+# delivery record from its output, and a duplicate's deferred INT still stops
+# the watcher.
 test_stop_after_delivery_record_keeps_output() {
   local home state mode
   for mode in fresh duplicate; do
@@ -470,16 +469,15 @@ test_stop_after_delivery_record_keeps_output() {
   pass "a stop after the delivery record neither drops output nor keeps a duplicate polling"
 }
 
-# The checkpoint timeout signals the watcher's whole process group, so it can
-# also reach the child that creates the delivery record. A FIFO at the record
-# path holds that creation open while the group INT arrives; the creation must
-# still complete and the wake still print.
+# The checkpoint timeout signals the watcher's whole process group, so it also
+# reaches the child that creates the delivery record. A `:` hook holds that
+# child after it creates the record until the group INT has been sent; the
+# wake must still print and exit 0.
 test_group_stop_during_delivery_record_keeps_output() {
-  local home state pid rc=0
+  local home state pid tries rc=0
   home=$(make_home record-group-signal)
   state="$home/state"
   printf '%s\n' pending:downtime:1.2.group > "$state/.watcher-down"
-  mkfifo "$state/.watcher-down.delivered.1.2.group" || fail "fixture fifo"
   set -m
   FM_STATE_OVERRIDE="$state" bash -c '
     . "$1"
@@ -489,18 +487,31 @@ test_group_stop_during_delivery_record_keeps_output() {
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
     WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
     . "$2"
+    :() {
+      local tries=0
+      [ ! -e "$STATE/record-held" ] || return 0
+      printf "" > "$STATE/record-held"
+      while [ ! -e "$STATE/record-release" ] && [ "$tries" -lt 200 ]; do
+        sleep 0.05
+        tries=$((tries + 1))
+      done
+    }
     watcher_stop_signals
     wake "check: rearm-resurface"
     echo "kept polling"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" > "$state/delivery" 2>/dev/null &
   pid=$!
   set +m
-  sleep 1
+  tries=0
+  while [ ! -e "$state/record-held" ] && [ "$tries" -lt 200 ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  [ -e "$state/record-held" ] || { kill -- "-$pid" 2>/dev/null; fail "recording child never reached the record"; }
+  [ -f "$state/.watcher-down.delivered.1.2.group" ] || fail "record missing while the child is held"
   kill -INT -- "-$pid" 2>/dev/null || fail "group signal"
-  sleep 0.2
-  exec 3<> "$state/.watcher-down.delivered.1.2.group"
+  : > "$state/record-release"
   wait "$pid" || rc=$?
-  exec 3<&-
   [ "$rc" -eq 0 ] || fail "a group INT during the delivery record stopped the wake (rc=$rc)"
   [ "$(cat "$state/delivery")" = "check: rearm-resurface" ] \
     || fail "a group INT during the delivery record suppressed the output: $(cat "$state/delivery")"
