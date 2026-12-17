@@ -264,7 +264,22 @@ An unreadable source, query failure or timeout leaves the wake for main.
 Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
 For an empty recovery it takes handling only for the exact announcement it checked; if taking or retiring that handling fails, it hands the episode back as announced downtime and wakes main instead.
 A watcher that exits without delivering the wake or retiring the episode, including one that announced it during the exit or kept routine rows off main, returns that exact announcement to pending in the same bounded close publication that releases its singleton, so the next arm or checkpoint routes it again.
-If that publication cannot take the marker lock, the singleton stays as stale lock evidence; reclaiming it republishes downtime without reopening an announced episode, and the reclaiming watcher recovers only an episode its own arm check announces.
+Every path that delivers a downtime announcement first records that generation's delivery in `state/.watcher-down.delivered.<generation>`, created exclusively and never replaced: the watcher records it immediately before printing the wake, and the host records it under the marker lock with the announced handback whose close it emits.
+Of competing deliveries of one generation exactly one records it; a watcher that finds the delivery already recorded prints nothing and keeps watching.
+The watcher's own handback before its wake and every cleanup, republication, stale-lock reclamation and restart only read the record.
+Neither a watcher close returning its own announcement nor a stale-lock reclamation returns a downtime generation to pending once its delivery is recorded, so a generation delivered by any owner is never announced again, while an announcement left undelivered is retried.
+Only a generation that returns to pending downtime discards its record, as when a handling episode is republished or settles with rows left for main (the reuse below), so the reused generation is delivered again.
+Inside each arm check's queue-and-marker critical section the singleton watcher keeps only the record of the marker's current generation, and every record when the marker cannot be read. That section excludes an append's provisional publication and its rollback, a handback, and every other marker write, and the singleton holds no announcement of its own while it runs, so every other reader consults only the current generation's record.
+Restart clears a stale singleton through the same steal-mutex reclamation as a checkpoint, so no reclaimer removes a live replacement's singleton.
+A process reclaims a singleton as its own abandoned hold only when one owner record names its pid, its own start time and, for the watch lock, its identity, and only while the lock still names that record; a process that reuses a dead holder's pid reclaims that holder's singleton as stale.
+Delivery is at most once: an uncatchable stop, or an output failure, after the record is written loses that wake, and the generation is not retried.
+Known limits, filed for follow-up as `fm-recovery-interrupted-host-handback`:
+
+- A host that dies after its handback marks the generation announced and before it records the delivery leaves that announcement unretried.
+- A home upgraded while a checkpoint from an earlier version left a stale singleton after printing generation G may see G announced once more, because that version recorded no delivery and a delivered generation then looks like an interrupted one.
+- If a durable append opens generation H between a failed empty-recovery handling of G and the watcher's republication, the watcher records its delivery for G rather than H, so a later stale-lock reclamation can announce H once more.
+- If a checkpoint is interrupted before delivering G and a concurrent append publishes a provisional generation H while that checkpoint's cleanup or a stale-lock reclamation removes its singleton, an append that then fails rolls the marker back to announced G with no singleton left to reclaim, so G may stay undelivered.
+
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
 
@@ -452,7 +467,7 @@ An arm whose own script path sits under a disposable no-mistakes validation chec
 Once per poll the watcher checks that its home, its state directory, and its own code root still exist, and exits with a logged reason when one is gone, scoped to itself alone, so a torn-down temporary home or a discarded checkout never leaves an orphan watcher behind.
 The arm applies the same rule to its own ground: when its script, its state directory, or an `FM_HOME` that existed at start disappears, it fails with `watcher: FAILED - arm ground removed: <path> no longer exists` instead of polling on; the `bin/fm-watch-arm.sh` header owns the timing bound.
 The watcher uses bash's native fatal handling for HUP and TERM, including during a blocked check, a blocked `fm_backend_capture` pane read, or a backend event wait, so both run its EXIT cleanup and stop that read or wait.
-`watcher_stop_signals` in `bin/fm-watch.sh` owns the signal-handling rationale.
+`watcher_stop_signals` in `bin/fm-push-transition-lib.sh` owns those dispositions.
 The EXIT cleanup bounds its wait for `state/.watcher-down.lock` while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds).
 Only positive decimal integers are accepted, including leading-zero forms such as `08`; empty, non-numeric, and zero values (including `00`) fall back to 2 seconds.
 A live foreign holder therefore cannot strand a TERM'd watcher in this marker-lock wait: on timeout the recovery transition fails without releasing the singleton, leaving dead-pid stale evidence for the next arm to republish and clear.
@@ -541,6 +556,8 @@ They also prove that a legacy or handoff-phase watcher marker from an absent rep
 - The announced-generation bound with the real Pi extension against a refused handling handshake.
 - A handling successor that must surface a real crew event instead of going blind.
 - A handling successor that resurfaces a row appended between its predecessor's close and its own startup handoff.
+
+`tests/fm-watch-checkpoint-recovery.test.sh` covers the per-generation delivery record: stale-lock reclamation and restart retry only an announced generation no owner delivered, a successor honors the host's delivery, a settled handling episode that reuses its generation is delivered again, arm-check pruning, same-pid self-reclaim proof, and stop signals around the record and output.
 
 `tests/fm-watch-triage.test.sh` proves TERM stops a watcher blocked inside a poll's pane capture and still releases its lock and records an acknowledgeable stop.
 It also exercises a single TERM with a live foreign downtime-marker lock holder, retained stale singleton and subsequent arm-style recovery, including decimal `08` and zero `00` cleanup bounds.

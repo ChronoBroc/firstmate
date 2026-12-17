@@ -88,6 +88,14 @@ triage_log() {
   fi
 }
 
+# Stop-signal dispositions, installed with bin/fm-watch.sh's EXIT trap: HUP and
+# TERM use bash's default fatal handling, which runs watcher_cleanup through
+# the EXIT trap, and INT exits through its trap.
+watcher_stop_signals() {
+  trap - HUP TERM
+  trap 'exit 1' INT
+}
+
 # Exit after reporting one actionable wake. Tests override this callback.
 # An optional cadence kind lets actionable work retain heartbeat delivery while
 # resetting idle backoff; omitted kinds keep the wake reason's existing accounting.
@@ -97,6 +105,23 @@ wake() {
     heartbeat*) echo $(( $(cat "$STATE/.heartbeat-streak" 2>/dev/null || echo 0) + 1 )) > "$STATE/.heartbeat-streak" ;;
     *) echo 0 > "$STATE/.heartbeat-streak" ;;
   esac
+  if [ "$1" = "check: rearm-resurface" ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ]; then
+    FM_WAKE_SIGNAL_PENDING=
+    trap 'FM_WAKE_SIGNAL_PENDING=1' HUP INT TERM
+    fm_recovery_marker_record_delivery "$STATE/.watcher-down" "${WATCHER_RECOVERY_TOKEN##*:}" || output_status=$?
+    case "$output_status" in
+      0) ;;
+      3)
+        watcher_stop_signals
+        [ -z "$FM_WAKE_SIGNAL_PENDING" ] || exit 1
+        # shellcheck disable=SC2034 # Owned by bin/fm-watch.sh's recovery loop.
+        WATCHER_RECOVERY_PENDING=0
+        WATCHER_RECOVERY_TOKEN=
+        return 0
+        ;;
+      *) exit 1 ;;
+    esac
+  fi
   trap '' HUP INT TERM
   [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || trap '' PIPE
   if echo "$1"; then

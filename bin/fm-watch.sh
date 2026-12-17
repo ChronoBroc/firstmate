@@ -3439,22 +3439,6 @@ fm_active_check_stop() {
   FM_ACTIVE_CHECK_PGID=
 }
 
-# Stop-signal dispositions, installed with the EXIT trap below. HUP and TERM
-# keep bash's native fatal-signal handling, which runs watcher_cleanup through
-# the EXIT trap and then exits on every supported bash. A trap body such as
-# 'exit 1' is not reliable for them: bash 5.2 runs a pending trap inside the
-# parse of the next command substitution, the body then fails to parse ("trap:
-# line 2: unexpected EOF while looking for matching `)'", or nothing at all),
-# and the signal is consumed, so a stop request could leave this watcher
-# polling forever while its stopper waits (fixed upstream in bash 5.3). Bash
-# 3.2 holds HUP and TERM until a running command substitution's child exits, so
-# pane reads and the event wait go through watcher_waited instead. INT keeps
-# its trap because bash ignores a direct SIGINT while a child runs.
-watcher_stop_signals() {
-  trap - HUP TERM
-  trap 'exit 1' INT
-}
-
 run_check_capture() {
   local pgid rc=0
   fm_check_output_cleanup

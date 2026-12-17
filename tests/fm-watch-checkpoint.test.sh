@@ -8,26 +8,6 @@ set -u
 CHECKPOINT="$ROOT/bin/fm-watch-checkpoint.sh"
 TMP_ROOT=$(fm_test_tmproot fm-watch-checkpoint)
 
-make_home() {
-  local name=$1 home
-  home="$TMP_ROOT/$name"
-  mkdir -p "$home/state" "$home/data" "$home/config"
-  printf '%s\n' "$home"
-}
-
-wait_for_checkpoint_lock() {
-  local home=$1 i=0
-  while [ "$i" -lt 100 ]; do
-    if [ -s "$home/state/.watch.lock/pid" ] \
-      && [ -e "$home/state/.last-watcher-beat" ]; then
-      return 0
-    fi
-    sleep 0.05
-    i=$((i + 1))
-  done
-  return 1
-}
-
 test_quiet_checkpoint_exits_124_cleanly() {
   local home out err status
   home=$(make_home quiet)
