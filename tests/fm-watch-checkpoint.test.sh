@@ -475,6 +475,37 @@ test_live_successor_honors_host_delivery() {
   done
 }
 
+# docs/watcher-continuity.md: after a handled host turn, a row left for main
+# makes the handling episode a recoverable downtime episode, so its reused
+# generation is delivered again even though an earlier watcher delivered it.
+test_settled_handling_reuse_delivers_again() {
+  local home state
+  home=$(make_home settled-reuse)
+  state="$home/state"
+  printf '%s\n' pending:downtime:1.2.reuse > "$state/.watcher-down"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    deliver() {
+      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+      WATCHER_RECOVERY_ARMING=1
+      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+      [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
+      WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+      ( . "$2"; wake "check: rearm-resurface" ) > "$STATE/delivery.$3" || exit 13
+      fm_lock_release "$STATE/.watch.lock"
+    }
+    deliver "$1" "$2" first
+    fm_recovery_marker_begin_handling "$STATE/.watcher-down" 1.2.reuse || exit 14
+    printf "%s\n" "row left for main" > "$FM_WAKE_QUEUE"
+    fm_recovery_marker_handling_settled "$STATE/.watcher-down" || exit 15
+    [ "$(cat "$STATE/.watcher-down")" = pending:downtime:1.2.reuse ] || exit 16
+    deliver "$1" "$2" second
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" || fail "settled reuse fixture (rc=$?)"
+  assert_contains "$(cat "$state/delivery.first")" "check: rearm-resurface" "first delivery missing"
+  assert_contains "$(cat "$state/delivery.second")" "check: rearm-resurface" "settled handling reuse was not delivered again"
+  pass "a handling episode settled with a row left for main is delivered again"
+}
+
 # A same-pid process reclaims a lock as its own abandoned hold only on proof.
 # Here the owner record names its pid but no start time, and another reclaimer
 # swaps in a live replacement while that record is read: the replacement stays.
@@ -797,6 +828,7 @@ test_stale_checkpoint_recovery
 test_stale_reclaim_follows_delivery_record
 test_restart_clear_races_checkpoint_reclaim
 test_live_successor_honors_host_delivery
+test_settled_handling_reuse_delivers_again
 test_self_reclaim_spares_live_replacement
 test_hostless_recovery_stays_quiet
 test_hostless_unsafe_recovery_reaches_main

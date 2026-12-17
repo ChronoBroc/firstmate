@@ -268,10 +268,11 @@ Every path that delivers a downtime announcement first records that generation's
 Of competing deliveries of one generation exactly one records it; a watcher that finds the delivery already recorded prints nothing and keeps watching.
 The watcher's own handback before its wake and every cleanup, republication, stale-lock reclamation and restart only read the record.
 Neither a watcher close returning its own announcement nor a stale-lock reclamation returns a downtime generation to pending once its delivery is recorded, so a generation delivered by any owner is never announced again, while an announcement left undelivered is retried.
-Only a handling episode that returns to pending downtime, the reuse below, discards its generation's record, so the reused generation is delivered again.
+Only a generation that returns to pending downtime discards its record, as when a handling episode is republished or settles with rows left for main (the reuse below), so the reused generation is delivered again.
 Restart clears a stale singleton through the same steal-mutex reclamation as a checkpoint, so no reclaimer removes a live replacement's singleton.
 A process reclaims a singleton as its own abandoned hold only when one owner record names its pid, its own start time and, for the watch lock, its identity, and only while the lock still names that record; a process that reuses a dead holder's pid reclaims that holder's singleton as stale.
 Delivery is at most once: an uncatchable stop, or an output failure, after the record is written loses that wake, and the generation is not retried.
+Known limit, filed for follow-up: a host that dies after its handback marks the generation announced and before it records the delivery leaves that announcement unretried.
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
 

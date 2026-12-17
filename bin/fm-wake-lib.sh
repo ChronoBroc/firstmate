@@ -1036,6 +1036,11 @@ _fm_recovery_marker_write_locked() {
   fi
   token="$status:$kind:$generation"
   FM_RECOVERY_MARKER_WRITTEN_TOKEN=$token
+  if [ "$status:$kind" = pending:downtime ] && ! rm -f -- "${marker}.delivered.$generation"; then
+    FM_RECOVERY_MARKER_WRITTEN_TOKEN=
+    rm -f -- "$tmp"
+    return 1
+  fi
   if ! printf '%s\n' "$token" > "$tmp" \
     || ! chmod 0600 "$tmp" \
     || ! _fm_atomic_replace "$tmp" "$marker"; then
@@ -1111,13 +1116,6 @@ _fm_recovery_marker_publish() {
           ;;
       esac
     fi
-    case "$FM_RECOVERY_MARKER_TOKEN" in
-      *:handling:*)
-        [ "$source" = handback ] || [ "$source" = delivered-handback ] \
-          || rm -f -- "${marker}.delivered.$generation" \
-          || { FM_RECOVERY_MARKER_TOKEN=$saved_token; fm_lock_release "$lock"; return 1; }
-        ;;
-    esac
     FM_RECOVERY_MARKER_TOKEN=$saved_token
     case "$source" in handback|delivered-handback) status=announced ;; esac
   fi
