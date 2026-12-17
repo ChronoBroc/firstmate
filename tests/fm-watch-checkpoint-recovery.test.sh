@@ -9,26 +9,6 @@ set -u
 CHECKPOINT="$ROOT/bin/fm-watch-checkpoint.sh"
 TMP_ROOT=$(fm_test_tmproot fm-watch-checkpoint-recovery)
 
-make_home() {
-  local name=$1 home
-  home="$TMP_ROOT/$name"
-  mkdir -p "$home/state" "$home/data" "$home/config"
-  printf '%s\n' "$home"
-}
-
-wait_for_checkpoint_lock() {
-  local home=$1 i=0
-  while [ "$i" -lt 100 ]; do
-    if [ -s "$home/state/.watch.lock/pid" ] \
-      && [ -e "$home/state/.last-watcher-beat" ]; then
-      return 0
-    fi
-    sleep 0.05
-    i=$((i + 1))
-  done
-  return 1
-}
-
 test_stale_checkpoint_recovery() {
   local mode home state marker pid status expected reader
   for mode in inherited delivered interrupted; do
@@ -248,6 +228,39 @@ test_settled_handling_reuse_delivers_again() {
   pass "a handling episode settled with a row left for main is delivered again"
 }
 
+# docs/watcher-continuity.md: an arm check keeps only the current generation's
+# delivery record. After G is delivered and acknowledged and H is delivered,
+# G's record is gone while H's delivery still blocks its re-announcement.
+test_arm_check_prunes_retired_delivery_records() {
+  local home state
+  home=$(make_home prune-records)
+  state="$home/state"
+  printf '%s\n' pending:downtime:1.2.old > "$state/.watcher-down"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    deliver() {
+      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+      WATCHER_RECOVERY_ARMING=1
+      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+      [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
+      WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN
+      ( . "$2"; wake "check: rearm-resurface" ) > "$STATE/delivery.$3" || exit 13
+      printf "%s\n" "${WATCHER_RECOVERY_TOKEN##*:}" > "$STATE/generation.$3"
+    }
+    deliver "$1" "$2" old
+    fm_recovery_marker_ack "$STATE/.watcher-down" 1.2.old || exit 14
+    fm_lock_release "$STATE/.watch.lock"
+    printf "%s\n" "row left for main" > "$FM_WAKE_QUEUE"
+    deliver "$1" "$2" new
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" || fail "prune fixture (rc=$?)"
+  assert_contains "$(cat "$state/delivery.new")" "check: rearm-resurface" "new generation was not delivered"
+  [ ! -e "$state/.watcher-down.delivered.1.2.old" ] || fail "the acknowledged generation kept its delivery record"
+  reclaim_watch_lock "$state" || fail "reclaim after the new delivery"
+  [ "$(cat "$state/.watcher-down")" = "announced:downtime:$(cat "$state/generation.new")" ] \
+    || fail "stale reclaim reopened the delivered new generation: $(cat "$state/.watcher-down")"
+  pass "an arm check prunes a retired delivery record and keeps the current one"
+}
+
 # A same-pid process reclaims a lock as its own abandoned hold only on proof.
 # Here the owner record names its pid but no start time, and another reclaimer
 # swaps in a live replacement while that record is read: the replacement stays.
@@ -356,3 +369,4 @@ test_restart_clear_races_checkpoint_reclaim
 test_live_successor_honors_host_delivery
 test_settled_handling_reuse_delivers_again
 test_self_reclaim_spares_live_replacement
+test_arm_check_prunes_retired_delivery_records

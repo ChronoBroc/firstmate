@@ -367,6 +367,28 @@ wait_for_exit() {
   return 124
 }
 
+# make_home <name>: a fresh FM_HOME under the sourcing suite's TMP_ROOT.
+make_home() {
+  local name=$1 home
+  home="$TMP_ROOT/$name"
+  mkdir -p "$home/state" "$home/data" "$home/config"
+  printf '%s\n' "$home"
+}
+
+# Wait until a launched watcher holds <home>'s singleton and has beaten once.
+wait_for_checkpoint_lock() {
+  local home=$1 i=0
+  while [ "$i" -lt 100 ]; do
+    if [ -s "$home/state/.watch.lock/pid" ] \
+      && [ -e "$home/state/.last-watcher-beat" ]; then
+      return 0
+    fi
+    sleep 0.05
+    i=$((i + 1))
+  done
+  return 1
+}
+
 # Separate a launched watcher's startup from the run a caller times. Startup -
 # interpreter, sourced libraries, singleton-lock acquisition - slows with host
 # contention, so wait until the lock names <pid> or <pid> already exited, and

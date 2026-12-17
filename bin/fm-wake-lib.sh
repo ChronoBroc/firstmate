@@ -1149,6 +1149,23 @@ fm_recovery_marker_record_delivery() {  # <marker> <generation>
   return 1
 }
 
+# Only the singleton watcher runs the arm check, holding no outstanding
+# announcement of its own, and every other reader consults the marker's current
+# generation, so after it no record but the current generation's is needed.
+# Pruning is best effort: a busy marker lock leaves the records for a later arm.
+_fm_recovery_marker_prune_deliveries() {  # <marker> [bound]
+  local marker=$1 saved_token=$FM_RECOVERY_MARKER_TOKEN keep='' record
+  fm_recovery_lock_wait "$marker.lock" "${2:-}" || return 0
+  if fm_recovery_marker_read "$marker"; then
+    keep="$marker.delivered.${FM_RECOVERY_MARKER_TOKEN##*:}"
+  fi
+  FM_RECOVERY_MARKER_TOKEN=$saved_token
+  for record in "$marker".delivered.*; do
+    [ "$record" = "$keep" ] || rm -f -- "$record"
+  done
+  fm_lock_release "$marker.lock"
+}
+
 _fm_recovery_generation_delivered() {  # <marker> <generation>
   [ -f "$1.delivered.$2" ] && [ ! -L "$1.delivered.$2" ]
 }
@@ -1544,7 +1561,8 @@ fm_recovery_transition() {
       _fm_recovery_marker_retire_idle "$marker" "$target"
       ;;
     arm-check)
-      _fm_recovery_marker_arm_check "$marker" "$bound"
+      _fm_recovery_marker_arm_check "$marker" "$bound" || return
+      _fm_recovery_marker_prune_deliveries "$marker" "$bound"
       ;;
     reopen-announced)
       _fm_recovery_marker_reopen_announced "$marker" "$bound"
