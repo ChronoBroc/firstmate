@@ -88,6 +88,22 @@ triage_log() {
   fi
 }
 
+# Stop-signal dispositions, installed with bin/fm-watch.sh's EXIT trap. HUP and TERM
+# keep bash's native fatal-signal handling, which runs watcher_cleanup through
+# the EXIT trap and then exits on every supported bash. A trap body such as
+# 'exit 1' is not reliable for them: bash 5.2 runs a pending trap inside the
+# parse of the next command substitution, the body then fails to parse ("trap:
+# line 2: unexpected EOF while looking for matching `)'", or nothing at all),
+# and the signal is consumed, so a stop request could leave this watcher
+# polling forever while its stopper waits (fixed upstream in bash 5.3). Bash
+# 3.2 holds HUP and TERM until a running command substitution's child exits, so
+# pane reads and the event wait go through watcher_waited instead. INT keeps
+# its trap because bash ignores a direct SIGINT while a child runs.
+watcher_stop_signals() {
+  trap - HUP TERM
+  trap 'exit 1' INT
+}
+
 # Exit after reporting one actionable wake. Tests override this callback.
 # An optional cadence kind lets actionable work retain heartbeat delivery while
 # resetting idle backoff; omitted kinds keep the wake reason's existing accounting.
@@ -98,10 +114,14 @@ wake() {
     *) echo 0 > "$STATE/.heartbeat-streak" ;;
   esac
   if [ "$1" = "check: rearm-resurface" ] && [ -n "${WATCHER_RECOVERY_TOKEN:-}" ]; then
+    FM_WAKE_SIGNAL_PENDING=
+    trap 'FM_WAKE_SIGNAL_PENDING=1' HUP INT TERM
     fm_recovery_marker_record_delivery "$STATE/.watcher-down" "${WATCHER_RECOVERY_TOKEN##*:}" || output_status=$?
     case "$output_status" in
       0) ;;
       3)
+        watcher_stop_signals
+        [ -z "$FM_WAKE_SIGNAL_PENDING" ] || exit 1
         # shellcheck disable=SC2034 # Owned by bin/fm-watch.sh's recovery loop.
         WATCHER_RECOVERY_PENDING=0
         WATCHER_RECOVERY_TOKEN=

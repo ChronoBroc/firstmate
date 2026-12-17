@@ -425,6 +425,51 @@ test_restart_clear_races_checkpoint_reclaim() {
   pass "restart and checkpoint reclaim deliver an undelivered generation once"
 }
 
+# docs/watcher-continuity.md: the checkpoint timeout's INT must not separate a
+# delivery record from its output. Before the record and output shared one
+# protected section, an INT landing right after the record left it behind with
+# nothing printed; a duplicate's deferred INT still stops the watcher.
+test_stop_after_delivery_record_keeps_output() {
+  local home state mode
+  for mode in fresh duplicate; do
+    home=$(make_home "record-signal-$mode")
+    state="$home/state"
+    printf '%s\n' pending:downtime:1.2.signal > "$state/.watcher-down"
+    [ "$mode" = fresh ] || : > "$state/.watcher-down.delivered.1.2.signal"
+    FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1"
+      fm_lock_acquire_wait "$STATE/.watch.lock" || exit 10
+      WATCHER_RECOVERY_ARMING=1
+      fm_recovery_marker_arm_check "$STATE/.watcher-down" || exit 11
+      [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || exit 12
+      rc=0
+      WATCHER_RECOVERY_TOKEN=$FM_RECOVERY_MARKER_WRITTEN_TOKEN bash -c '\''
+        . "$1"
+        eval "_real_record_delivery() $(declare -f fm_recovery_marker_record_delivery | tail -n +2)"
+        fm_recovery_marker_record_delivery() {
+          local rc=0
+          _real_record_delivery "$@" || rc=$?
+          kill -INT $$
+          return "$rc"
+        }
+        watcher_stop_signals
+        wake "check: rearm-resurface"
+        echo "kept polling"
+      '\'' _ "$2" > "$STATE/delivery" || rc=$?
+      printf "%s\n" "$rc" > "$STATE/delivery.rc"
+    ' _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-push-transition-lib.sh" || fail "$mode record signal fixture (rc=$?)"
+    if [ "$mode" = fresh ]; then
+      [ "$(cat "$state/delivery.rc")" = 0 ] || fail "INT after the delivery record stopped the wake (rc=$(cat "$state/delivery.rc"))"
+      [ "$(cat "$state/delivery")" = "check: rearm-resurface" ] \
+        || fail "INT after the delivery record suppressed the output: $(cat "$state/delivery")"
+    else
+      [ "$(cat "$state/delivery.rc")" = 1 ] || fail "a duplicate's deferred INT did not stop the watcher (rc=$(cat "$state/delivery.rc"))"
+      [ ! -s "$state/delivery" ] || fail "a duplicate printed or kept polling: $(cat "$state/delivery")"
+    fi
+  done
+  pass "a stop after the delivery record neither drops output nor keeps a duplicate polling"
+}
+
 test_stale_checkpoint_recovery
 test_stale_reclaim_follows_delivery_record
 test_restart_clear_races_checkpoint_reclaim
@@ -433,3 +478,4 @@ test_settled_handling_reuse_delivers_again
 test_self_reclaim_spares_live_replacement
 test_arm_check_prunes_retired_delivery_records
 test_prune_spares_delivery_after_arm_section
+test_stop_after_delivery_record_keeps_output
