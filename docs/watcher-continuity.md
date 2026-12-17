@@ -272,7 +272,12 @@ Only a generation that returns to pending downtime discards its record, as when 
 Restart clears a stale singleton through the same steal-mutex reclamation as a checkpoint, so no reclaimer removes a live replacement's singleton.
 A process reclaims a singleton as its own abandoned hold only when one owner record names its pid, its own start time and, for the watch lock, its identity, and only while the lock still names that record; a process that reuses a dead holder's pid reclaims that holder's singleton as stale.
 Delivery is at most once: an uncatchable stop, or an output failure, after the record is written loses that wake, and the generation is not retried.
-Known limit, filed for follow-up: a host that dies after its handback marks the generation announced and before it records the delivery leaves that announcement unretried.
+Known limits, filed for follow-up as `fm-recovery-interrupted-host-handback`:
+
+- A host that dies after its handback marks the generation announced and before it records the delivery leaves that announcement unretried.
+- A home upgraded while a checkpoint from an earlier version left a stale singleton after printing generation G may see G announced once more, because that version recorded no delivery and a delivered generation then looks like an interrupted one.
+- If a durable append opens generation H between a failed empty-recovery handling of G and the watcher's republication, the watcher records its delivery for G rather than H, so a later stale-lock reclamation can announce H once more.
+
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
 
