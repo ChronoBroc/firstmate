@@ -1,0 +1,14 @@
+ok - stale checkpoint reclaim respects inherited recovery
+ok - stale checkpoint reclaim respects delivered recovery
+ok - stale checkpoint reclaim respects interrupted recovery
+ok - stale reclaim retries only an announced generation no owner delivered
+ok - restart and checkpoint reclaim deliver an undelivered generation once
+ok - a resume successor honors the host's delivery of its generation
+ok - a term successor honors the host's delivery of its generation
+ok - a handling episode settled with a row left for main is delivered again
+ok - a same-pid reclaim without start-time proof spares a live replacement
+ok - an arm check prunes a retired delivery record and keeps the current one
+ok - pruning inside the arm section spares delivered G (rollback)
+ok - pruning inside the arm section spares delivered G (successor)
+ok - a stop after the delivery record neither drops output nor keeps a duplicate polling
+ok - a group stop while the delivery record is created keeps the output

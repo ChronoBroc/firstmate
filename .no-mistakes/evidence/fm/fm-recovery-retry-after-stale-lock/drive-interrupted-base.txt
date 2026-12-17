@@ -1,0 +1,28 @@
+
+$ append a durable wake (fm_wake_append check buried ...)
+  marker: pending:downtime:27791.1797477515.t3vkfp
+  delivery records: 
+  stale singleton pid file: absent
+
+$ watcher B: fm-watch.sh (foreground checkpoint) starts and arms
+  marker: announced:downtime:27791.1797477515.t3vkfp
+  delivery records: 
+  stale singleton pid file: present
+
+$ SIGKILL watcher B after it announced but before it printed the wake
+  watcher B exit=137  output: []
+  marker: announced:downtime:27791.1797477515.t3vkfp
+  delivery records: 
+  stale singleton pid file: present
+
+$ checkpoint C: fm-watch-checkpoint.sh --seconds 4 (reclaims B's stale lock)
+  rc=124  output: [checkpoint: no actionable wake within 4s ]
+  marker: announced:downtime:27791.1797477515.t3vkfp
+  delivery records: 
+  stale singleton pid file: absent
+
+$ checkpoint D: fm-watch-checkpoint.sh --seconds 3
+  rc=124  output: [checkpoint: no actionable wake within 3s ]
+  marker: announced:downtime:27791.1797477515.t3vkfp
+  delivery records: 
+  stale singleton pid file: absent

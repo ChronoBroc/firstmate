@@ -1,0 +1,35 @@
+
+$ append a durable wake (fm_wake_append check buried ...)
+  marker: pending:downtime:5711.1797477499.qok9hH
+  delivery records: 
+  stale singleton pid file: absent
+
+$ checkpoint A: fm-watch-checkpoint.sh --seconds 12
+check: rearm-resurface
+  rc=0
+  marker: announced:downtime:5711.1797477499.qok9hH
+  delivery records: .watcher-down.delivered.5711.1797477499.qok9hH 
+  stale singleton pid file: absent
+
+$ watcher B: fm-watch.sh (foreground checkpoint) starts and arms
+  marker: announced:downtime:5711.1797477499.qok9hH
+  delivery records: .watcher-down.delivered.5711.1797477499.qok9hH 
+  stale singleton pid file: present
+
+$ hold marker lock (contention), then TERM watcher B so its close cannot republish
+  watcher B exit=143  output: [watcher: recovery state could not be persisted; retaining stale lock evidence ]
+  marker: announced:downtime:5711.1797477499.qok9hH
+  delivery records: .watcher-down.delivered.5711.1797477499.qok9hH 
+  stale singleton pid file: present
+
+$ checkpoint C: fm-watch-checkpoint.sh --seconds 4 (reclaims B's stale lock)
+  rc=124  output: [checkpoint: no actionable wake within 4s ]
+  marker: announced:downtime:5711.1797477499.qok9hH
+  delivery records: .watcher-down.delivered.5711.1797477499.qok9hH 
+  stale singleton pid file: absent
+
+$ checkpoint D: fm-watch-checkpoint.sh --seconds 3
+  rc=124  output: [checkpoint: no actionable wake within 3s ]
+  marker: announced:downtime:5711.1797477499.qok9hH
+  delivery records: .watcher-down.delivered.5711.1797477499.qok9hH 
+  stale singleton pid file: absent
