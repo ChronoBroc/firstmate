@@ -264,12 +264,12 @@ An unreadable source, query failure or timeout leaves the wake for main.
 Without a host the watcher keeps polling and leaves routine rows durable for sequence-bound acknowledgement.
 For an empty recovery it takes handling only for the exact announcement it checked; if taking or retiring that handling fails, it hands the episode back as announced downtime and wakes main instead.
 A watcher that exits without delivering the wake or retiring the episode, including one that announced it during the exit or kept routine rows off main, returns that exact announcement to pending in the same bounded close publication that releases its singleton, so the next arm or checkpoint routes it again.
-Only an arm check that announces a generation records that exact announcement as a claim in the singleton, before publishing the marker; republishing an inherited announcement never writes one.
-If the watcher dies or cannot take the marker lock during cleanup, stale-lock reclamation and restart return only that matching claim to pending, including when the replacement process reuses the dead watcher's pid.
-Restart clears a stale singleton through the same steal-mutex reclamation as a checkpoint, so exactly one reclaimer consumes a claim and none removes a live replacement's singleton.
-A checkpoint that inherits an announcement has no claim, so reclaiming its lock never repeats a delivery by an earlier watcher.
-The watcher clears the claim immediately before printing the wake and restores it if output fails.
-An uncatchable stop between clearing the claim and writing to stdout can lose that wake, but cannot duplicate a delivered wake.
+Every path that delivers a downtime announcement records its generation in `state/.watcher-down.delivered` before the delivery: the watcher writes it immediately before printing the wake and removes it if output fails, and a handback writes it under the marker lock with the announced republication whose close it hands to main.
+Cleanup, republication, stale-lock reclamation and restart only read that record.
+An arm check that moves a pending generation to announced removes the record, so a reused generation is delivered again.
+If that publication cannot take the marker lock, or the watcher dies, the singleton stays as stale lock evidence; reclaiming it returns an announced downtime generation to pending only when no delivery of that generation is recorded, so a generation delivered by any owner is never announced again.
+Restart clears a stale singleton through the same steal-mutex reclamation as a checkpoint, so no reclaimer removes a live replacement's singleton, and a process that reuses a dead holder's pid reclaims that holder's singleton as stale rather than as its own.
+Delivery is at most once: an uncatchable stop between writing the record and printing the wake loses that wake, and the generation is not retried.
 Both consumers retire an empty episode only under the queue and marker locks while the queue remains empty and that generation still reads handling.
 A later outage that reuses the generation and restores downtime therefore survives.
 
