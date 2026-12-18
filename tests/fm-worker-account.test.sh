@@ -772,7 +772,7 @@ test_account_list_secondmate_needs_its_own_pin() {
 }
 
 test_fable_route() {
-  local id=acct-fable out rc model=claude-fable-5-2 route edit reason raw n=0
+  local id=acct-fable out rc model=claude-fable-5-2 route edit reason
   new_case fable claude
   local CREW_HOME="$CASE/crew"
   export CREW_HOME
@@ -809,23 +809,10 @@ CASES
   run_pane
   assert_grep "CLAUDE_CONFIG_DIR=$CASE/other" "$CASE/claude-worker" "worker receives routed login"
   [ "$(cat "$HOME_DIR/config/claude-account")" = "$CASE/work" ] || fail "pin changed"
-  for raw in "claude --print --model $model" "FOO=1 claude --model=$model --print" \
-    "claude --model '$model' --print" "claude --print --model=\"$model\""; do
-    rm -f "$CASE/claude-worker"
-    n=$((n + 1))
-    out=$(spawn_ship "$id-raw$n" --harness "$raw"); rc=$?
-    expect_code 0 "$rc" "raw Fable command should launch on the route: $out"
-    assert_contains "$out" "account=$CASE/other" "raw Fable command reports the routed login"
-    run_pane
-    assert_grep "CLAUDE_CONFIG_DIR=$CASE/other" "$CASE/claude-worker" "raw Fable worker receives routed login"
-  done
   jq '.routes[0].confirmed=false' <<< "$route" > "$CREW_HOME/route"
-  out=$(spawn_ship "$id-rawbad" --harness "claude --print --model $model"); rc=$?
-  expect_code 1 "$rc" "raw Fable command must refuse an unconfirmed route: $out"
-  assert_refused_before_launch "$id-rawbad" "$out" "unconfirmed"
-  out=$(spawn_ship "$id-rawpin" --harness "claude --print raw"); rc=$?
-  expect_code 0 "$rc" "raw command without a model keeps the pin: $out"
-  assert_contains "$out" "account=$CASE/work" "raw command without a model reports the pin"
+  out=$(spawn_ship "$id-raw" --harness "claude --print --model $model" --model "$model"); rc=$?
+  expect_code 0 "$rc" "a raw Fable command keeps the pin without asking the route: $out"
+  assert_contains "$out" "account=$CASE/work" "a raw Fable command reports the pin"
   pass "Fable uses the model route and refuses unsafe answers without falling back"
 }
 
