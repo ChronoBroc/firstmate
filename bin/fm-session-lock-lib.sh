@@ -854,8 +854,11 @@ fm_session_lock_trusted_session_id() {  # [<ancestry-pids>]
   printf '%s\n' "$id"
 }
 
-# The sidecar records, the anchor classification, the one ownership decision,
-# and the read-only lock inspection live beside this file and are part of this
-# library's interface; sourcing this file loads them.
+# The registered main-session records, the sidecar records, the anchor
+# classification, the one ownership decision, and the read-only lock
+# inspection live beside this file and are part of this library's interface;
+# sourcing this file loads them.
+# shellcheck source=bin/fm-session-lock-main-lib.sh
+. "$FM_SESSION_LOCK_LIB_DIR/fm-session-lock-main-lib.sh"
 # shellcheck source=bin/fm-session-lock-decision-lib.sh
 . "$FM_SESSION_LOCK_LIB_DIR/fm-session-lock-decision-lib.sh"

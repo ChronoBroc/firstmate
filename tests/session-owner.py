@@ -406,6 +406,25 @@ def exercise():
             rc, _ = run(a, cmd)
             check(rc == 0 and f"anchor={a.pid}\n" in side.read_text(),
                   f"the live sidecar anchor itself takes over, {name}")
+        # Either registration indicator alone is an incomplete publication.
+        for kept, dropped in ((".lock-owner", ".lock-format"), (".lock-format", ".lock-owner")):
+            for name, text in (("malformed", "garbage\n"), ("zero", "0\n"), ("missing", None),
+                               ("dead", f"{gone.pid}\n"), ("intact", f"{a.pid}\n")):
+                reset()
+                register(a.pid, a_birth, a.pid, a_birth)
+                (state / dropped).unlink()
+                if text is None:
+                    lock.unlink()
+                else:
+                    lock.write_text(text)
+                records = sorted((p.name, p.read_bytes()) for p in state.rglob("*")
+                                 if p.is_file() and p.name.split(".")[0] != str(b.pid))
+                seen = run(b, status)[1]
+                rc, _ = run(b, cmd)
+                check(rc == 1 and seen == "lock: unreadable\n"
+                      and sorted((p.name, p.read_bytes()) for p in state.rglob("*")
+                          if p.is_file() and p.name.split(".")[0] != str(b.pid)) == records,
+                      f"only {kept} beside a {name} lock refuses takeover and reads as unreadable")
         reset()
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         record = state / ".main-sessions" / str(a.pid)

@@ -73,7 +73,7 @@ if [ "${1:-}" = "status" ]; then
   if [ "${2:-}" = --identity ]; then
     if [ -e "$STATE/.lock-pending" ]; then echo 'identity: publication interrupted or in progress'
     elif fm_main_owner_read "$STATE"; then echo "identity: registered loop $FM_MAIN_LOOP ($FM_MAIN_BIRTH)"
-    elif [ -e "$STATE/.lock-format" ]; then echo 'identity: registered owner unavailable'
+    elif fm_main_migrated "$STATE"; then echo 'identity: registered owner unavailable'
     elif [ -e "$LOCK" ]; then
       fm_session_lock_anchor_state "$STATE"
       if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$(<"$LOCK")" ]; then
@@ -403,7 +403,7 @@ finish_pending() {
 # A grant names one live loop, one home and the unchanged legacy pair.
 recovery_tuple() {
   local loop=$1 stamp=$2 line side='' front_birth
-  [ ! -e "$STATE/.lock-owner" ] && [ ! -e "$STATE/.lock-format" ] && [ ! -L "$STATE/.lock-owner" ] || return 1
+  ! fm_main_migrated "$STATE" || return 1
   [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && IFS= read -r line < "$LOCK" && fm_session_pid_valid "$line" || return 1
   fm_session_pid_valid "$loop" && [ "$loop" != "$line" ] && fm_harness_pid_alive "$loop" && fm_harness_pid_alive "$line" || return 1
   [ "$(fm_main_birth "$loop")" = "$stamp" ] || return 1
@@ -556,7 +556,7 @@ fm_main_owner_read "$STATE" || :
 register_main || registration=
 old=
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
-  if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
+  if fm_main_migrated "$STATE"; then
     repair_registered_lock 'missing lock with another surviving owner'
   fi
   decide_prior_owner
@@ -569,7 +569,7 @@ else
     echo "error: session lock is unreadable; operate read-only until resolved" >&2
     exit 1
   }
-  if [ -e "$STATE/.lock-format" ] && fm_main_line_damaged "$STATE" "$old"; then
+  if fm_main_migrated "$STATE" && fm_main_line_damaged "$STATE" "$old"; then
     repair_registered_lock 'damaged lock with surviving owner'
   fi
   if [ -z "$registration" ] || ! take_grant; then

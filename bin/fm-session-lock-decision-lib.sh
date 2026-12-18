@@ -148,157 +148,6 @@ fm_session_lock_anchor_pid() {
   fm_session_loop_in "$FM_ANCESTRY_PIDS"
 }
 
-# Incarnation records are tab-delimited. The owner suffix binds the published
-# lock line, its birth and the publication generation to one registration.
-fm_main_birth() {
-  local pid=$1 stamp boot
-  case "$pid" in
-    win:*)
-      fm_win_untag_pid "$pid" >/dev/null || return 1
-      stamp=$(powershell.exe -NoProfile -NonInteractive -Command "(Get-Process -Id ${pid#win:} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks" 2>/dev/null) || return 1
-      stamp=${stamp%$'\r'}
-      case "$stamp" in ''|*[!0-9]*) return 1 ;; esac
-      printf 'win-ticks=%s\n' "$stamp"
-      return ;;
-  esac
-  if ! command -v fm_pid_start_time >/dev/null 2>&1; then
-    # shellcheck source=/dev/null
-    . "$FM_SESSION_LOCK_LIB_DIR/fm-wake-lib.sh"
-  fi
-  stamp=$(fm_process_start "$pid") || return 1
-  case "$stamp" in
-    proc-starttime=*)
-      IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
-      stamp="$stamp@$boot" ;;
-  esac
-  printf '%s\n' "$stamp"
-}
-
-fm_process_start() {
-  local stamp
-  if stamp=$(fm_pid_start_time "$1" 2>/dev/null) && [ -n "$stamp" ]; then
-    printf '%s\n' "$stamp"
-    return 0
-  fi
-  [ "$(uname -s 2>/dev/null)" = Darwin ] && _fm_ps_exec_denied && command -v python3 >/dev/null 2>&1 || return 1
-  stamp=$(LC_ALL=C python3 "$FM_SESSION_LOCK_LIB_DIR/fm-procinfo.py" --lstart "$1" 2>/dev/null) && [ -n "$stamp" ] || return 1
-  printf '%s\n' "$stamp"
-}
-
-fm_main_record_path() {
-  printf '%s/.main-sessions/%s\n' "$1" "${2/:/-}"
-}
-
-fm_main_owner_read() {
-  local state=$1 version home extra path reg expected
-  [ -f "$state/.lock-owner" ] && [ ! -L "$state/.lock-owner" ] || return 1
-  [ -f "$state/.lock-format" ] && [ ! -L "$state/.lock-format" ] && [ "$(<"$state/.lock-format")" = v1 ] || return 1
-  IFS=$'\t' read -r version home FM_MAIN_LOOP FM_MAIN_BIRTH FM_MAIN_TOKEN FM_MAIN_LINE FM_MAIN_LINE_BIRTH FM_MAIN_GENERATION extra < "$state/.lock-owner" || return 1
-  [ "$version" = v1 ] && [ "$home" = "$(cd "$state" && pwd -P)" ] && [ -z "$extra" ] || return 1
-  fm_session_pid_valid "$FM_MAIN_LOOP" && fm_session_pid_valid "$FM_MAIN_LINE" || return 1
-  [ -n "$FM_MAIN_GENERATION" ] && [ -n "$FM_MAIN_TOKEN" ] || return 1
-  [ "$FM_MAIN_LINE" != "$FM_MAIN_LOOP" ] || [ "$FM_MAIN_BIRTH" = "$FM_MAIN_LINE_BIRTH" ] || return 1
-  path=$(fm_main_record_path "$state" "$FM_MAIN_LOOP")
-  [ -f "$path" ] && [ ! -L "$path" ] && [ ! -L "$state/.main-sessions" ] || return 1
-  IFS= read -r reg < "$path" || return 1
-  printf -v expected 'v1\t%s\t%s\t%s\t%s' "$home" "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH" "$FM_MAIN_TOKEN"
-  [ "$reg" = "$expected" ]
-}
-
-# True when observed birth $1 is positive evidence that a different process
-# now holds a pid registered with birth $2: both are of the same form and differ.
-_fm_main_birth_differs() {  # <observed> <registered>
-  [ -n "$1" ] && [ "$1" != "$2" ] || return 1
-  case "$1:$2" in
-    proc-starttime=*:proc-starttime=*|win-ticks=*:win-ticks=*) ;;
-    proc-starttime=*:*|*:proc-starttime=*|win-ticks=*:*|*:win-ticks=*) return 1 ;;
-  esac
-}
-
-# True when the process registered as pid $1 with birth $2 has positively
-# departed: nothing holds the pid, or its readable birth differs.
-fm_main_departed() {  # <pid> <registered-birth>
-  local birth
-  fm_session_lock_pid_verdict "$1"
-  [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ] || return 0
-  birth=$(fm_main_birth "$1" 2>/dev/null) || return 1
-  _fm_main_birth_differs "$birth" "$2"
-}
-
-# A loop seen running under a process registered in this home is a background
-# loop. Its classification is kept beside the registrations as <pid>.background,
-# bound to the home and that loop's birth, so it stays a non-owner after its
-# ancestry or the publication changes. A later process reusing the pid has
-# another birth and is not affected.
-fm_main_background_marked() {  # <state> <pid> [<birth>]
-  local path version home pid mark extra birth=${3:-}
-  path="$(fm_main_record_path "$1" "$2").background"
-  [ -f "$path" ] && [ ! -L "$path" ] || return 1
-  IFS=$'\t' read -r version home pid mark extra < "$path" || return 0
-  [ "$version" = v1 ] && [ "$pid" = "$2" ] && [ -z "$extra" ] || return 0
-  [ "$home" = "$(cd "$1" && pwd -P)" ] || return 1
-  [ -n "$birth" ] || birth=$(fm_main_birth "$2" 2>/dev/null) || return 0
-  ! _fm_main_birth_differs "$birth" "$mark"
-}
-
-fm_main_mark_background() {  # <state> <pid>
-  local path birth home tmp
-  [ -d "$1/.main-sessions" ] && [ ! -L "$1/.main-sessions" ] || return 1
-  birth=$(fm_main_birth "$2" 2>/dev/null) || return 1
-  home=$(cd "$1" && pwd -P) || return 1
-  path="$(fm_main_record_path "$1" "$2").background"
-  tmp=$(mktemp "$1/.main-sessions/.background.XXXXXX" 2>/dev/null) || return 1
-  if printf 'v1\t%s\t%s\t%s\n' "$home" "$2" "$birth" > "$tmp" && mv -f "$tmp" "$path"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 1
-}
-
-# Classify the innermost process of ancestry run $2 before anything resolves
-# or publishes ownership: 0 when it is a recorded background loop, 2 when it
-# is one but its classification could not be recorded, 3 when a walk that
-# stopped early leaves it unclassified, 1 otherwise. A registration counts
-# unless the listed process's birth positively differs; the parent such a walk
-# stopped at counts too.
-fm_main_background_seen() {  # <state> <pids>
-  local state=$1 inner=${2%%$'\n'*} list='' pid path version home rpid rbirth rest observed
-  [ -d "$state/.main-sessions" ] && [ -n "$inner" ] || return 1
-  fm_main_background_marked "$state" "$inner" && return 0
-  [ "$2" = "$inner" ] || list=${2#*$'\n'}
-  if [ "$2" = "$FM_ANCESTRY_PIDS" ] && [ -n "$FM_ANCESTRY_UNREAD" ]; then
-    list=${list:+$list$'\n'}$FM_ANCESTRY_UNREAD
-  fi
-  [ -z "$list" ] || while IFS= read -r pid; do
-    path=$(fm_main_record_path "$state" "$pid")
-    [ -f "$path" ] && [ ! -L "$path" ] || continue
-    IFS=$'\t' read -r version home rpid rbirth rest < "$path" || continue
-    [ "$version" = v1 ] && [ "$rpid" = "$pid" ] && [ -n "$rest" ] && [ "$home" = "$(cd "$state" && pwd -P)" ] || continue
-    observed=$(fm_main_birth "$pid" 2>/dev/null) || observed=
-    ! _fm_main_birth_differs "$observed" "$rbirth" || continue
-    fm_main_mark_background "$state" "$inner" || return 2
-    return 0
-  done <<< "$list"
-  fm_harness_ancestry_complete "$2" || return 3
-  return 1
-}
-
-# True when line $2 of home $1 names no holder: it is not a pid, or the home is
-# registered and the line is not its published line but its registered loop pid,
-# which only the registration identifies, or names no live holder.
-fm_main_line_damaged() {  # <state> <line>
-  fm_session_pid_valid "$2" || return 0
-  fm_main_owner_read "$1" && [ "$2" != "$FM_MAIN_LINE" ] || return 1
-  [ "$2" = "$FM_MAIN_LOOP" ] || ! fm_session_lock_pid_blocks_reclaim "$2"
-}
-
-# True while pid $1 is the published front-end and still its incarnation.
-_fm_main_line_current() {  # <pid>
-  [ "$1" = "$FM_MAIN_LINE" ] || return 1
-  fm_session_lock_pid_verdict "$1"
-  [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ] && [ "$(fm_main_birth "$1" 2>/dev/null)" = "$FM_MAIN_LINE_BIRTH" ]
-}
-
 # A loop may survive a change of front-end or session id. Only the exact
 # process, including its birth, can confirm its publication. A failed birth
 # probe is replaced only by the birth fm-lock.sh observed for the same loop
@@ -449,6 +298,12 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
     FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
     return 0
   fi
+  if fm_main_migrated "$state" && ! fm_main_owner_read "$state"; then
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+    FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+    return 0
+  fi
   if fm_main_line_damaged "$state" "$lock_pid"; then
     loop=
     [ "$walked" != 1 ] || loop=$(fm_session_loop_in "$pids") || loop=
@@ -466,7 +321,7 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
     [ "$walked" != 1 ] || ! _fm_session_lock_classified_refusal "$state" "$pids" "$lock_pid" || return 0
   fi
   if [ "$walked" != 1 ]; then
-    if [ -e "$state/.lock-owner" ] || [ -e "$state/.lock-format" ]; then
+    if fm_main_migrated "$state"; then
       FM_SESSION_LOCK_DECISION=unknown
       FM_SESSION_LOCK_DECISION_REASON=ancestry-unresolved
       FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
@@ -505,7 +360,7 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
       fi
       ;;
   esac
-  if [ -e "$state/.lock-owner" ] || [ -L "$state/.lock-owner" ] || [ -e "$state/.lock-format" ] || [ -L "$state/.lock-format" ]; then
+  if fm_main_migrated "$state"; then
     fm_main_decide "$state" "$lock_pid" "$pids"
     return 0
   fi
@@ -596,7 +451,7 @@ fm_session_lock_owned_by_self() {  # <state> [<ancestry-snapshot>]
 # FM_SESSION_LOCK_FOREIGN_OWNER_PID for a diagnostic caller.
 fm_session_lock_foreign_owner_live() {  # <state>
   fm_session_lock_decide "$1"
-  if [ "$FM_SESSION_LOCK_DECISION" = none ] && { [ -e "$1/.lock-owner" ] || [ -e "$1/.lock-format" ]; }; then
+  if [ "$FM_SESSION_LOCK_DECISION" = none ] && fm_main_migrated "$1"; then
     FM_SESSION_LOCK_DECISION=unknown
     FM_SESSION_LOCK_DECISION_REASON=owner-unverified
   fi
@@ -712,13 +567,13 @@ fm_session_lock_inspect() {  # <state>
     FM_LOCK_INSPECT_STATE=unreadable
     return 0
   fi
-  if [ -e "$state/.lock-format" ] && ! fm_main_owner_read "$state"; then
+  if fm_main_migrated "$state" && ! fm_main_owner_read "$state"; then
     FM_LOCK_INSPECT_STATE=unreadable
     return 0
   fi
   pid=
   if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
-    if [ ! -e "$state/.lock-format" ]; then
+    if ! fm_main_migrated "$state"; then
       FM_LOCK_INSPECT_STATE=free
       FM_LOCK_INSPECT_LIVE_HARNESS=false
     fi
@@ -735,7 +590,7 @@ fm_session_lock_inspect() {  # <state>
     # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
     FM_LOCK_INSPECT_PID=$pid
   fi
-  if [ -e "$state/.lock-format" ] && { [ "$pid" = "$FM_MAIN_LINE" ] || fm_main_line_damaged "$state" "$pid"; }; then
+  if fm_main_migrated "$state" && { [ "$pid" = "$FM_MAIN_LINE" ] || fm_main_line_damaged "$state" "$pid"; }; then
     _fm_session_lock_inspect_registered "$pid"
     [ "$FM_LOCK_INSPECT_STATE" = stale ] || return 0
   elif fm_session_pid_valid "$pid"; then
