@@ -108,7 +108,8 @@ done
 while [ ! -e "$FM_HOME/state/stop-front" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
   && [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do
   if [ -e "$FM_HOME/state/hold-front" ]; then
-    exec -a "$FM_FIXTURE_CLAUDE" perl -e 'select(undef, undef, undef, 0.05) until -e $ARGV[0]' "$FM_HOME/state/stop-front"
+    exec -a "$FM_FIXTURE_CLAUDE" perl -e 'my $end = time + $ARGV[2] - $ARGV[3]; select(undef, undef, undef, 0.05) until -e $ARGV[0] || !kill(0, $ARGV[1]) || time >= $end' \
+      "$FM_HOME/state/stop-front" "$FM_TEST_SUITE_PID" "$FM_TEST_STUB_MAX_BLOCK_SECONDS" "$SECONDS"
   fi
   sleep 0.05
 done

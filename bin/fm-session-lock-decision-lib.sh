@@ -339,6 +339,8 @@ fm_main_decide() {
       FM_SESSION_LOCK_DECISION_REASON='departed-loop'
     fi
     FM_SESSION_LOCK_DECISION=none
+    caller=$(fm_session_loop_in "$pids") || caller=
+    _fm_session_lock_hold_for_anchor "$caller"
     return 0
   fi
   FM_SESSION_LOCK_DECISION_REASON=owner-unverified

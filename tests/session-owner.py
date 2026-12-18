@@ -392,6 +392,20 @@ def exercise():
             check(seen == f"lock: held by live harness pid {a.pid}\n" and rc_b == 1 and rc_a == 0
                   and lock.read_text() == f"{a.pid}\n",
                   f"the surviving original holds and repairs a {name} lock")
+        nested = '"$FM_HOME/claude" --norc --noprofile -c \'CLAUDE_PID=$$ "$B/fm-lock.sh"; exit $?\''
+        for name, line, line_birth in (("both registered processes departed", gone.pid, earlier(a_birth)),
+                                       ("a surviving shared front-end", front, birth(front))):
+            reset()
+            register(gone.pid, earlier(a_birth), line, line_birth)
+            side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+            sidecar, records = side.read_bytes(), owner.read_bytes()
+            rc, out = run(a, nested)
+            check(rc == 1 and lock.read_text() == f"{line}\n" and side.read_bytes() == sidecar
+                  and owner.read_bytes() == records and f"pid {a.pid}" in out,
+                  f"a duplicate nested under the live sidecar anchor cannot reclaim, {name}")
+            rc, _ = run(a, cmd)
+            check(rc == 0 and f"anchor={a.pid}\n" in side.read_text(),
+                  f"the live sidecar anchor itself takes over, {name}")
         reset()
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         record = state / ".main-sessions" / str(a.pid)
