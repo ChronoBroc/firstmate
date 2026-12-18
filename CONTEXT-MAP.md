@@ -26,3 +26,10 @@ Rules that hold across these modules:
   acquisition, hooks, lifecycle writers and inspection all consume it.
 - A registration that never became the published owner carries no authority:
   it neither owns the home nor classifies a descendant as a background loop.
+
+## Busy-state adapter tests
+
+| Module | Owns | Depends on | Sourced or run by |
+|---|---|---|---|
+| `tests/fm-busy-adapter-wiring.test.sh` | Generated adapter wiring against the real spawn, busy writer and classifier, and the spawn and `drive_*` helpers that load each generated artifact | `tests/fixtures.sh`, `bin/fm-busy-lib.sh` | The test runner |
+| `tests/busy-secondmate-ownership-helpers.sh` | Secondmate lifecycle ownership controls: each generated writer refused under a different live child-home holder and applied for the owner, including Pi stream progress and close against one accepted request | The suite above's spawn and `drive_*` helpers | `tests/fm-busy-adapter-wiring.test.sh` only |
