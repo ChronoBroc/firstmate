@@ -51,6 +51,17 @@ fm_process_start() {
   printf '%s\n' "$stamp"
 }
 
+# True when $1 has a form fm_main_birth produces: a /proc start tick bound to
+# its boot, Windows start ticks, or a UTC ps lstart.
+fm_main_birth_valid() {  # <stamp>
+  local lstart='^[A-Z][a-z]{2} [A-Z][a-z]{2} [ 1-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-6][0-9] [0-9]{4}$'
+  case "$1" in
+    proc-starttime=*) [[ $1 =~ ^proc-starttime=[0-9]+@[0-9a-f-]+$ ]] ;;
+    win-ticks=*) [[ $1 =~ ^win-ticks=[0-9]+$ ]] ;;
+    *) [[ $1 =~ $lstart ]] ;;
+  esac
+}
+
 fm_main_record_path() {
   printf '%s/.main-sessions/%s\n' "$1" "${2/:/-}"
 }
@@ -63,6 +74,7 @@ fm_main_owner_read() {
   [ "$version" = v1 ] && [ "$home" = "$(cd "$state" && pwd -P)" ] && [ -z "$extra" ] || return 1
   fm_session_pid_valid "$FM_MAIN_LOOP" && fm_session_pid_valid "$FM_MAIN_LINE" || return 1
   [ -n "$FM_MAIN_GENERATION" ] && [ -n "$FM_MAIN_TOKEN" ] || return 1
+  fm_main_birth_valid "$FM_MAIN_BIRTH" && fm_main_birth_valid "$FM_MAIN_LINE_BIRTH" || return 1
   [ "$FM_MAIN_LINE" != "$FM_MAIN_LOOP" ] || [ "$FM_MAIN_BIRTH" = "$FM_MAIN_LINE_BIRTH" ] || return 1
   path=$(fm_main_record_path "$state" "$FM_MAIN_LOOP")
   [ -f "$path" ] && [ ! -L "$path" ] && [ ! -L "$state/.main-sessions" ] || return 1

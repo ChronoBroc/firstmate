@@ -343,6 +343,21 @@ def exercise():
             else:
                 check(rc == 0 and lock.read_text() == f"{b.pid}\n" and seen.startswith("lock: stale"),
                       "a reused loop pid on line 1 is reclaimable once the front-end departs")
+        # A malformed birth in the publication proves nothing about either
+        # registered process, so the lock naming the surviving front-end is
+        # neither reclaimed nor reported stale.
+        for loop_birth, line_birth in ((earlier(b_birth), "garbage"), ("garbage", a_birth)):
+            for damaged in (False, True):
+                reset()
+                register(other.pid, loop_birth, a.pid, line_birth)
+                if damaged:
+                    lock.write_text("garbage\n")
+                before = lock.read_text()
+                seen = run(b, status)[1]
+                rc, out = run(b, cmd)
+                check(rc == 1 and lock.read_text() == before and not seen.startswith("lock: stale"),
+                      f"a malformed {'front-end' if loop_birth != 'garbage' else 'loop'} birth does not"
+                      f" prove departure ({'damaged' if damaged else 'intact'} lock)")
         # A damaged line naming another process born with the front-end's
         # recorded birth is not the front-end.
         sleeper = subprocess.Popen(["sleep", "120"])
