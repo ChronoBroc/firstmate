@@ -278,4 +278,39 @@ SH
   pass "fm-turnend-guard: a refused caller ends read-only on every path and never touches the owner's or the parent's records; the owner keeps its ordinary writes"
 }
 
+# A malformed line 1 beside a surviving but unreadable owner registration is
+# refused as unverified. The Stop response is the JSON contract Claude parses,
+# so it must stay valid JSON whatever bytes the lock holds, and it names no
+# lock owner pid it could not validate.
+test_hook_claude_malformed_lock_refusal_stays_json() {
+  local claude dir home out status lock n=0
+  claude="$TMP_ROOT/refusal-harness/claude"
+  mkdir -p "${claude%/*}"
+  ln -sf /bin/bash "$claude"
+  for lock in '12"3' $'12\n"x' 'not-a-pid'; do
+    n=$((n + 1))
+    dir=$(make_primary_dir "$TMP_ROOT/malformed-$n")
+    home=$(cd "$dir" && pwd)
+    seed_owner_records "$dir"
+    printf '%s\n' "$lock" > "$dir/state/.lock"
+    printf 'garbled\n' > "$dir/state/.lock-owner"
+    rm -f "$dir/state/.lock-format"
+    status=0
+    # shellcheck disable=SC2016 # the fake harness expands FM_HOME inside its child shell.
+    out=$(printf '{"stop_hook_active":false,"session_id":"sess-refused"}' \
+      | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID CLAUDECODE=1 FM_HOME="$home" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 \
+        "$claude" -c 'bash "$FM_HOME/bin/fm-turnend-guard.sh" --claude; exit $?' 2>/dev/null) || status=$?
+    expect_code 0 "$status" "malformed lock $n: the refused Stop did not end read-only: $out"
+    # shellcheck disable=SC2016
+    printf '%s' "$out" | python3 -c '
+import json, sys
+msg = json.loads(sys.stdin.read())["systemMessage"]
+assert "OWNER CANNOT BE VERIFIED" in msg, msg
+assert "lock owner pid" not in msg, msg
+' || fail "malformed lock $n: the refused Stop response is not the read-only JSON diagnostic: $out"
+  done
+  pass "fm-turnend-guard: a malformed lock beside a surviving registration refuses with valid JSON and no unvalidated owner pid"
+}
+
 test_hook_claude_refused_caller_never_touches_owner_records
+test_hook_claude_malformed_lock_refusal_stays_json

@@ -255,6 +255,12 @@ FM_SESSION_LOCK_DECISION_REASON=
 # shellcheck disable=SC2034 # Output global, read by the sourcing guard caller.
 FM_SESSION_LOCK_FOREIGN_OWNER_PID=
 fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
+  _fm_session_lock_decide "$@"
+  fm_session_pid_valid "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" || FM_SESSION_LOCK_FOREIGN_OWNER_PID=
+  return 0
+}
+
+_fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
   local state=$1 lock_pid='' pids='' walked=0 loop
   FM_SESSION_LOCK_DECISION=none
   FM_SESSION_LOCK_DECISION_REASON=
