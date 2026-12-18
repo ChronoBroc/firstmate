@@ -1,0 +1,221 @@
+ok - session-lock e2e: a live twin of a session never takes its lock, beside an anchored, an id-only, an exited-anchor, or a reused-anchor sidecar, the anchor-only upgrade keeps the sidecar time, an unobservable birth refuses without changing records, and a dead holder is still reclaimed
+ok - session-lock e2e: a duplicate model loop under a shared front-end is refused while the original loop lives, and the surviving loop owns the lock through the surviving front-end while the original is still an unreaped zombie
+ok - session-lock e2e: an id-only sidecar beside a shared front-end refuses whichever loop claims first, and clears once that front-end stops
+ok atomic PID publication
+ok shared launcher without a listed loop acquires nothing
+ok duplicate first with absent anchor
+ok duplicate first with launcher anchor
+ok legacy read failure
+ok nudge resume
+ok nudge reload
+ok nudge fork
+ok refused claude-hook user-prompt-submit
+ok owner claude-hook user-prompt-submit
+ok refused claude-hook stop-failure
+ok owner claude-hook stop-failure
+ok refused claude-hook session-end
+ok owner claude-hook session-end
+ok refused claude-hook progress
+ok owner claude-hook progress
+ok refused opencode-plugin
+ok owner opencode-plugin
+ok refused pi-ext
+ok owner pi-ext
+ok refused pi-ext stream open
+ok owner pi-ext stream open
+ok refused pi-ext stream progress
+ok owner pi-ext stream progress
+ok refused pi-ext stream close
+ok owner pi-ext stream close
+ok refused omp-ext
+ok owner omp-ext
+ok disproved anchor owns nothing
+ok a malformed sidecar start 'proc-starttime=' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a malformed sidecar start 'proc-starttime=01' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a malformed sidecar start 'proc-starttime=1@a' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a malformed sidecar start 'garbage' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a malformed sidecar start 'Foo Bar 39 29:59:69 2024' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a malformed sidecar start 'Tue Jan  1 00:00:00 2024' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a malformed sidecar start 'Thu Feb 30 00:00:00 2024' does not release a live original: 'lock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok a well-formed matching sidecar start still identifies the original: 'lock: held by live harness pid 79943\n'
+ok a malformed leftover registration is replaced by one the owner reads back
+ok ambiguous legacy refusal
+ok operator-selected recovery
+ok durable process identity
+ok missing lock preserves owner
+ok clear
+ok registered lifecycle write after clear
+ok registered pid reused by a non-harness
+ok registered pid reused by a harness, live lock
+ok registered pid reused by a harness, live lock beside a startless sidecar
+ok registered pid reused by a harness, missing lock
+ok registered pid reused by a harness, missing lock beside a startless sidecar
+ok registered pid reused by a harness, damaged lock
+ok registered pid reused by a harness, damaged lock beside a startless sidecar
+ok a reused departed front-end pid does not block reclaim
+ok a reused loop pid on line 1 does not bypass the surviving front-end
+ok a reused loop pid on line 1 is reclaimable once the front-end departs
+ok a malformed live front-end birth 'garbage' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'garbage' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=123@a' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=123@a' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=0123@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=0123@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=123@0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=123@0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'proc-starttime=@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'win-ticks=' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'win-ticks=' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'win-ticks=0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'win-ticks=0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Foo Bar 39 29:59:69 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Foo Bar 39 29:59:69 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Mon Jan  1 24:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Mon Jan  1 24:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Thu Feb 30 00:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Thu Feb 30 00:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Tue Jan  1 00:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Tue Jan  1 00:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Mon Jan 01 00:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live front-end birth 'Mon Jan 01 00:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'garbage' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'garbage' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=123@a' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=123@a' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=0123@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=0123@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=123@0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=123@0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'proc-starttime=@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'win-ticks=' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'win-ticks=' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'win-ticks=0' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'win-ticks=0' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Foo Bar 39 29:59:69 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Foo Bar 39 29:59:69 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Mon Jan  1 24:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Mon Jan  1 24:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Thu Feb 30 00:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Thu Feb 30 00:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Tue Jan  1 00:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Tue Jan  1 00:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Mon Jan 01 00:00:00 2024' does not prove departure (intact lock): 'lock: unreadable\n'
+ok a malformed live loop birth 'Mon Jan 01 00:00:00 2024' does not prove departure (damaged lock): 'lock: unreadable\n'
+ok inspection of a line that turns damaged after probe 1 keeps the live loop: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 2 keeps the live loop: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 3 keeps the live loop: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 4 keeps the live loop: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 5 keeps the live loop: 'lock: held by live harness pid 79943\n'
+ok a line that turns damaged after probe 1 of acquisition does not bypass the live loop: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 2 of acquisition does not bypass the live loop: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 3 of acquisition does not bypass the live loop: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 4 of acquisition does not bypass the live loop: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 5 of acquisition does not bypass the live loop: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok inspection of a line that turns damaged after probe 1 keeps the surviving front-end: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 2 keeps the surviving front-end: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 3 keeps the surviving front-end: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 4 keeps the surviving front-end: 'lock: held by live harness pid 79943\n'
+ok inspection of a line that turns damaged after probe 5 keeps the surviving front-end: 'lock: held by live harness pid 79943\n'
+ok a line that turns damaged after probe 1 of acquisition does not bypass the surviving front-end: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 2 of acquisition does not bypass the surviving front-end: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 3 of acquisition does not bypass the surviving front-end: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 4 of acquisition does not bypass the surviving front-end: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok a line that turns damaged after probe 5 of acquisition does not bypass the surviving front-end: 'error: another live firstmate session holds the lock (pid 79943); operate read-only until resolved\n'
+ok identity status reports a fifo lock record as unreadable: 'identity: session lock unreadable, resolve it before recovery\nlock: unreadable\n'
+ok identity status reports a directory lock record as unreadable: 'identity: session lock unreadable, resolve it before recovery\nlock: unreadable\n'
+ok identity status reports a dangling lock record as unreadable: 'identity: session lock unreadable, resolve it before recovery\nlock: unreadable\n'
+ok identity status reports a pending lock record as unreadable: 'identity: publication interrupted or in progress\nlock: unreadable\n'
+ok identity status names the live anchor of a missing legacy lock: 'identity: legacy loop anchor\nlock: held by live harness pid 79943\n'
+ok identity status reports a startless anchor of a missing legacy lock as unverified: 'identity: legacy loop anchor unverified, resolve it before recovery\nlock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok identity status reports a malformed start anchor of a missing legacy lock as unverified: 'identity: legacy loop anchor unverified, resolve it before recovery\nlock: unknown (recorded model-loop anchor pid 79943 has not been shown to have exited, but its identity cannot be verified)\n'
+ok identity status reports a unreadable anchor of a missing legacy lock as unverified: 'identity: legacy loop anchor unverified, resolve it before recovery\nlock: unknown (pid ; the session sidecar beside the lock cannot be read, so whether its recorded holder is still running cannot be verified)\n'
+ok inspection names the registered loop, not a process sharing the front-end birth
+ok a surviving recorded front-end still blocks reclaim, intact lock
+ok a departed recorded front-end allows reclaim, intact lock: 'lock: stale (pid 79943 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, intact lock
+ok the surviving original holds and repairs a intact lock
+ok a surviving recorded front-end still blocks reclaim, missing lock
+ok a departed recorded front-end allows reclaim, missing lock: 'lock: stale (pid 79943 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, missing lock
+ok the surviving original holds and repairs a missing lock
+ok a surviving recorded front-end still blocks reclaim, damaged lock
+ok a departed recorded front-end allows reclaim, damaged lock: 'lock: stale (pid 79943 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, damaged lock
+ok the surviving original holds and repairs a damaged lock
+ok a surviving recorded front-end still blocks reclaim, zero lock
+ok a departed recorded front-end allows reclaim, zero lock: 'lock: stale (pid 79943 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, zero lock
+ok the surviving original holds and repairs a zero lock
+ok a surviving recorded front-end still blocks reclaim, double zero lock
+ok a departed recorded front-end allows reclaim, double zero lock: 'lock: stale (pid 79943 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, double zero lock
+ok the surviving original holds and repairs a double zero lock
+ok a surviving recorded front-end still blocks reclaim, dead loop lock
+ok a departed recorded front-end allows reclaim, dead loop lock: 'lock: stale (pid 29334 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, dead loop lock
+ok the surviving original holds and repairs a dead loop lock
+ok a surviving recorded front-end still blocks reclaim, dead lock
+ok a departed recorded front-end allows reclaim, dead lock: 'lock: stale (pid 30406 dead or not a harness)\n'
+ok a conflicting live sidecar anchor blocks reclaim, dead lock
+ok the surviving original holds and repairs a dead lock
+ok a duplicate nested under the live sidecar anchor cannot reclaim, both registered processes departed
+ok the live sidecar anchor itself takes over, both registered processes departed
+ok a duplicate nested under the live sidecar anchor cannot reclaim, a surviving shared front-end
+ok the live sidecar anchor itself takes over, a surviving shared front-end
+ok only .lock-owner beside a malformed lock refuses takeover and reads as unreadable
+ok only .lock-owner beside a zero lock refuses takeover and reads as unreadable
+ok only .lock-owner beside a missing lock refuses takeover and reads as unreadable
+ok only .lock-owner beside a dead lock refuses takeover and reads as unreadable
+ok only .lock-owner beside a intact lock refuses takeover and reads as unreadable
+ok only .lock-format beside a malformed lock refuses takeover and reads as unreadable
+ok only .lock-format beside a zero lock refuses takeover and reads as unreadable
+ok only .lock-format beside a missing lock refuses takeover and reads as unreadable
+ok only .lock-format beside a dead lock refuses takeover and reads as unreadable
+ok only .lock-format beside a intact lock refuses takeover and reads as unreadable
+ok failed publication restores the registration
+ok registered reuse beside a sidecar without a start
+ok inspection checks the registered incarnation
+ok missing lock repair moves the front-end lease
+ok damaged lock repair moves the front-end lease
+ok background loop under the registered front-end stays read-only
+ok registered foreground session still confirms
+ok nested duplicate under a legacy original owns nothing
+ok refused legacy launcher leaves its live recorded child owner
+ok nested duplicate cannot reclaim after the legacy front-end exits
+ok the surviving original reclaims after its front-end exits
+ok damaged legacy lock keeps its surviving anchor
+ok the surviving anchor repairs its damaged legacy lock
+ok damaged legacy lock without a surviving anchor is reclaimed
+ok missing legacy lock keeps its surviving anchor
+ok missing legacy lock without a surviving anchor is free
+ok missing legacy lock beside an id-only sidecar is reclaimed
+ok damaged legacy lock beside an id-only sidecar is reclaimed
+ok truncated walk is no direct engine
+ok a complete singleton direct engine still acquires
+ok acquisition decides on its one classified snapshot
+ok reparented background loop first seen with inherited pid stays a non-owner
+ok a foreground session still acquires after the inherited background loop is classified
+ok a failed first probe keeps the inherited background loop off a missing lock
+ok a damaged inherited background marker birth does not release the classified loop
+ok direct and shell-wrapped readers under the inherited background loop do not own its publication
+ok reparented background loop first seen with none pid stays a non-owner
+ok a foreground session still acquires after the none background loop is classified
+ok a failed first probe keeps the none background loop off a missing lock
+ok a damaged none background marker birth does not release the classified loop
+ok direct and shell-wrapped readers under the none background loop do not own its publication
+ok reparented background loop first seen with self pid stays a non-owner
+ok a foreground session still acquires after the self background loop is classified
+ok a failed first probe keeps the self background loop off a missing lock
+ok a damaged self background marker birth does not release the classified loop
+ok direct and shell-wrapped readers under the self background loop do not own its publication
+ok reparented background loop first seen with truncated pid stays a non-owner
+ok a foreground session still acquires after the truncated background loop is classified
+ok a failed first probe keeps the truncated background loop off a missing lock
+ok a damaged truncated background marker birth does not release the classified loop
+ok direct and shell-wrapped readers under the truncated background loop do not own its publication
+ok zombie front-end is not the published line
+ok surviving loop reanchors off a departed front-end
+ok unreaped original
+exit=0

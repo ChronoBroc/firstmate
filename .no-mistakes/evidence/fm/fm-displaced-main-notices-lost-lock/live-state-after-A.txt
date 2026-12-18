@@ -1,0 +1,21 @@
+== after A acquire
+-- .lock
+50534
+
+-- .lock-format
+v1
+
+-- .lock-owner
+v1	/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.t7cfGW/state	50534	Fri Dec 18 11:57:38 2026	60245.30984.16011	50534	Fri Dec 18 11:57:38 2026	60245.1998.16635
+
+-- .lock-session
+e20444a5-1a4a-4a55-90f4-de5799a1e41d
+anchor=50534
+anchor-start=Fri Dec 18 11:57:38 2026
+
+50534
+  PID  PPID STARTED                      COMMAND
+50534 50514 Fri Dec 18 05:57:38 2026     claude
+[observer after A exit] identity: registered loop 50534 (Fri Dec 18 11:57:38 2026) lock: stale (pid 50534 dead or not a harness) 
+[observer, .lock removed under live owner 68387] identity: registered loop 68387 (Fri Dec 18 12:01:03 2026) lock: held by live harness pid 68387 
+[after owner B repair] .lock=68387

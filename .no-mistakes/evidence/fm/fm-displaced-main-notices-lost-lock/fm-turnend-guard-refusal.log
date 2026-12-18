@@ -1,0 +1,3 @@
+ok - fm-turnend-guard: a refused caller ends read-only on every path and never touches the owner's or the parent's records; the owner keeps its ordinary writes
+ok - fm-turnend-guard: a malformed lock beside a surviving registration refuses with valid JSON and no unvalidated owner pid
+exit=0
