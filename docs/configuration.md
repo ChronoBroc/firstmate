@@ -157,7 +157,9 @@ Restore process visibility and state directory permissions before retrying an un
 On Windows the tagged loop requires PowerShell access to its process creation time.
 
 A Claude background session whose front-end acquired the lock before spawning its model loop is registered under that front-end.
-Its background loop cannot prove it owns the home, so it stays read-only: session start, lease claims, release, sweep and lease-guarded fleet actions refuse with a message to restart it as an ordinary foreground session.
+Its background loop cannot prove it owns the home and never becomes the owner: session start refuses with a message to restart it as an ordinary foreground session.
+The first time a loop is seen under the registered front-end, `state/.main-sessions/<pid>.background` records it, bound to the home and that loop's birth, so it stays a non-owner after the daemon exits, its ancestry changes or the publication is missing or interrupted.
+A later process that reuses the PID has a different birth and is not affected.
 `CLAUDE_PID` counts as loop evidence only when it names the innermost harness process, so a value inherited from the launcher proves nothing.
 
 A shared launcher alone cannot distinguish the original from a resumed duplicate.

@@ -106,7 +106,7 @@ A shared launcher in the ancestry cannot prove which child owns the home.
 A missing publication after migration, a conflicting live loop, an interrupted publication or unreadable evidence makes the Stop read-only.
 A positively identified zombie counts as exited even before its parent reaps it.
 
-For a legacy lock, a direct session process or a distinct recorded live loop in this session's ancestry can establish continuity.
+For a legacy lock, the same loop resolver identifies the caller, and only a direct session process on line 1 or a live recorded loop that is the caller itself can establish continuity.
 Outside the recorded front-end's ancestry, legacy continuity also requires the trusted Claude ID and a verified live front-end.
 [Session lock recovery](configuration.md#session-lock-recovery) covers the ambiguous case.
 The decision uses one sidecar snapshot for the anchor, ID and refusal.

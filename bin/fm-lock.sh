@@ -345,6 +345,7 @@ register_main() {
   for path in "$STATE"/.main-sessions/*; do
     [ -f "$path" ] && [ ! -L "$path" ] && [ "$path" != "$file" ] || continue
     pid=${path##*/}
+    pid=${pid%.background}
     pid=${pid/#win-/win:}
     fm_session_pid_valid "$pid" || continue
     fm_session_lock_pid_verdict "$pid"
@@ -502,6 +503,11 @@ if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
 fi
 fm_main_owner_read "$STATE" || :
 register_main || registration=
+if fm_main_background_marked "$STATE" "$me" "$birth"; then
+  FM_SESSION_LOCK_DECISION_REASON=background-loop
+  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
+  exit 1
+fi
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
   if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
     repair_registered_lock 'missing lock with another surviving owner'

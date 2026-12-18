@@ -97,7 +97,7 @@ SH
   cat > "$dir/spare.sh" <<'SH'
 #!/usr/bin/env bash
 # Session start of the background loop: its own pid, the inherited front-end
-# pid, and no pid, then a direct fleet action.
+# pid, and no pid.
 for start in self inherited none; do
   case "$start" in
     self) CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" ;;
@@ -106,8 +106,6 @@ for start in self inherited none; do
   esac > "$FM_HOME/state/start-$start.out" 2>&1
   printf '%s\n' "$?" > "$FM_HOME/state/start-$start.rc"
 done
-CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lease.sh" claim t1 > "$FM_HOME/state/start-lease.out" 2>&1
-printf '%s\n' "$?" > "$FM_HOME/state/start-lease.rc"
 printf '%s\n' "$$" > "$FM_HOME/state/spare-pid"
 n=1
 while [ ! -e "$FM_HOME/state/stop-spare" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -230,10 +228,10 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
     || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/frontend-sidecar")"
 
   # The front-end acquired first, so its background loop cannot prove it owns
-  # the home: every session start and the direct lease claim are refused with
-  # the foreground-restart diagnostic, and no record changes.
+  # the home: every session start is refused with the foreground-restart
+  # diagnostic, and no record changes.
   local start
-  for start in self inherited none lease; do
+  for start in self inherited none; do
     [ "$(tr -d '[:space:]' < "$dir/state/start-$start.rc")" != 0 ] \
       || fail "the background loop was granted $start: $(cat "$dir/state/start-$start.out")"
     grep -qF "restart it as an ordinary foreground session" "$dir/state/start-$start.out" \
@@ -241,12 +239,11 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   done
   [ "$(cat "$dir/state/.lock" "$dir/state/.lock-owner")" = "$(cat "$dir/state/frontend-records")" ] \
     || fail "a refused background start changed the lock or owner records"
-  [ ! -e "$dir/state/.lock-session" ] && [ ! -e "$dir/state/.lease-t1" ] \
-    || fail "a refused background loop wrote a sidecar or lease"
+  [ ! -e "$dir/state/.lock-session" ] || fail "a refused background loop wrote a sidecar"
 
   # Model a pre-upgrade home with its distinct, previously recorded loop for
   # the legacy continuity phases below.
-  rm -f "$dir/state/.lock-owner" "$dir/state/.lock-format"
+  rm -rf "$dir/state/.lock-owner" "$dir/state/.lock-format" "$dir/state/.main-sessions"
   printf 'S1\nanchor=%s\nanchor-start=%s\n' "$spare" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$spare")" > "$dir/state/.lock-session"
 
   # Phase 1: the healthy contiguous chain, the session's own id. Line 1 stays on

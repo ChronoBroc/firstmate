@@ -145,27 +145,12 @@ fm_lease_home_runs_host() {
   fm_supervision_host_enabled "${FM_CONFIG_OVERRIDE:-${FM_HOME:-$STATE/..}/config}"
 }
 
-fm_lease_not_background_loop() (
-  set +eu
-  # shellcheck source=/dev/null
-  command -v fm_session_lock_decide >/dev/null 2>&1 || . "$FM_LEASE_LIB_DIR/fm-session-lock-lib.sh"
-  fm_session_lock_decide "$STATE"
-  [ "$FM_SESSION_LOCK_DECISION_REASON" = background-loop ] || exit 0
-  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
-  exit 1
-)
-
 # fm_lease_actor: print the current actor after validating it. Returns 1 (with
-# stderr) for an unknown FM_SUPERVISION_ACTOR value, and for main inside a
-# background loop under the front-end registered as this home's owner, which
-# stays read-only (fm_session_lock_decide reason background-loop).
+# stderr) for an unknown FM_SUPERVISION_ACTOR value.
 fm_lease_actor() {
   local actor=${FM_SUPERVISION_ACTOR:-main}
   case "$actor" in
-    main)
-      [ ! -e "$STATE/.lock-owner" ] || fm_lease_not_background_loop || return 1
-      printf '%s\n' "$actor" ;;
-    branch) printf '%s\n' "$actor" ;;
+    main|branch) printf '%s\n' "$actor" ;;
     *)
       echo "error: unknown FM_SUPERVISION_ACTOR '$actor' (expected main or branch)" >&2
       return 1

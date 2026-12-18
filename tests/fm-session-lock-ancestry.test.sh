@@ -440,11 +440,14 @@ test_same_session_id_owns_a_recycled_background_chain() {
   fi
   foreign_owner "$fakebin" "$state" >/dev/null \
     || fail "with no session id the live owner was not reported as foreign"
-  # 5. The healthy chain owns by ancestry whatever the environment says.
+  # 5. The healthy chain owns through its recorded loop whatever the session
+  # id says, but a multi-process run with no CLAUDE_PID naming its loop is not
+  # told apart from a duplicate under the same front-end.
   FM_TEST_DAEMON_PRESENT=1 FM_TEST_SESSION_ID=S2 FM_TEST_CLAUDE_PID=710 owned "$fakebin" "$state" \
     || fail "ancestry membership lost to a different session id"
-  FM_TEST_DAEMON_PRESENT=1 owned "$fakebin" "$state" \
-    || fail "ancestry membership lost with no session id"
+  if FM_TEST_DAEMON_PRESENT=1 owned "$fakebin" "$state"; then
+    fail "a run with no loop pid owned a front-end lock by ancestry alone"
+  fi
   if FM_TEST_DAEMON_PRESENT=1 FM_TEST_SESSION_ID=S2 FM_TEST_CLAUDE_PID=710 foreign_owner "$fakebin" "$state" >/dev/null; then
     fail "an ancestor was reported as a foreign owner"
   fi
@@ -982,6 +985,8 @@ if [ "${FM_FIXTURE_ORPHAN_HERE:-0}" = 1 ]; then
 fi
 printf '%s\n' "$$" > "$FM_HOME/state/session-pid"
 printf '%s\n' "$$" > "$FM_HOME/state/.lock"
+# A Claude model loop publishes its own pid to its hooks.
+export CLAUDE_PID=$$
 "$FM_HOME/bin/fm-claude-stop-autoarm.sh" </dev/null > "$FM_HOME/state/hook.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/hook.rc"
 SH

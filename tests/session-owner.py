@@ -157,14 +157,12 @@ def exercise():
             rc, _ = run(b, call)
             check(rc == 1 and before == {p.name: p.read_bytes() for p in parent.iterdir()}, "refused " + event)
             assert run(a, call)[0] == 0
-        ps = home / "ps"
-        ps.write_text('#!/bin/bash\nif [[ -d "$FM_HOME/state/.lock.acquire" && "$*" == *"lstart="* && "$*" == *"$CLAUDE_PID"* ]]; then\n'
-                      '  mkdir "$FM_HOME/stamp" 2>/dev/null || exit 1\nfi\nexec "$REAL_PS" "$@"\n')
-        ps.chmod(0o755)
-        fake = "old-start"
-        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={fake}\n")
-        rc, out = run(a, 'REAL_PS=$(command -v ps) PATH="$FM_HOME:$PATH" FM_PROC_ROOT_OVERRIDE=/nonexistent ' + cmd)
-        check(rc == 0 and fake not in side.read_text() and (home / "stamp").exists(), "disproved birth never republished")
+        # A recorded anchor whose start is disproved no longer identifies the
+        # loop under the shared front-end, so nothing is published.
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start=old-start\n")
+        sidecar = side.read_bytes()
+        rc, out = run(a, cmd)
+        check(rc == 1 and side.read_bytes() == sidecar and not owner.exists(), "disproved anchor owns nothing")
         reset()
         lock.write_text(f"{front}\n")
         side.write_text("S1\n")
@@ -253,13 +251,73 @@ def exercise():
         attempts = [run(p, cmd) for p in (b, a)]
         attempts.append(run(a, f"CLAUDE_PID={front} " + cmd))
         attempts.append(run(a, "env -u CLAUDE_PID " + cmd))
-        attempts.append(run(a, '"$B/fm-lease.sh" claim t1 2>&1'))
-        attempts.append(run(a, '"$B/fm-lease.sh" sweep 2>&1'))
         check(acquired.returncode == 0 and all(rc != 0 and restart in out for rc, out in attempts)
-              and (lock.read_bytes(), owner.read_bytes()) == records and not side.exists()
-              and not (state / ".lease-t1").exists(), "background loop under the registered front-end stays read-only")
+              and (lock.read_bytes(), owner.read_bytes()) == records and not side.exists(),
+              "background loop under the registered front-end stays read-only")
         again = subprocess.run([bin_dir / "fm-lock.sh"], env=env, capture_output=True, text=True)
         check(again.returncode == 0 and lock.read_text() == f"{front}\n", "registered foreground session still confirms")
+
+        # A legacy original loop on a shared front-end, and a second loop
+        # started beneath it: with its own pid or the inherited original pid
+        # the nested loop is not the recorded loop and owns nothing.
+        reset()
+        lock.write_text(f"{front}\n")
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+        sidecar = side.read_bytes()
+        nested = '"$FM_HOME/claude" --norc --noprofile -c \'{}; exit $?\''
+        self_rc, _ = run(a, nested.format('CLAUDE_PID=$$ "$B/fm-lock.sh"'))
+        inherited_rc, _ = run(a, nested.format('"$B/fm-lock.sh"'))
+        nested_owned, _ = run(a, nested.format('CLAUDE_PID=$$; . "$B/fm-session-lock-lib.sh"; '
+                                               'fm_session_lock_owned_by_self "$FM_HOME/state"'))
+        original_owned, _ = run(a, 'bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_owned_by_self "$FM_HOME/state"\'')
+        check([self_rc, inherited_rc, nested_owned, original_owned] == [1, 1, 1, 0]
+              and lock.read_text() == f"{front}\n" and side.read_bytes() == sidecar and not owner.exists(),
+              "nested duplicate under a legacy original owns nothing")
+
+        # A background loop keeps its classification after its registered
+        # front-end exits, with the publication left as that front-end wrote it.
+        reset()
+        launcher = loop()
+        try:
+            check(run(launcher, cmd)[0] == 0, "foreground loop registers")
+            fifo = home / "cin"
+            if fifo.exists():
+                fifo.unlink()
+            os.mkfifo(fifo)
+            _, out = run(launcher, '"$FM_HOME/claude" --norc --noprofile < "$FM_HOME/cin" > /dev/null 2>&1 & echo "pid=$!"')
+            spare = int(out.split("pid=")[1].split()[0])
+            with open(fifo, "w") as feed:
+                def detached(command):
+                    done = home / "c.rc"
+                    if done.exists():
+                        done.unlink()
+                    feed.write(f'{command} > "$FM_HOME/c.out" 2>&1; echo $? > "$FM_HOME/c.tmp"; mv "$FM_HOME/c.tmp" "$FM_HOME/c.rc"\n')
+                    feed.flush()
+                    for _ in range(1200):
+                        if done.exists():
+                            return int(done.read_text()), (home / "c.out").read_text()
+                        time.sleep(0.05)
+                    raise RuntimeError("detached loop did not answer")
+                detached("export CLAUDE_PID=$$")
+                first = detached(cmd)
+                records = (lock.read_bytes(), owner.read_bytes())
+                launcher.stdin.close()
+                launcher.wait()
+                ppid = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(spare)], text=True).strip()
+                later = detached(cmd)
+                owned_later = detached('bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_owned_by_self "$FM_HOME/state"\'')[0]
+                unchanged = (lock.read_bytes(), owner.read_bytes()) == records
+                fresh = run(b, cmd)[0]
+                again = detached(cmd)
+            check(first[0] == 1 and restart in first[1] and ppid != str(launcher.pid) and later[0] == 1
+                  and restart in later[1] and owned_later == 1 and unchanged,
+                  "reparented background loop stays a non-owner with the publication intact")
+            check(fresh == 0 and lock.read_text() == f"{b.pid}\n" and again[0] == 1,
+                  "a foreground session still acquires after the background loop is classified")
+        finally:
+            if launcher.poll() is None:
+                launcher.stdin.close()
+                launcher.wait()
 
         reset()
         gone = subprocess.Popen(["true"])
