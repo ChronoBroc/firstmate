@@ -57,10 +57,21 @@ def register(loop_pid, stamp, line, line_stamp):
     (state / ".lock").write_text(f"{line}\n")
 
 
-def loop():
-    p = subprocess.Popen([home / "claude", "--norc", "--noprofile"],
+def make_home(path):
+    (path / "state").mkdir()
+    (path / "AGENTS.md").touch()
+    (path / ".fm-secondmate-home").write_text("child\n")
+    (path / "bin").symlink_to(bin_dir)
+    (path / "claude").symlink_to("/bin/bash")
+    return dict(HOME=str(path), FM_HOME=str(path), FM_ROOT_OVERRIDE=str(path), B=str(bin_dir),
+                FM_GATE_REFUSE_BYPASS="0", PATH=os.environ["PATH"])
+
+
+def loop(e=None):
+    e = e or env
+    p = subprocess.Popen([Path(e["FM_HOME"]) / "claude", "--norc", "--noprofile"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, env=env)
+                         stderr=subprocess.STDOUT, text=True, env=e)
     run(p, "export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=S1")
     return p
 
@@ -106,6 +117,62 @@ def grant(pid):
     finally:
         os.close(slave)
         os.close(master)
+
+
+def first_sight(variant):
+    # Each first attempt runs in its own home: the spare's first session start
+    # presents its own pid, the launcher pid it inherited, or no pid.
+    h = Path(tempfile.mkdtemp(dir=home.parent))
+    e = make_home(h)
+    st = h / "state"
+    cmd = '"$B/fm-lock.sh"'
+    restart = "restart it as an ordinary foreground session"
+    owned = 'bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_owned_by_self "$FM_HOME/state"\''
+    first_cmd = {"self": "CLAUDE_PID=$$ " + cmd, "inherited": cmd, "none": "env -u CLAUDE_PID " + cmd}[variant]
+    launcher = loop(e)
+    try:
+        assert run(launcher, cmd)[0] == 0
+        fifo = h / "cin"
+        os.mkfifo(fifo)
+        _, out = run(launcher, '"$FM_HOME/claude" --norc --noprofile < "$FM_HOME/cin" > /dev/null 2>&1 & echo "pid=$!"')
+        spare = int(out.split("pid=")[1].split()[0])
+        with open(fifo, "w") as feed:
+            def detached(command):
+                done = h / "c.rc"
+                if done.exists():
+                    done.unlink()
+                feed.write(f'{command} > "$FM_HOME/c.out" 2>&1; echo $? > "$FM_HOME/c.tmp"; mv "$FM_HOME/c.tmp" "$FM_HOME/c.rc"\n')
+                feed.flush()
+                for _ in range(1200):
+                    if done.exists():
+                        return int(done.read_text()), (h / "c.out").read_text()
+                    time.sleep(0.05)
+                raise RuntimeError("detached loop did not answer")
+            first = detached(first_cmd)
+            records = ((st / ".lock").read_bytes(), (st / ".lock-owner").read_bytes())
+            launcher.stdin.close()
+            launcher.wait()
+            ppid = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(spare)], text=True).strip()
+            later = detached("CLAUDE_PID=$$ " + cmd)
+            owned_later = detached("CLAUDE_PID=$$ " + owned)[0]
+            unchanged = ((st / ".lock").read_bytes(), (st / ".lock-owner").read_bytes()) == records
+            fresh_loop = loop(e)
+            try:
+                fresh = run(fresh_loop, cmd)[0]
+                fresh_owner = (st / ".lock").read_text() == f"{fresh_loop.pid}\n"
+            finally:
+                fresh_loop.stdin.close()
+                fresh_loop.wait()
+            again = detached("CLAUDE_PID=$$ " + cmd)
+        check(first[0] == 1 and restart in first[1] and ppid != str(launcher.pid) and later[0] == 1
+              and restart in later[1] and owned_later == 1 and unchanged,
+              f"reparented background loop first seen with {variant} pid stays a non-owner")
+        check(fresh == 0 and fresh_owner and again[0] == 1,
+              f"a foreground session still acquires after the {variant} background loop is classified")
+    finally:
+        if launcher.poll() is None:
+            launcher.stdin.close()
+            launcher.wait()
 
 
 def exercise():
@@ -248,9 +315,8 @@ def exercise():
         acquired = subprocess.run([bin_dir / "fm-lock.sh"], env=env, capture_output=True, text=True)
         records = (lock.read_bytes(), owner.read_bytes())
         restart = "restart it as an ordinary foreground session"
-        attempts = [run(p, cmd) for p in (b, a)]
-        attempts.append(run(a, f"CLAUDE_PID={front} " + cmd))
-        attempts.append(run(a, "env -u CLAUDE_PID " + cmd))
+        attempts = [run(a, f"CLAUDE_PID={front} " + cmd), run(b, "env -u CLAUDE_PID " + cmd)]
+        attempts += [run(p, cmd) for p in (b, a)]
         check(acquired.returncode == 0 and all(rc != 0 and restart in out for rc, out in attempts)
               and (lock.read_bytes(), owner.read_bytes()) == records and not side.exists(),
               "background loop under the registered front-end stays read-only")
@@ -274,50 +340,21 @@ def exercise():
               and lock.read_text() == f"{front}\n" and side.read_bytes() == sidecar and not owner.exists(),
               "nested duplicate under a legacy original owns nothing")
 
-        # A background loop keeps its classification after its registered
-        # front-end exits, with the publication left as that front-end wrote it.
+        for variant in ("inherited", "none", "self"):
+            first_sight(variant)
+
+        # A front-end that exited unreaped is no longer the published line.
         reset()
-        launcher = loop()
-        try:
-            check(run(launcher, cmd)[0] == 0, "foreground loop registers")
-            fifo = home / "cin"
-            if fifo.exists():
-                fifo.unlink()
-            os.mkfifo(fifo)
-            _, out = run(launcher, '"$FM_HOME/claude" --norc --noprofile < "$FM_HOME/cin" > /dev/null 2>&1 & echo "pid=$!"')
-            spare = int(out.split("pid=")[1].split()[0])
-            with open(fifo, "w") as feed:
-                def detached(command):
-                    done = home / "c.rc"
-                    if done.exists():
-                        done.unlink()
-                    feed.write(f'{command} > "$FM_HOME/c.out" 2>&1; echo $? > "$FM_HOME/c.tmp"; mv "$FM_HOME/c.tmp" "$FM_HOME/c.rc"\n')
-                    feed.flush()
-                    for _ in range(1200):
-                        if done.exists():
-                            return int(done.read_text()), (home / "c.out").read_text()
-                        time.sleep(0.05)
-                    raise RuntimeError("detached loop did not answer")
-                detached("export CLAUDE_PID=$$")
-                first = detached(cmd)
-                records = (lock.read_bytes(), owner.read_bytes())
-                launcher.stdin.close()
-                launcher.wait()
-                ppid = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(spare)], text=True).strip()
-                later = detached(cmd)
-                owned_later = detached('bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_owned_by_self "$FM_HOME/state"\'')[0]
-                unchanged = (lock.read_bytes(), owner.read_bytes()) == records
-                fresh = run(b, cmd)[0]
-                again = detached(cmd)
-            check(first[0] == 1 and restart in first[1] and ppid != str(launcher.pid) and later[0] == 1
-                  and restart in later[1] and owned_later == 1 and unchanged,
-                  "reparented background loop stays a non-owner with the publication intact")
-            check(fresh == 0 and lock.read_text() == f"{b.pid}\n" and again[0] == 1,
-                  "a foreground session still acquires after the background loop is classified")
-        finally:
-            if launcher.poll() is None:
-                launcher.stdin.close()
-                launcher.wait()
+        z = loop()
+        register(a.pid, a_birth, z.pid, birth(z.pid))
+        z.stdin.close()
+        assert os.read(z.stdout.fileno(), 1) == b""
+        zombie = "Z" in subprocess.check_output(["ps", "-p", str(z.pid), "-o", "stat="], text=True)
+        held = run(b, '"$B/fm-lock.sh" status')[1]
+        rc, out = run(a, cmd)
+        check(zombie and held == f"lock: held by live harness pid {a.pid}\n"
+              and rc == 0 and lock.read_text() == f"{a.pid}\n", "zombie front-end is not the published line")
+        z.wait()
 
         reset()
         gone = subprocess.Popen(["true"])
@@ -339,15 +376,10 @@ def exercise():
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=sys.argv[1]) as tmp:
-        home = Path(tmp)
+        home = Path(tmp) / "main"
+        home.mkdir()
         state = home / "state"
-        state.mkdir()
-        (home / "AGENTS.md").touch()
-        (home / ".fm-secondmate-home").write_text("child\n")
-        (home / "bin").symlink_to(bin_dir)
-        (home / "claude").symlink_to("/bin/bash")
-        env = dict(HOME=tmp, FM_HOME=tmp, FM_ROOT_OVERRIDE=tmp, B=str(bin_dir),
-                   FM_GATE_REFUSE_BYPASS="0", PATH=os.environ["PATH"])
+        env = make_home(home)
         front = os.getpid()
         exercise()
         if failures:

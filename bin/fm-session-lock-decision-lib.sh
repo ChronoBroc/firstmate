@@ -213,42 +213,62 @@ fm_main_departed() {  # <pid> <registered-birth>
   _fm_main_birth_differs "$birth" "$2"
 }
 
-# A loop seen running under the front-end registered as this home's owner is
-# a background loop. Its classification is kept beside the registrations as
-# <pid>.background, bound to the home and that loop's birth, so it stays a
-# non-owner after its ancestry or the publication changes. A later process
-# reusing the pid has another birth and is not affected.
+# A loop seen running under a process registered in this home is a background
+# loop. Its classification is kept beside the registrations as <pid>.background,
+# bound to the home and that loop's birth, so it stays a non-owner after its
+# ancestry or the publication changes. A later process reusing the pid has
+# another birth and is not affected.
 fm_main_background_marked() {  # <state> <pid> [<birth>]
-  local path line birth=${3:-} home expected
+  local path version home pid mark extra birth=${3:-}
   path="$(fm_main_record_path "$1" "$2").background"
   [ -f "$path" ] && [ ! -L "$path" ] || return 1
-  IFS= read -r line < "$path" || return 0
+  IFS=$'\t' read -r version home pid mark extra < "$path" || return 0
+  [ "$version" = v1 ] && [ "$pid" = "$2" ] && [ -z "$extra" ] || return 0
+  [ "$home" = "$(cd "$1" && pwd -P)" ] || return 1
   [ -n "$birth" ] || birth=$(fm_main_birth "$2" 2>/dev/null) || return 0
-  home=$(cd "$1" && pwd -P) || return 0
-  printf -v expected 'v1\t%s\t%s\t%s' "$home" "$2" "$birth"
-  [ "$line" = "$expected" ]
-}
-
-_fm_main_any_background() {  # <state>
-  local path
-  for path in "$1"/.main-sessions/*.background; do
-    [ -e "$path" ] && return 0
-  done
-  return 1
+  ! _fm_main_birth_differs "$birth" "$mark"
 }
 
 fm_main_mark_background() {  # <state> <pid>
   local path birth home tmp
-  fm_main_background_marked "$1" "$2" && return 0
-  [ -d "$1/.main-sessions" ] && [ ! -L "$1/.main-sessions" ] || return 0
-  birth=$(fm_main_birth "$2" 2>/dev/null) || return 0
-  home=$(cd "$1" && pwd -P) || return 0
+  [ -d "$1/.main-sessions" ] && [ ! -L "$1/.main-sessions" ] || return 1
+  birth=$(fm_main_birth "$2" 2>/dev/null) || return 1
+  home=$(cd "$1" && pwd -P) || return 1
   path="$(fm_main_record_path "$1" "$2").background"
-  tmp=$(mktemp "$1/.main-sessions/.background.XXXXXX" 2>/dev/null) || return 0
+  tmp=$(mktemp "$1/.main-sessions/.background.XXXXXX" 2>/dev/null) || return 1
   if printf 'v1\t%s\t%s\t%s\n' "$home" "$2" "$birth" > "$tmp" && mv -f "$tmp" "$path"; then
     return 0
   fi
   rm -f "$tmp"
+  return 1
+}
+
+# Classify the innermost process of ancestry run $2 before anything resolves
+# or publishes ownership: 0 when it is a recorded background loop, 2 when it
+# is one but its classification could not be recorded, 1 otherwise. A
+# registration counts unless the listed process's birth positively differs.
+fm_main_background_seen() {  # <state> <pids>
+  local state=$1 inner=${2%%$'\n'*} pid path version home rpid rbirth rest observed
+  [ -d "$state/.main-sessions" ] && [ -n "$inner" ] || return 1
+  fm_main_background_marked "$state" "$inner" && return 0
+  [ "$2" != "$inner" ] || return 1
+  while IFS= read -r pid; do
+    path=$(fm_main_record_path "$state" "$pid")
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    IFS=$'\t' read -r version home rpid rbirth rest < "$path" || continue
+    [ "$version" = v1 ] && [ "$rpid" = "$pid" ] && [ -n "$rest" ] && [ "$home" = "$(cd "$state" && pwd -P)" ] || continue
+    observed=$(fm_main_birth "$pid" 2>/dev/null) || observed=
+    ! _fm_main_birth_differs "$observed" "$rbirth" || continue
+    fm_main_mark_background "$state" "$inner" || return 2
+    return 0
+  done <<< "${2#*$'\n'}"
+  return 1
+}
+
+# True while pid $1 is still the published front-end incarnation.
+_fm_main_line_current() {  # <pid>
+  fm_session_lock_pid_verdict "$1"
+  [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ] && [ "$(fm_main_birth "$1" 2>/dev/null)" = "$FM_MAIN_LINE_BIRTH" ]
 }
 
 # A loop may survive a change of front-end or session id. Only the exact
@@ -302,7 +322,6 @@ fm_main_decide() {
   if [ "$caller" != "$FM_MAIN_LOOP" ]; then
     if fm_harness_pid_listed "$FM_MAIN_LOOP" "$pids"; then
       FM_SESSION_LOCK_DECISION_REASON=background-loop
-      [ -z "$caller" ] || fm_main_mark_background "$state" "$caller"
     elif [ -n "$caller" ]; then
       FM_SESSION_LOCK_DECISION=foreign
     fi
@@ -315,7 +334,7 @@ fm_main_decide() {
     fi
     return 0
   fi
-  if [ "$line" != "$caller" ] && [ "$(fm_main_birth "$line" 2>/dev/null)" != "$FM_MAIN_LINE_BIRTH" ]; then
+  if [ "$line" != "$caller" ] && ! _fm_main_line_current "$line"; then
     [ "${FM_LOCK_CONFIRMING:-}" = "$state" ] && fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH" || return 0
     front=departed
   fi
@@ -355,11 +374,24 @@ FM_SESSION_LOCK_DECISION_REASON=
 # shellcheck disable=SC2034 # Output global, read by the sourcing guard caller.
 FM_SESSION_LOCK_FOREIGN_OWNER_PID=
 fm_session_lock_decide() {  # <state>
-  local state=$1 lock_pid pids loop
+  local state=$1 lock_pid='' pids walked=0 loop
   FM_SESSION_LOCK_DECISION=none
   FM_SESSION_LOCK_DECISION_REASON=
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=
   FM_SESSION_LOCK_SNAPSHOT_ID=
+  [ ! -f "$state/.lock" ] || { IFS= read -r lock_pid < "$state/.lock"; } 2>/dev/null || :
+  if ! { [ "$lock_pid" = "$PPID" ] && [ "${CLAUDE_PID:-$PPID}" = "$PPID" ] && [ "${FM_LOCK_CONFIRMING:-}" != "$state" ]; }; then
+    walked=2
+    if pids=$(fm_harness_ancestry_pids); then
+      walked=1
+      if fm_main_background_seen "$state" "$pids" || [ "$?" = 2 ]; then
+        FM_SESSION_LOCK_DECISION=unknown
+        FM_SESSION_LOCK_DECISION_REASON=background-loop
+        FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+        return 0
+      fi
+    fi
+  fi
   if [ -e "$state/.lock-pending" ] || [ -L "$state/.lock-pending" ]; then
     FM_SESSION_LOCK_DECISION=unknown
     FM_SESSION_LOCK_DECISION_REASON=owner-unverified
@@ -390,7 +422,10 @@ fm_session_lock_decide() {  # <state>
     fm_main_decide "$state" "$lock_pid" "$PPID"
     return 0
   fi
-  if ! pids=$(fm_harness_ancestry_pids); then
+  if [ "$walked" = 0 ]; then
+    pids=$(fm_harness_ancestry_pids) && walked=1
+  fi
+  if [ "$walked" != 1 ]; then
     case "$FM_SESSION_LOCK_ANCHOR_STATE" in
       alive|unknown)
         FM_SESSION_LOCK_DECISION=unknown
@@ -405,14 +440,6 @@ fm_session_lock_decide() {  # <state>
         fi
         ;;
     esac
-    return 0
-  fi
-  loop=
-  if _fm_main_any_background "$state" && loop=$(fm_session_loop_in "$pids") &&
-    fm_main_background_marked "$state" "$loop"; then
-    FM_SESSION_LOCK_DECISION=unknown
-    FM_SESSION_LOCK_DECISION_REASON=background-loop
-    FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
     return 0
   fi
   case "$FM_SESSION_LOCK_ANCHOR_STATE" in
@@ -438,7 +465,7 @@ fm_session_lock_decide() {  # <state>
     fm_main_decide "$state" "$lock_pid" "$pids"
     return 0
   fi
-  [ -n "$loop" ] || loop=$(fm_session_loop_in "$pids") || loop=
+  loop=$(fm_session_loop_in "$pids") || loop=
   if fm_harness_pid_listed "$lock_pid" "$pids"; then
     if [ "$lock_pid" = "$loop" ] ||
       { [ -n "$loop" ] && [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$loop" ]; }; then
@@ -502,7 +529,7 @@ fm_session_lock_foreign_owner_live() {  # <state>
 fm_session_lock_decision_reason_text() {
   case "$FM_SESSION_LOCK_DECISION_REASON" in
     owner-unverified) printf '%s\n' "the durable session owner cannot be verified, rerun bin/fm-session-start.sh to reacquire" ;;
-    background-loop) printf '%s\n' "this session was seen running under the front-end registered as this home's owner without being that registered loop, so it cannot prove it owns this home; restart it as an ordinary foreground session" ;;
+    background-loop) printf '%s\n' "this session was seen running under another session registered in this home, so it cannot prove it owns this home; restart it as an ordinary foreground session" ;;
     legacy-front) printf '%s\n' "the lock was recorded before model-loop anchors existed under a front-end this session shares, so the original model loop cannot be told from a duplicate" ;;
     sidecar-unreadable) printf '%s\n' "the session sidecar beside the lock cannot be read" ;;
     ancestry-unresolved) printf '%s\n' "this session's harness ancestry cannot be read" ;;
@@ -574,7 +601,7 @@ _fm_session_lock_inspect_registered() {  # <line-pid>
   fi
   FM_LOCK_INSPECT_STATE=held
   FM_LOCK_INSPECT_LIVE_HARNESS=true
-  if [ "$1" != "$FM_MAIN_LOOP" ] && [ "$(fm_main_birth "$1" 2>/dev/null)" != "$FM_MAIN_LINE_BIRTH" ]; then
+  if [ "$1" != "$FM_MAIN_LOOP" ] && ! _fm_main_line_current "$1"; then
     FM_LOCK_INSPECT_PID=$FM_MAIN_LOOP
   fi
 }

@@ -476,6 +476,16 @@ case "${1:-}" in
   '') ;;
   *) echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP]' >&2; exit 2 ;;
 esac
+if pids=$(fm_harness_ancestry_pids 2>/dev/null); then
+  background=0
+  fm_main_background_seen "$STATE" "$pids" || background=$?
+  if [ "$background" != 1 ]; then
+    FM_SESSION_LOCK_DECISION_REASON='background-loop'
+    [ "$background" = 0 ] || echo "error: cannot record this session as a background loop in $STATE/.main-sessions" >&2
+    echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
+    exit 1
+  fi
+fi
 me=$(fm_session_lock_anchor_pid) || {
   if fm_win_boundary_applies; then
     echo "error: cannot identify this harness session on Windows: it publishes no session pid this build recognizes (see FM_WIN_HARNESS_PID_VARS in bin/fm-session-lock-lib.sh; CLAUDE_PID is taken only together with CLAUDE_CODE_SESSION_ID); operate read-only until resolved" >&2
@@ -503,11 +513,6 @@ if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
 fi
 fm_main_owner_read "$STATE" || :
 register_main || registration=
-if fm_main_background_marked "$STATE" "$me" "$birth"; then
-  FM_SESSION_LOCK_DECISION_REASON=background-loop
-  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
-  exit 1
-fi
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
   if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
     repair_registered_lock 'missing lock with another surviving owner'

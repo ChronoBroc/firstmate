@@ -96,9 +96,9 @@ exit 0
 SH
   cat > "$dir/spare.sh" <<'SH'
 #!/usr/bin/env bash
-# Session start of the background loop: its own pid, the inherited front-end
-# pid, and no pid.
-for start in self inherited none; do
+# Session start of the background loop: first with the inherited front-end
+# pid, then no pid, then its own pid.
+for start in inherited none self; do
   case "$start" in
     self) CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" ;;
     inherited) CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" ;;

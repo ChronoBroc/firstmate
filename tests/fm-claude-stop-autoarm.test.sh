@@ -398,21 +398,19 @@ test_stale_lock_recovery_preserves_afk_and_need_gates() {
   pass "auto-arm: stale-owner recovery leaves the AFK and supervision-need gates unchanged"
 }
 
-test_resolves_outermost_claude_pid_in_nested_bgspare_chain() {
+test_nested_claude_chain_without_proven_loop_is_inert() {
   local dir out status inner_pid lock_pid
   dir=$(make_primary_dir "$TMP_ROOT/nested-chain")
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" actionable
-  # A genuine multi-level contiguous claude-named ancestry: the hook fires
-  # inside an inner fake-claude process (its recorded pid is distinct from its
-  # own parent, a second, outer fake-claude process holding the session lock -
-  # the bg-spare shape). Only the outer pid may own the lock; a
-  # first-match-wins walk would resolve to the inner pid instead and leave the
-  # hook inert. The inner process records its own pid before running the hook
-  # so bash cannot tail-exec-collapse it into the outer pid, which would
-  # collapse the two-hop chain this test depends on down to one hop.
+  # A genuine two-hop contiguous claude-named ancestry: the hook fires inside
+  # an inner fake-claude process below an outer one that holds the legacy
+  # lock, and no CLAUDE_PID names the inner loop. Nothing tells the inner loop
+  # from a duplicate started below the original, so it must not arm. The inner
+  # process records its own pid before running the hook so bash cannot
+  # tail-exec-collapse the two hops into one.
   out=$(printf '%s\n' '{"session_id":"nested"}' \
-    | FM_HOME="$dir" "$FAKE_CLAUDE" -c '
+    | env -u CLAUDE_PID FM_HOME="$dir" "$FAKE_CLAUDE" -c '
         printf "%s\n" "$$" > "$FM_HOME/state/.lock"
         "$FAKE_CLAUDE" -c "
           printf \"%s\n\" \"\$\$\" > \"\$FM_HOME/state/inner-pid\"
@@ -423,10 +421,28 @@ test_resolves_outermost_claude_pid_in_nested_bgspare_chain() {
   lock_pid=$(cat "$dir/state/.lock" 2>/dev/null || true)
   [ -n "$inner_pid" ] && [ "$inner_pid" != "$lock_pid" ] \
     || fail "test setup did not produce a genuine two-hop claude chain: inner=$inner_pid lock=$lock_pid"
-  expect_code 2 "$status" "a nested contiguous claude ancestry must resolve to the outer lock-owning pid and arm"
-  [ -e "$dir/state/arm-ran" ] || fail "hook did not resolve past the inner claude-named process to the outer lock owner"
-  [ "$(epoch_outcome "$dir")" = rewake ] || fail "nested-chain arm must record outcome=rewake"
-  pass "auto-arm: resolves the outermost pid of a nested contiguous claude ancestry (bg-spare chain)"
+  expect_code 0 "$status" "an ambiguous nested claude chain must leave the hook inert"
+  [ ! -e "$dir/state/arm-ran" ] || fail "hook armed for a nested loop that cannot prove it is the lock owner"
+  [ ! -e "$dir/state/.claude-autoarm-epoch" ] || fail "hook wrote a ledger for a nested loop that cannot prove it is the lock owner"
+
+  dir=$(make_primary_dir "$TMP_ROOT/nested-chain-owner")
+  : > "$dir/state/task.meta"
+  write_arm_fixture "$dir" actionable
+  # Positive control: the inner loop names itself as the innermost CLAUDE_PID
+  # and is the lock holder, so it is the proven owner and arms.
+  out=$(printf '%s\n' '{"session_id":"nested-owner"}' \
+    | env -u CLAUDE_PID FM_HOME="$dir" "$FAKE_CLAUDE" -c '
+        "$FAKE_CLAUDE" -c "
+          export CLAUDE_PID=\$\$
+          printf \"%s\n\" \"\$\$\" > \"\$FM_HOME/state/.lock\"
+          \"\$FM_HOME/bin/fm-claude-stop-autoarm.sh\"
+        "
+        exit $?
+      ' 2>&1); status=$?
+  expect_code 2 "$status" "a nested loop proven by its innermost CLAUDE_PID that holds the lock must arm"
+  [ -e "$dir/state/arm-ran" ] || fail "hook did not arm for the proven nested lock owner"
+  [ "$(epoch_outcome "$dir")" = rewake ] || fail "proven nested owner must record outcome=rewake"
+  pass "auto-arm: an ambiguous nested claude chain stays inert; a proven nested owner arms"
 }
 
 test_inert_when_fleet_idle() {
@@ -1938,7 +1954,7 @@ test_superseded_owner_goes_silent_and_never_double_translates() {
   FM_HOME="$dir" "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$FM_HOME/state/.lock"
     fire() { printf "%s\n" "{\"session_id\":\"s\",\"stop_hook_active\":false}" | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" > "$FM_HOME/state/$1.out" 2>&1; echo $? > "$FM_HOME/state/$1.rc"; }
-    fire a &
+    bash -c "$(declare -f fire); fire a" &
     a_pid=$!
     i=0
     while ! grep -q "outcome=arming" "$FM_HOME/state/.claude-autoarm-epoch" 2>/dev/null || [ ! -e "$FM_HOME/state/arm-ran" ]; do
@@ -1991,7 +2007,7 @@ test_open_claim_from_an_earlier_session_is_superseded() {
   FM_HOME="$dir" "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$FM_HOME/state/.lock"
     fire() { printf "%s\n" "{\"session_id\":\"$2\",\"stop_hook_active\":false}" | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" > "$FM_HOME/state/$1.out" 2>&1; echo $? > "$FM_HOME/state/$1.rc"; }
-    fire a sess-before-fork &
+    bash -c "$(declare -f fire); fire a sess-before-fork" &
     a_pid=$!
     i=0
     while ! grep -q "outcome=arming" "$FM_HOME/state/.claude-autoarm-epoch" 2>/dev/null || [ ! -e "$FM_HOME/state/arm-ran" ]; do
@@ -2400,7 +2416,7 @@ test_reclaims_stale_session_lock_before_arming
 test_inert_when_lock_held_by_other_harness
 test_inert_when_afk
 test_stale_lock_recovery_preserves_afk_and_need_gates
-test_resolves_outermost_claude_pid_in_nested_bgspare_chain
+test_nested_claude_chain_without_proven_loop_is_inert
 test_inert_when_fleet_idle
 test_actionable_close_rewakes_with_reason
 test_actionable_close_with_live_successor_rewakes_once

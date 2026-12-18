@@ -158,7 +158,8 @@ On Windows the tagged loop requires PowerShell access to its process creation ti
 
 A Claude background session whose front-end acquired the lock before spawning its model loop is registered under that front-end.
 Its background loop cannot prove it owns the home and never becomes the owner: session start refuses with a message to restart it as an ordinary foreground session.
-The first time a loop is seen under the registered front-end, `state/.main-sessions/<pid>.background` records it, bound to the home and that loop's birth, so it stays a non-owner after the daemon exits, its ancestry changes or the publication is missing or interrupted.
+The first time the innermost harness process of any session, hook or session start is seen under a process registered in that home, before its own loop is resolved and before any publication, repair or reclaim check, `state/.main-sessions/<pid>.background` records it, bound to the home and that process's birth, so it stays a non-owner after the daemon exits, its ancestry changes or the publication is missing or interrupted, whatever `CLAUDE_PID` it presents.
+A marker whose birth cannot be compared with the current one keeps applying, and a marker that cannot be written refuses session start with an error naming `state/.main-sessions`.
 A later process that reuses the PID has a different birth and is not affected.
 `CLAUDE_PID` counts as loop evidence only when it names the innermost harness process, so a value inherited from the launcher proves nothing.
 
