@@ -158,7 +158,17 @@ A request already submitted to a remote service may finish after lock loss. Chec
 Worker task context and the supervision branch retain their own rules.
 Watcher scans, its secondmate recovery, idle stop and reconcile delivery, and daemon drains carry their service process and target home. The grant holds only while that process is bash running this installation's own `bin/fm-watch.sh` or `bin/fm-supervise-daemon.sh` by absolute path.
 A command started by an admitted main session refuses, rather than counting as a standalone shell, once it loses that session's ancestry.
-Lifecycle control and teardown recheck ownership before each delivery or destructive step that follows a wait, and remote secondmate relaunch checks it before transport and before republishing the route.
+Each command checks ownership when it starts and again after waiting for a task lease command lock.
+It also rechecks at these checkpoints:
+- Lifecycle control rechecks before each interrupt or exit key, the typed exit command, a REST or T3 Code interrupt, and the relaunch handoff to spawn.
+- Steering rechecks before each key and composer clear, each remote key or steer transport including its retry, the inbox write and the start of a terminal submission.
+- Teardown rechecks after its secondmate registry and handoff lock waits, before child cleanup, the endpoint close stage, process termination, backlog publication, the Orca close, the scrub and return of the copy, each return retry and the final endpoint close. It also rechecks after the orphan job sweep.
+- Remote secondmate relaunch checks before transport and again before it republishes the route.
+
+Ownership lost while an action is already in progress is caught only at the next checkpoint, so some steps can still run:
+- An in-progress spawn makes no further check before launch delivery, metadata publication or the backlog commit.
+- A teardown can still run the steps between two checkpoints after a wait, such as endpoint verification, branch removal and wiring cleanup.
+- A terminal submission that has started can still type its text or retry Enter after reading the composer.
 Deferred startup work and a steer's detached relaunch of a stopped worker carry the registered loop's identity and recheck it before acting.
 A secondmate acts against its own home's lock.
 Standalone operator shells remain available when a complete process walk finds no harness.
