@@ -3,6 +3,7 @@ import os
 import pathlib
 import pty
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -128,8 +129,15 @@ def first_sight(variant):
     cmd = '"$B/fm-lock.sh"'
     restart = "restart it as an ordinary foreground session"
     owned = 'bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_owned_by_self "$FM_HOME/state"\''
-    first_cmd = {"self": "CLAUDE_PID=$$ " + cmd, "inherited": cmd, "none": "env -u CLAUDE_PID " + cmd}[variant]
     launcher = loop(e)
+    # The truncated first sight cannot read the registered launcher above it.
+    (h / "pshim").mkdir()
+    (h / "pshim" / "ps").write_text('#!/bin/bash\nif [[ " $* " == *" comm= "* ]] && [ "${@: -1}" = "$FAIL_PID" ]; then\n'
+                                    '  exit 1\nfi\nexec "$REAL_PS" "$@"\n')
+    (h / "pshim" / "ps").chmod(0o755)
+    first_cmd = {"self": "CLAUDE_PID=$$ " + cmd, "inherited": cmd, "none": "env -u CLAUDE_PID " + cmd,
+                 "truncated": f'REAL_PS=$(command -v ps) PATH="$FM_HOME/pshim:$PATH" FAIL_PID={launcher.pid} '
+                              "CLAUDE_PID=$$ " + cmd}[variant]
     try:
         assert run(launcher, cmd)[0] == 0
         fifo = h / "cin"
@@ -155,6 +163,7 @@ def first_sight(variant):
             ppid = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(spare)], text=True).strip()
             later = detached("CLAUDE_PID=$$ " + cmd)
             owned_later = detached("CLAUDE_PID=$$ " + owned)[0]
+            wrapped_later = detached("CLAUDE_PID=$$ bash -c " + shlex.quote(owned + "; exit $?"))[0]
             unchanged = ((st / ".lock").read_bytes(), (st / ".lock-owner").read_bytes()) == records
             fresh_loop = loop(e)
             try:
@@ -180,14 +189,23 @@ def first_sight(variant):
             (st / ".main-sessions" / str(spare)).write_text(reg + "\n")
             (st / ".lock-owner").write_text(f"{reg}\t{spare}\t{birth(spare)}\tgen\n")
             (st / ".lock").write_text(f"{spare}\n")
+            (st / ".lock-session").write_text(f"S1\nanchor={spare}\nanchor-start={start(spare)}\n")
+            wrapper = "CLAUDE_PID=$$ bash -c " + shlex.quote(owned + "; exit $?")
             direct = detached("CLAUDE_PID=$$ " + owned)[0]
+            wrapped = detached(wrapper)[0]
+            marker = st / ".main-sessions" / f"{spare}.background"
+            marked = marker.exists()
+            if marked:
+                marker.unlink()
+            unmarked = detached(wrapper)[0]
         check(first[0] == 1 and restart in first[1] and ppid != str(launcher.pid) and later[0] == 1
-              and restart in later[1] and owned_later == 1 and unchanged,
+              and restart in later[1] and owned_later == 1 and wrapped_later == 1 and unchanged,
               f"reparented background loop first seen with {variant} pid stays a non-owner")
         check(fresh == 0 and fresh_owner and again[0] == 1,
               f"a foreground session still acquires after the {variant} background loop is classified")
         check(retry[0] == 1 and retry_held, f"a failed first probe keeps the {variant} background loop off a missing lock")
-        check(direct == 1, f"a direct child of the {variant} background loop does not own its publication")
+        check(direct == 1 and wrapped == 1 and marked and unmarked == 0,
+              f"direct and shell-wrapped readers under the {variant} background loop do not own its publication")
     finally:
         if launcher.poll() is None:
             launcher.stdin.close()
@@ -403,6 +421,14 @@ def exercise():
         side.write_text(f"S1\nanchor={gone.pid}\nanchor-start={start(a.pid)}\n")
         check(run(b, live)[0] == 1 and run(b, '"$B/fm-lock.sh" status')[1] == "lock: free\n",
               "missing legacy lock without a surviving anchor is free")
+        # A legacy sidecar that records only the session id names no anchor.
+        for name, text in (("missing", None), ("damaged", "garbage\n")):
+            reset()
+            if text is not None:
+                lock.write_text(text)
+            side.write_text("S1\n")
+            rc, out = run(b, cmd)
+            check(rc == 0 and lock.read_text() == f"{b.pid}\n", f"{name} legacy lock beside an id-only sidecar is reclaimed")
 
         # ps fails for chosen processes: every read of a process whose
         # arguments contain FAIL_ARGS, or with FAIL_AFTER_FIRST every read
@@ -435,7 +461,7 @@ def exercise():
         check(rc == 1 and lock.read_text() == f"{gone.pid}\n" and f"pid {a.pid}" in out,
               "acquisition decides on its one classified snapshot")
 
-        for variant in ("inherited", "none", "self"):
+        for variant in ("inherited", "none", "self", "truncated"):
             first_sight(variant)
 
         # A front-end that exited unreaped is no longer the published line.

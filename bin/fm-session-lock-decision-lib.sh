@@ -46,7 +46,7 @@ _fm_session_lock_anchor_in() {  # <sidecar-text>
 
 # Print the anchor start time on line 3 of sidecar text $1, or return 1.
 # bin/fm-lock.sh writes it as the third line `anchor-start=<start>`
-# (fm_pid_start_time of the anchor) whenever that start time is readable; a
+# (fm_process_start of the anchor) whenever that start time is readable; a
 # sidecar without it, as for a tagged Windows anchor, records none.
 _fm_session_lock_anchor_start_in() {  # <sidecar-text>
   local line
@@ -115,7 +115,7 @@ fm_session_lock_anchor_state() {  # <state>
     # shellcheck source=/dev/null
     . "$FM_SESSION_LOCK_LIB_DIR/fm-wake-lib.sh"
   fi
-  current=$(fm_pid_start_time "$anchor" 2>/dev/null) && [ -n "$current" ] || return 0
+  current=$(fm_process_start "$anchor") || return 0
   # shellcheck disable=SC2034 # Used by fm-lock.sh during publication.
   FM_SESSION_LOCK_OBSERVED_START=$current
   case "$current:$recorded" in
@@ -142,9 +142,8 @@ fm_session_lock_same_session() {  # <state> [<ancestry-pids>]
 
 # Resolve a verified loop independently of the mutable conversation id.
 fm_session_lock_anchor_pid() {
-  local pids
-  pids=$(fm_harness_ancestry_pids) || return 1
-  fm_session_loop_in "$pids"
+  fm_harness_ancestry_snapshot || return 1
+  fm_session_loop_in "$FM_ANCESTRY_PIDS"
 }
 
 # Incarnation records are tab-delimited. The owner suffix binds the published
@@ -164,12 +163,23 @@ fm_main_birth() {
     # shellcheck source=/dev/null
     . "$FM_SESSION_LOCK_LIB_DIR/fm-wake-lib.sh"
   fi
-  stamp=$(fm_pid_start_time "$pid") && [ -n "$stamp" ] || return 1
+  stamp=$(fm_process_start "$pid") || return 1
   case "$stamp" in
     proc-starttime=*)
       IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
       stamp="$stamp@$boot" ;;
   esac
+  printf '%s\n' "$stamp"
+}
+
+fm_process_start() {
+  local stamp
+  if stamp=$(fm_pid_start_time "$1" 2>/dev/null) && [ -n "$stamp" ]; then
+    printf '%s\n' "$stamp"
+    return 0
+  fi
+  [ "$(uname -s 2>/dev/null)" = Darwin ] && _fm_ps_exec_denied && command -v python3 >/dev/null 2>&1 || return 1
+  stamp=$(LC_ALL=C python3 "$FM_SESSION_LOCK_LIB_DIR/fm-procinfo.py" --lstart "$1" 2>/dev/null) && [ -n "$stamp" ] || return 1
   printf '%s\n' "$stamp"
 }
 
@@ -247,12 +257,17 @@ fm_main_mark_background() {  # <state> <pid>
 # or publishes ownership: 0 when it is a recorded background loop, 2 when it
 # is one but its classification could not be recorded, 3 when a walk that
 # stopped early leaves it unclassified, 1 otherwise. A registration counts
-# unless the listed process's birth positively differs.
+# unless the listed process's birth positively differs; the parent such a walk
+# stopped at counts too.
 fm_main_background_seen() {  # <state> <pids>
-  local state=$1 inner=${2%%$'\n'*} pid path version home rpid rbirth rest observed
+  local state=$1 inner=${2%%$'\n'*} list='' pid path version home rpid rbirth rest observed
   [ -d "$state/.main-sessions" ] && [ -n "$inner" ] || return 1
   fm_main_background_marked "$state" "$inner" && return 0
-  [ "$2" = "$inner" ] || while IFS= read -r pid; do
+  [ "$2" = "$inner" ] || list=${2#*$'\n'}
+  if [ "$2" = "$FM_ANCESTRY_PIDS" ] && [ -n "$FM_ANCESTRY_UNREAD" ]; then
+    list=${list:+$list$'\n'}$FM_ANCESTRY_UNREAD
+  fi
+  [ -z "$list" ] || while IFS= read -r pid; do
     path=$(fm_main_record_path "$state" "$pid")
     [ -f "$path" ] && [ ! -L "$path" ] || continue
     IFS=$'\t' read -r version home rpid rbirth rest < "$path" || continue
@@ -261,7 +276,7 @@ fm_main_background_seen() {  # <state> <pids>
     ! _fm_main_birth_differs "$observed" "$rbirth" || continue
     fm_main_mark_background "$state" "$inner" || return 2
     return 0
-  done <<< "${2#*$'\n'}"
+  done <<< "$list"
   fm_harness_ancestry_complete "$2" || return 3
   return 1
 }
@@ -376,7 +391,7 @@ FM_SESSION_LOCK_DECISION_REASON=
 # shellcheck disable=SC2034 # Output global, read by the sourcing guard caller.
 FM_SESSION_LOCK_FOREIGN_OWNER_PID=
 fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
-  local state=$1 lock_pid='' pids walked=0 loop rc
+  local state=$1 lock_pid='' pids='' walked=0 loop
   FM_SESSION_LOCK_DECISION=none
   FM_SESSION_LOCK_DECISION_REASON=
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=
@@ -391,11 +406,9 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
     fi
   else
     walked=2
-    pids=$(fm_harness_ancestry_pids) && walked=1 || pids=
+    fm_harness_ancestry_snapshot && walked=1 pids=$FM_ANCESTRY_PIDS
   fi
-  rc=1
-  [ "$walked" != 1 ] || { fm_main_background_seen "$state" "$pids" || rc=$?; }
-  ! _fm_session_lock_refuse_unclassified "$lock_pid" "$rc" || return 0
+  [ "$walked" != 1 ] || ! _fm_session_lock_classified_refusal "$state" "$pids" "$lock_pid" || return 0
   if [ -e "$state/.lock-pending" ] || [ -L "$state/.lock-pending" ]; then
     FM_SESSION_LOCK_DECISION=unknown
     FM_SESSION_LOCK_DECISION_REASON=owner-unverified
@@ -434,10 +447,8 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
   fi
   if [ "$walked" = 0 ]; then
     walked=2
-    pids=$(fm_harness_ancestry_pids) && walked=1
-    rc=1
-    [ "$walked" != 1 ] || { fm_main_background_seen "$state" "$pids" || rc=$?; }
-    ! _fm_session_lock_refuse_unclassified "$lock_pid" "$rc" || return 0
+    fm_harness_ancestry_snapshot && walked=1 pids=$FM_ANCESTRY_PIDS
+    [ "$walked" != 1 ] || ! _fm_session_lock_classified_refusal "$state" "$pids" "$lock_pid" || return 0
   fi
   if [ "$walked" != 1 ]; then
     if [ -e "$state/.lock-owner" ] || [ -e "$state/.lock-format" ]; then
@@ -521,6 +532,14 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
   return 0
 }
 
+# Classify ancestry run $2 in home $1 and refuse as its result requires;
+# false when the caller is not refused by it.
+_fm_session_lock_classified_refusal() {  # <state> <pids> <lock-pid>
+  local rc=0
+  fm_main_background_seen "$1" "$2" || rc=$?
+  _fm_session_lock_refuse_unclassified "$3" "$rc"
+}
+
 # Turn a background classification result (fm_main_background_seen) into
 # the refusal it requires; false when the caller is not refused by it.
 _fm_session_lock_refuse_unclassified() {  # <lock-pid> <classification>
@@ -552,8 +571,8 @@ _fm_session_lock_hold_for_anchor() {  # <caller-loop>
 
 # True when fm_session_lock_decide finds this process's session owns state dir
 # $1's lock.
-fm_session_lock_owned_by_self() {  # <state>
-  fm_session_lock_decide "$1"
+fm_session_lock_owned_by_self() {  # <state> [<ancestry-snapshot>]
+  fm_session_lock_decide "$1" "${2:-}"
   [ "$FM_SESSION_LOCK_DECISION" = own ]
 }
 
@@ -697,8 +716,7 @@ fm_session_lock_inspect() {  # <state>
       fi
       # One verdict for every identity form. A tagged Windows pid is resolved by
       # this same call through the Windows table, so the match below is the single
-      # place "live verified harness" is decided; deciding it a second time ahead
-      # of this one is what let a holder read as held there and unknown here.
+      # place "live verified harness" is decided.
       fm_session_lock_pid_verdict "$pid"
       case "$FM_SESSION_LOCK_PID_VERDICT" in
         dead)

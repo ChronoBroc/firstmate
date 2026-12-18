@@ -170,7 +170,7 @@ trap 'exit 1' HUP INT TERM
 # `anchor=<pid>` records the CLAUDE_PID the trusted id was verified against in
 # this same ancestry walk, tagged when the
 # walk lists it tagged (_fm_session_lock_anchor_in), and a third line
-# `anchor-start=<start>` its process start time (fm_pid_start_time) when that is
+# `anchor-start=<start>` its process start time (fm_process_start) when that is
 # readable (_fm_session_lock_anchor_start_in); when it is not, a start
 # time already recorded beside this same anchor is kept, across a re-key too.
 # An existing sidecar is read once, and a failed read fails the publication and
@@ -202,7 +202,7 @@ publish_lock_session() {
       start=$FM_SESSION_LOCK_OBSERVED_START
     elif [ "$anchor" = "$me" ] && [ -n "${birth:-}" ] && [ "${birth#win-ticks=}" = "$birth" ]; then
       start=${birth%%@*}
-    elif ! { start=$(fm_pid_start_time "$anchor" 2>/dev/null) && [ -n "$start" ]; }; then
+    elif ! start=$(fm_process_start "$anchor"); then
       start=
       if [ "$(_fm_session_lock_anchor_in "$existing")" = "$anchor" ]; then
         start=$(_fm_session_lock_anchor_start_in "$existing") || start=
@@ -464,6 +464,26 @@ repair_registered_lock() {  # <refusal>
   REANCHOR=$FM_MAIN_LINE
 }
 
+# Decide the recorded line ($old, empty when missing) against this snapshot.
+decide_prior_owner() {
+  FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE" "$pids"
+  case "$FM_SESSION_LOCK_DECISION" in
+    own) confirm_own_lock ;;
+    unknown|foreign) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
+    none)
+      if [ "$FM_SESSION_LOCK_DECISION_REASON" = departed-loop ]; then
+        begin_publication "$old"
+        publish_lock_session_or_die
+        commit_lock_session
+        echo "lock acquired: harness pid $old"
+        exit 0
+      fi
+      if [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && fm_session_lock_pid_blocks_reclaim "$old"; then
+        refuse_live_owner "$old"
+      fi ;;
+  esac
+}
+
 case "${1:-}" in
   recover) issue_grant "$@"; exit 0 ;;
   identify)
@@ -485,7 +505,8 @@ no_engine() {
   fi
   exit 1
 }
-pids=$(fm_harness_ancestry_pids) || no_engine ''
+fm_harness_ancestry_snapshot || no_engine ''
+pids=$FM_ANCESTRY_PIDS
 background=0
 fm_main_background_seen "$STATE" "$pids" || background=$?
 if [ "$background" = 3 ]; then
@@ -502,7 +523,7 @@ me=$(fm_session_loop_in "$pids") || no_engine "$pids"
 if [ "$CLAIM_LOCK_HELD" -ne 1 ]; then
   if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
     sweep_pid=$(sed -n 's/^pid=//p' "$STATE/.startup-network.status" 2>/dev/null | tail -1)
-    if [ -n "${FM_LOCK_HELD_PID:-}" ] && [ "$FM_LOCK_HELD_PID" = "$sweep_pid" ] && ! fm_session_lock_owned_by_self "$STATE"; then
+    if [ -n "${FM_LOCK_HELD_PID:-}" ] && [ "$FM_LOCK_HELD_PID" = "$sweep_pid" ] && ! fm_session_lock_owned_by_self "$STATE" "$pids"; then
       echo "error: the prior session's bounded startup sweep is finishing; operate read-only until it releases the fleet lock" >&2
       exit 1
     fi
@@ -516,15 +537,14 @@ if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
 fi
 fm_main_owner_read "$STATE" || :
 register_main || registration=
+old=
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
   if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
     repair_registered_lock 'missing lock with another surviving owner'
-  elif [ -e "$LOCK_SESSION" ]; then
-    fm_session_lock_anchor_state "$STATE"
-    [ "$FM_SESSION_LOCK_ANCHOR_STATE" = gone ] || [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$me" ] || owner_error 'missing lock with surviving sidecar'
+  else
+    decide_prior_owner
   fi
-fi
-if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+else
   if [ ! -f "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: session lock is not a regular file; operate read-only until resolved" >&2
     exit 1
@@ -536,25 +556,8 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   if ! fm_session_pid_valid "$old" && [ -e "$STATE/.lock-format" ]; then
     repair_registered_lock 'damaged lock with surviving owner'
   fi
-  if [ -n "$registration" ] && take_grant; then
-    :
-  else
-    FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE" "$pids"
-    case "$FM_SESSION_LOCK_DECISION" in
-      own) confirm_own_lock ;;
-      unknown|foreign) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
-      none)
-        if [ "$FM_SESSION_LOCK_DECISION_REASON" = departed-loop ]; then
-          begin_publication "$old"
-          publish_lock_session_or_die
-          commit_lock_session
-          echo "lock acquired: harness pid $old"
-          exit 0
-        fi
-        if [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && fm_session_lock_pid_blocks_reclaim "$old"; then
-          refuse_live_owner "$old"
-        fi ;;
-    esac
+  if [ -z "$registration" ] || ! take_grant; then
+    decide_prior_owner
   fi
 fi
 # Publish the sidecar, PID and owner under the pending marker.

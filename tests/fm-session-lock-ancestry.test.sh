@@ -469,13 +469,18 @@ test_same_session_id_owns_a_recycled_background_chain() {
   fi
   # 7. A walk that stops because a parent cannot be read is incomplete, while
   # one that reaches a non-harness parent is complete.
-  lib_eval "$fakebin" 'fm_harness_ancestry_complete "$(fm_harness_ancestry_pids)"' \
+  lib_eval "$fakebin" 'fm_harness_ancestry_snapshot && fm_harness_ancestry_complete "$FM_ANCESTRY_PIDS"' \
     || fail "a walk that reached the non-harness top of the recycled chain was reported incomplete"
   got=$(FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_pids') \
     || fail "the walk failed outright instead of stopping at the unreadable pty-host"
   [ "$got" = 710 ] || fail "a walk stopped at an unreadable parent printed '$got', expected the spare 710 alone"
-  if FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_complete 710'; then
+  if FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_snapshot && fm_harness_ancestry_complete 710'; then
     fail "a walk that stopped at an unreadable Claude parent was reported complete"
+  fi
+  got=$(FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_snapshot; printf "%s|%s" "$FM_ANCESTRY_COMPLETE" "$FM_ANCESTRY_UNREAD"')
+  [ "$got" = '0|720' ] || fail "a walk stopped at an unreadable parent reported '$got', expected incomplete at 720"
+  if lib_eval "$fakebin" 'fm_harness_ancestry_complete "$(fm_harness_ancestry_pids)"'; then
+    fail "a run from another walk was reported complete without this shell's snapshot"
   fi
   unset FM_PROC_ROOT_OVERRIDE
   pass "session-lock: a trusted same-session id keeps owning a recycled background chain, and nothing weaker does"

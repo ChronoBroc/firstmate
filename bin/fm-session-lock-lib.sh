@@ -574,16 +574,31 @@ fm_proc_info() {  # <pid>
 # claude), with no non-harness process between them. Which pid in that run is the
 # session cannot be read off the ancestry at all, so the whole contiguous run is
 # reported and the callers below decide what they need from it.
-fm_harness_ancestry_pids() {
-  local pid=$$ extending=0 printed=0
+#
+# fm_harness_ancestry_snapshot runs that walk in the current shell and keeps
+# what it proved: FM_ANCESTRY_PIDS is the run, FM_ANCESTRY_COMPLETE is 1 only
+# when the walk itself reached the end of the run, and FM_ANCESTRY_UNREAD is
+# the parent pid a Claude run stopped at because it could not be read.
+FM_ANCESTRY_PIDS=
+FM_ANCESTRY_COMPLETE=0
+FM_ANCESTRY_UNREAD=
+fm_harness_ancestry_snapshot() {
+  local pid=$$ extending=0
+  FM_ANCESTRY_PIDS='' FM_ANCESTRY_COMPLETE=0 FM_ANCESTRY_UNREAD=''
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-    fm_proc_info "$pid" || break
+    if ! fm_proc_info "$pid"; then
+      [ "$extending" -eq 0 ] || FM_ANCESTRY_UNREAD=$pid
+      break
+    fi
     if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
-      printf '%s\n' "$pid"
-      printed=1
-      [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || break
+      FM_ANCESTRY_PIDS=${FM_ANCESTRY_PIDS:+$FM_ANCESTRY_PIDS$'\n'}$pid
+      if [ "$FM_HARNESS_IS_CLAUDE" -ne 1 ]; then
+        FM_ANCESTRY_COMPLETE=1
+        break
+      fi
       extending=1
     elif [ "$extending" -eq 1 ]; then
+      FM_ANCESTRY_COMPLETE=1
       break
     fi
     pid=$FM_PROC_PPID
@@ -592,17 +607,26 @@ fm_harness_ancestry_pids() {
     # very process this walk exists to find. A host's real pid 1 (init, systemd,
     # launchd) is not harness-shaped, so fm_harness_process_matches rejects it.
     case "$pid" in '' | *[!0-9]*) break ;; esac
-    [ "$pid" -ge 1 ] || break
+    if [ "$pid" -lt 1 ]; then
+      [ "$extending" -eq 0 ] || FM_ANCESTRY_COMPLETE=1
+      break
+    fi
   done
   # A harness living in the same process table is always preferred, so an
   # ordinary POSIX ancestry keeps resolving to plain pids and nothing about the
   # existing platforms changes. The Windows bridge is consulted only after that
   # walk finds nothing, which on Cygwin is what the severed parent link
   # guarantees it will do.
-  if [ "$printed" -eq 0 ] && fm_win_boundary_applies; then
-    fm_win_harness_ancestry_pids && return 0
+  if [ -z "$FM_ANCESTRY_PIDS" ] && fm_win_boundary_applies; then
+    FM_ANCESTRY_PIDS=$(fm_win_harness_ancestry_pids) && FM_ANCESTRY_COMPLETE=1 && return 0
+    FM_ANCESTRY_PIDS=
   fi
-  [ "$printed" -eq 1 ]
+  [ -n "$FM_ANCESTRY_PIDS" ]
+}
+
+fm_harness_ancestry_pids() {
+  fm_harness_ancestry_snapshot || return 1
+  printf '%s\n' "$FM_ANCESTRY_PIDS"
 }
 
 # Print the outermost pid of this session's contiguous harness run for callers
@@ -616,23 +640,11 @@ fm_harness_ancestry_pid() {
   _fm_harness_outermost_pid "$pids"
 }
 
-# True when ancestry list $1, as fm_harness_ancestry_pids printed it, ended
-# because the walk reached the end of the session's contiguous run rather than
-# because a read failed: its outermost pid is not a Claude harness, is a tagged
-# Windows pid, or has a readable parent that is not a Claude harness or no
-# parent at all.
+# True when ancestry list $1 is the run this shell's last
+# fm_harness_ancestry_snapshot walked to its end. A list from any other walk,
+# including one taken in a command substitution, proves nothing here.
 fm_harness_ancestry_complete() {  # <ancestry-pids>
-  local outermost ppid
-  outermost=$(_fm_harness_outermost_pid "$1") || return 1
-  case "$outermost" in "$FM_WIN_PID_PREFIX"*) return 0 ;; esac
-  fm_proc_info "$outermost" || return 1
-  fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1
-  [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || return 0
-  ppid=$FM_PROC_PPID
-  [ -n "$ppid" ] || return 1
-  [ "$ppid" != 0 ] || return 0
-  fm_proc_info "$ppid" || return 1
-  ! { fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]; }
+  [ "$FM_ANCESTRY_COMPLETE" = 1 ] && [ -n "$1" ] && [ "$1" = "$FM_ANCESTRY_PIDS" ]
 }
 
 # Print the last (outermost) pid of ancestry list $1, or return 1 when empty.

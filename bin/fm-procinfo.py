@@ -26,15 +26,21 @@ pid, no verification, no output - exit 1.
 
 Usage: fm-procinfo.py <pid>
        fm-procinfo.py --argv <pid>
+       fm-procinfo.py --lstart <pid>
 
 --argv prints the pid's argv itself, each element NUL-terminated, so a
 caller keeps the argument boundaries that the joined args line loses.
+
+--lstart prints the pid's start time exactly as `LC_ALL=C TZ=UTC0 ps -o
+lstart=` does, from the same kinfo_proc start timeval ps formats, so a
+birth stamp read here compares equal to one read through ps.
 """
 import ctypes
 import ctypes.util
 import os
 import struct
 import sys
+import time
 
 CTL_KERN = 1
 KERN_PROC = 14        # CTL_KERN, KERN_PROC, KERN_PROC_PID: one kinfo_proc
@@ -48,6 +54,7 @@ KERN_PROCARGS2 = 49   # CTL_KERN, KERN_PROCARGS2, pid: exec path + argv + env
 # reporting a guess.
 P_PID_OFF = 40
 E_PPID_OFF = 560
+P_STARTTIME_OFF = 0
 
 
 def _libc():
@@ -114,6 +121,30 @@ def ppid_of(pid, offsets_verified):
     return struct.unpack_from("<i", buf, E_PPID_OFF)[0]
 
 
+def starttime_of(pid, offsets_verified):
+    """Return the pid's start time in whole seconds, or None.
+
+    The start-time offset is proved on this process first: its own start
+    must fall between a few minutes ago and now, or the layout is not
+    the one assumed and nothing is reported.
+    """
+    if offsets_verified is None:
+        return None
+    own = struct.unpack_from("<q", offsets_verified, P_STARTTIME_OFF)[0]
+    now = time.time()
+    if not now - 300 <= own <= now + 1:
+        return None
+    buf = _sysctl((CTL_KERN, KERN_PROC, KERN_PROC_PID, pid))
+    if buf is None or len(buf) < E_PPID_OFF + 4:
+        return None
+    if struct.unpack_from("<i", buf, P_PID_OFF)[0] != pid:
+        return None
+    started = struct.unpack_from("<q", buf, P_STARTTIME_OFF)[0]
+    if started <= 0:
+        return None
+    return started
+
+
 def _procargs(pid):
     """Return this pid's full argv via KERN_PROCARGS2, or None.
 
@@ -167,6 +198,12 @@ def main():
         if not argv or not argv[0]:
             return 1
         sys.stdout.buffer.write(b"".join(raw + b"\0" for raw in argv))
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--lstart" and sys.argv[2].isdigit():
+        started = starttime_of(int(sys.argv[2]), _self_kinfo())
+        if started is None:
+            return 1
+        sys.stdout.write(time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(started)) + "\n")
         return 0
     if len(sys.argv) != 2 or not sys.argv[1].isdigit():
         print("usage: fm-procinfo.py <pid>", file=sys.stderr)

@@ -631,6 +631,44 @@ CHILD
   pass "e2e blocked ps: the real platform provider identified a real harness tree, identity included"
 }
 
+test_e2e_acquisition_with_blocked_ps() {
+  # A real foreground engine acquires, confirms, and keeps confirming while
+  # ps comes and goes: the birth it registers without ps is the same stamp
+  # ps reports for it.
+  command -v python3 >/dev/null 2>&1 || { pass "e2e blocked-ps acquisition: no python3, skipped"; return; }
+  local dir fakebin shimdir named denied
+  dir="$TMP_ROOT/e2e-acquisition"
+  fakebin=$(fm_fakebin "$dir"); make_denied_ps "$fakebin"
+  shimdir="$dir/shim"; mkdir -p "$shimdir" "$dir/state" "$dir/bin"
+  printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$(command -v python3)" > "$shimdir/python3"
+  chmod +x "$shimdir/python3"
+  denied="$fakebin:$shimdir:${FM_TEST_BASE_PATH:-$PATH}"
+  named="$dir/bin/claude"
+  ln -s /bin/bash "$named"
+  env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID FM_STATE_OVERRIDE="$dir/state" \
+    "$named" -c '
+    lock=$1/bin/fm-lock.sh denied=$2 out=$3
+    export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=S1
+    {
+      PATH=$denied bash "$lock"; echo "denied-acquire=$?"
+      PATH=$denied bash "$lock"; echo "denied-confirm=$?"
+      bash "$lock"; echo "ps-confirm=$?"
+      PATH=$denied bash "$lock"; echo "denied-again=$?"
+      echo "pid=$$"
+    } > "$out" 2>&1
+  ' _ "$ROOT" "$denied" "$dir/out"
+  local result pid
+  result=$(cat "$dir/out")
+  pid=$(sed -n 's/^pid=//p' "$dir/out")
+  for step in denied-acquire denied-confirm ps-confirm denied-again; do
+    printf '%s\n' "$result" | grep -qx "$step=0" \
+      || fail "e2e blocked-ps acquisition: $step failed: $result"
+  done
+  [ "$(cat "$dir/state/.lock")" = "$pid" ] \
+    || fail "e2e blocked-ps acquisition: the lock does not name the engine $pid"
+  pass "e2e blocked ps: a real engine acquires and confirms across ps availability"
+}
+
 test_procinfo_helper_reports_real_facts() {
   # Direct contract of bin/fm-procinfo.py on macOS (and the offsets it
   # self-verifies): for a real parent/child pair, ppid must be exact.
@@ -970,6 +1008,7 @@ test_denied_ps_without_provider_fails_closed
 test_denied_ps_rejects_a_foreign_chain
 test_ps_primary_never_touches_the_provider
 test_e2e_real_tree_with_blocked_ps
+test_e2e_acquisition_with_blocked_ps
 test_procinfo_helper_reports_real_facts
 test_procinfo_helper_fails_closed
 test_helper_identity_matches_ps_route
