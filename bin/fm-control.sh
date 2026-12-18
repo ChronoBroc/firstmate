@@ -1444,6 +1444,15 @@ do_relaunch() {
     || die "task $ID runs on the $BACKEND backend, where a thread keeps its conversation and a new turn or provider change continues the same agent, so no fresh replacement can be launched into its endpoint; 'interrupt' ends its turn, and a fresh task needs a teardown and a new dispatch"
   resolve_relaunch_profile
 
+  if fm_backlog_transition_applies "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$DATA" "$KIND"; then
+    fm_backlog_row_probe "$DATA" "$ID" \
+      || die "cannot verify backlog item $ID before relaunch: ${FM_BACKLOG_ROW_ERROR:-$FM_BACKLOG_ROW_RESULT}"
+    fm_backlog_row_dispatchable "$FM_BACKLOG_ROW_STATE" 1 "$FM_BACKLOG_ROW_HOLD_KIND" \
+      || die "backlog item $ID is not dispatchable in state $FM_BACKLOG_ROW_STATE; refusing before stopping the agent"
+  elif [ "$?" -eq 2 ]; then
+    die "cannot verify backlog before relaunch: $FM_BACKLOG_TRANSITION_ERROR"
+  fi
+
   # The away spend cap is decided here, while the old agent still runs: once it
   # is stopped every replaced worker reads as dead, so fm-spawn trusts this
   # answer for a relaunch it launches on this transaction's behalf. The

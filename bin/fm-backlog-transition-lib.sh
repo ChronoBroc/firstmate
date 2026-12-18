@@ -856,9 +856,10 @@ fm_backlog_meta_spawn_gen_optional() {  # <meta> <state>
   fm_backlog_meta_spawn_gen "$meta" "$state"
 }
 
-fm_backlog_row_dispatchable() {
+fm_backlog_row_dispatchable() {  # <row> [relaunch-flag] [hold-kind]
   case "$1" in
     in_flight\ no\ no|queued\ no\ no) return 0 ;;
+    in_flight\ yes\ no) [ "${2:-0}" = 1 ] && [ "${3:-}" = captain ] ;;
     *) return 1 ;;
   esac
 }
@@ -877,12 +878,12 @@ fm_backlog_dispatch_transition() {
     return "$row_status"
   fi
   row=$FM_BACKLOG_ROW_STATE
-  if ! fm_backlog_row_dispatchable "$row"; then
+  if ! fm_backlog_row_dispatchable "$row" "${5:-0}" "$FM_BACKLOG_ROW_HOLD_KIND"; then
     FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $row"
     return 1
   fi
   case "$row" in
-    in_flight\ no\ no) return 0 ;;
+    in_flight\ *) return 0 ;;
     queued\ no\ no) fm_backlog_start "$data" "$id" ;;
   esac
 }
