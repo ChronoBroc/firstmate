@@ -525,8 +525,11 @@ start_dir_process() {
 # observe_stop_polls <case-dir>: a ps on the case's PATH that, once the stub
 # acknowledged a submitted stop, appends a line to fake/stop-pid-polls for each
 # status read (`ps -o stat= -p <pid>`) of the pid in fake/stop-pid - the
-# relaunch's wait for the agent it stopped.
+# relaunch's wait for the agent it stopped. While fake/deny-ps exists, every
+# `ps -o <field> -p` read of that pid is denied (exit 126).
 observe_stop_polls() {  # <case-dir>
+  FM_REAL_PS=$(command -v ps) || fail "ps unavailable for launch observation"
+  export FM_REAL_PS
   cat > "$1/fakebin/ps" <<'SH'
 #!/usr/bin/env bash
 D=$FM_FAKE_DIR
@@ -538,7 +541,10 @@ if [ -z "${FM_FAKE_PS_UNOBSERVED:-}" ] && [ -e "$D/exit-ack" ] && [ -f "$D/stop-
     prev=$a
   done
 fi
-exec /bin/ps "$@"
+if [ -z "${FM_FAKE_PS_UNOBSERVED:-}" ] && [ -e "$D/deny-ps" ] && [ "${4:-}" = "$(cat "$D/stop-pid")" ]; then
+  exit 126
+fi
+exec "$FM_REAL_PS" "$@"
 SH
   chmod +x "$1/fakebin/ps"
 }
