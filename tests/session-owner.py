@@ -294,10 +294,25 @@ def exercise():
             check(run(a, call)[0] == 0, "owner " + name)
         # A recorded anchor whose start is disproved no longer identifies the
         # loop under the shared front-end, so nothing is published.
-        side.write_text(f"S1\nanchor={a.pid}\nanchor-start=old-start\n")
+        old_start = "proc-starttime=1" if a_start.startswith("proc-starttime=") else "Mon Jan  1 00:00:00 2024"
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={old_start}\n")
         sidecar = side.read_bytes()
         rc, out = run(a, cmd)
         check(rc == 1 and side.read_bytes() == sidecar and not owner.exists(), "disproved anchor owns nothing")
+        # A malformed recorded start proves nothing about the live original
+        # the sidecar names, so a duplicate cannot take its missing lock.
+        for bad in ["proc-starttime=", "proc-starttime=01", "proc-starttime=1@a", "garbage",
+                    "Foo Bar 39 29:59:69 2024", "Tue Jan  1 00:00:00 2024", "Thu Feb 30 00:00:00 2024"]:
+            reset()
+            side.write_text(f"S1\nanchor={a.pid}\nanchor-start={bad}\n")
+            seen = run(b, '"$B/fm-lock.sh" status')[1]
+            rc, out = run(b, cmd)
+            check(rc == 1 and not lock.exists() and not owner.exists() and not seen.startswith("lock: stale"),
+                  f"a malformed sidecar start {bad!r} does not release a live original: {seen!r}")
+        reset()
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={a_start}\n")
+        check(run(b, cmd)[0] == 1 and run(a, cmd)[0] == 0 and lock.read_text() == f"{a.pid}\n",
+              "a well-formed matching sidecar start still identifies the original")
         reset()
         lock.write_text(f"{front}\n")
         side.write_text("S1\n")
@@ -363,23 +378,24 @@ def exercise():
             else:
                 check(rc == 0 and lock.read_text() == f"{b.pid}\n" and seen.startswith("lock: stale"),
                       "a reused loop pid on line 1 is reclaimable once the front-end departs")
-        # A malformed birth in the publication proves nothing about either
-        # registered process, so the lock naming the surviving front-end is
-        # neither reclaimed nor reported stale.
-        cases = [(earlier(b_birth), bad, "front-end") for bad in malformed_births(a_birth)]
-        cases += [(bad, a_birth, "loop") for bad in malformed_births(a_birth)]
-        for loop_birth, line_birth, which in cases:
+        # A malformed birth in the publication proves nothing about the live
+        # process it names: a departed loop beside a live front-end, or a live
+        # loop beside a departed front-end, is an unreadable registration that
+        # is neither reclaimed nor reported stale.
+        cases = [(other.pid, earlier(b_birth), a.pid, bad, "front-end", bad) for bad in malformed_births(a_birth)]
+        cases += [(a.pid, bad, other.pid, earlier(a_birth), "loop", bad) for bad in malformed_births(a_birth)]
+        for loop_pid, loop_birth, line, line_birth, which, bad in cases:
             for damaged in (False, True):
                 reset()
-                register(other.pid, loop_birth, a.pid, line_birth)
+                register(loop_pid, loop_birth, line, line_birth)
                 if damaged:
                     lock.write_text("garbage\n")
                 before = lock.read_text()
                 seen = run(b, status)[1]
                 rc, out = run(b, cmd)
-                check(rc == 1 and lock.read_text() == before and not seen.startswith("lock: stale"),
-                      f"a malformed {which} birth {(line_birth if which == 'front-end' else loop_birth)!r} does not"
-                      f" prove departure ({'damaged' if damaged else 'intact'} lock)")
+                check(rc == 1 and lock.read_text() == before and seen == "lock: unreadable\n",
+                      f"a malformed live {which} birth {bad!r} does not prove departure"
+                      f" ({'damaged' if damaged else 'intact'} lock): {seen!r}")
         # A damaged line naming another process born with the front-end's
         # recorded birth is not the front-end.
         sleeper = subprocess.Popen(["sleep", "120"])

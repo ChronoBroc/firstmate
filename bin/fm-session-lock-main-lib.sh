@@ -86,6 +86,18 @@ fm_main_birth_form() {  # <stamp>
   echo lstart
 }
 
+# Print the form of process start time $1 as fm_process_start produces it:
+# proc, an unbound /proc start tick; or lstart. False for anything else.
+fm_process_start_form() {  # <start>
+  case "$1" in
+    proc-starttime=*)
+      [[ $1 =~ ^proc-starttime=(0|[1-9][0-9]{0,18})$ ]] || return 1
+      echo proc ;;
+    win-ticks=*) return 1 ;;
+    *) fm_main_birth_form "$1" ;;
+  esac
+}
+
 fm_main_birth_valid() {  # <stamp>
   fm_main_birth_form "$1" >/dev/null
 }

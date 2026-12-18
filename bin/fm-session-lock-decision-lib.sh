@@ -68,16 +68,16 @@ _fm_session_lock_anchor_start_in() {  # <sidecar-text>
 #               registered incarnation has departed.
 #   alive       the pid's readable start time equals the recorded one.
 #   unknown     the pid still exists but its identity cannot be confirmed: no
-#               start time is recorded, the current one cannot be read, or the
-#               two come from different sources (fm_pid_start_time's
-#               `proc-starttime=` form against its ps form) and cannot be
-#               compared.
+#               start time is recorded, the current one cannot be read, either
+#               is not a well-formed start time, or the two come from
+#               different sources (fm_pid_start_time's `proc-starttime=` form
+#               against its ps form) and cannot be compared.
 # shellcheck disable=SC2034 # Output globals, read by sourcing callers.
 FM_SESSION_LOCK_ANCHOR_PID=
 # shellcheck disable=SC2034 # Output globals, read by sourcing callers.
 FM_SESSION_LOCK_ANCHOR_STATE=none
 fm_session_lock_anchor_state() {  # <state>
-  local text anchor recorded current
+  local text anchor recorded current form
   FM_SESSION_LOCK_SNAPSHOT_ID=
   FM_SESSION_LOCK_OBSERVED_START=
   FM_SESSION_LOCK_ANCHOR_PID=
@@ -120,10 +120,7 @@ fm_session_lock_anchor_state() {  # <state>
   current=$(fm_process_start "$anchor") || return 0
   # shellcheck disable=SC2034 # Used by fm-lock.sh during publication.
   FM_SESSION_LOCK_OBSERVED_START=$current
-  case "$current:$recorded" in
-    proc-starttime=*:proc-starttime=*) ;;
-    proc-starttime=*:*|*:proc-starttime=*) return 0 ;;
-  esac
+  form=$(fm_process_start_form "$current") && [ "$form" = "$(fm_process_start_form "$recorded")" ] || return 0
   if [ "$current" = "$recorded" ]; then
     FM_SESSION_LOCK_ANCHOR_STATE=alive
   else
