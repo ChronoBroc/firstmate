@@ -40,10 +40,11 @@ CONFIG=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
-# shellcheck source=bin/fm-wake-lib.sh
-. "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+fm_main_write_require "managed approval failover"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
 fm_task_id_creation_valid "$ID" || { echo 'error: invalid task id' >&2; exit 2; }
 TMP=
 trap 'rm -f "$TMP"; fm_lease_guard_release' EXIT
@@ -88,8 +89,11 @@ printf 'saved config/%s=%s; approvals use a model reviewer\n' "$SETTING" "$FALLB
 fm_lease_guard_release
 # Cancel the pending approval/refused turn so guarded relaunch can exit the
 # composer without accepting the blocked command or typing into its dialog.
-if ! "$SCRIPT_DIR/fm-control.sh" "$ID" interrupt; then
+interrupt_rc=0
+"$SCRIPT_DIR/fm-control.sh" "$ID" interrupt || interrupt_rc=$?
+if [ "$interrupt_rc" != 0 ]; then
   echo 'error: fallback saved, but worker recovery failed; preserve work and reconcile through fm-control' >&2
+  [ "$interrupt_rc" != 7 ] || exit 7
   exit 1
 fi
 relaunch_rc=0
@@ -104,6 +108,7 @@ case "$relaunch_rc" in
     ;;
   *)
     echo 'error: fallback saved, but worker recovery failed; preserve work and reconcile through fm-control' >&2
+    [ "$relaunch_rc" != 7 ] || exit 7
     exit 1
     ;;
 esac

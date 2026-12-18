@@ -52,6 +52,9 @@ export FM_GATE_REFUSE_BYPASS=1
 # FM_TEST_HARNESS harness pin). Normal primary launches do not arm it, so a
 # leaked harness pin alone stays inert outside a suite.
 export FM_TEST_SEAM=1
+# An operator fixture begins here even when a harness launched the suite.
+# Real harness children below this shell still undergo the ownership check.
+export FM_TEST_SHELL_PID=$$
 
 # Clear the task-worker marker bin/fm-spawn.sh exports into ship and scout
 # panes. This suite builds git-init fixture repositories whose primary checkout
@@ -723,6 +726,7 @@ fm_fake_blind_ancestry() {
 case "\$*" in
   '-o comm= -p '*) printf '%s\n' bash ;;
   '-o args= -p '*) printf '%s\n' bash ;;
+  '-o ppid= -p 1') printf '%s\n' 0 ;;
   '-o ppid= -p '*) printf '%s\n' 1 ;;
   *) exec "$real_ps" "\$@" ;;
 esac

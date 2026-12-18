@@ -55,6 +55,8 @@
 # tracked as separate follow-up design work. The branch's shell prelude makes
 # the actor variables readonly (see the Pi branch extension), so an
 # ACCIDENTAL override fails loudly inside the branch's own shell as well.
+#   - Main writers first prove session ownership, even in a home without
+#     supervision leases. A failed check exits 7 before lease cleanup.
 #   - Guard semantics (fm_lease_guard): no lease, a same-actor lease, or a
 #     provably stale lease passes; a live lease held by the OTHER actor
 #     refuses with exit FM_LEASE_REFUSE_EXIT. Whenever the guard engages - a
@@ -64,8 +66,7 @@
 #     lease-command lock until fm_lease_guard_release, so the other actor
 #     cannot claim between the check and the guarded mutation, including the
 #     first claim of a task no one has leased. An unmarked caller in any other
-#     home with no lease file for the task returns before taking any lock, so a
-#     home that never runs a branch is unchanged byte for byte.
+#     home with no lease file for the task skips the lease-command lock.
 #   - Role partition (fm_lease_forbid_branch): actions MAIN alone owns -
 #     merging a PR, landing local-only work, spawning workers, answering a
 #     decision, retiring a secondmate - refuse the branch actor outright,
@@ -106,6 +107,111 @@
 FM_LEASE_REFUSE_EXIT=6
 FM_LEASE_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 FM_LEASE_GUARD_LOCK=
+
+# Fleet admission precedes the separate task lease and branch partition.
+# Exit 7 distinguishes lost ownership from a lease conflict (6). No mutation
+# command acquires a session lock. Recheck after waiting on command locks.
+fm_main_write_require() {  # <action>
+  fm_main_write_allowed "$1" || exit 7
+}
+
+fm_main_write_allowed() {  # <action>
+  local action=$1 reason=ancestry-unresolved holder='' line='' loop='' pids=''
+  [ "${FM_SUPERVISION_ACTOR:-}" != branch ] || return 0
+  case "${FM_TASK_ID:-}" in
+    ''|*[!a-zA-Z0-9._-]*) ;;
+    *)
+      if [ "${FM_TASK_INBOX:-}" = "$STATE/$FM_TASK_ID.inbox" ] ||
+        { [ -f "$STATE/$FM_TASK_ID.meta" ] && grep -Eq '^kind=(ship|scout)$' "$STATE/$FM_TASK_ID.meta"; }; then
+        return 0
+      fi ;;
+  esac
+  if ! command -v fm_session_lock_decide >/dev/null 2>&1; then
+    # shellcheck source=/dev/null
+    . "$FM_LEASE_LIB_DIR/fm-session-lock-lib.sh" || return 7
+  fi
+  if [ -n "${FM_FLEET_SERVICE_PID:-}" ] && fm_main_write_service "$action"; then
+    return 0
+  fi
+  if fm_harness_ancestry_snapshot; then
+    pids=$FM_ANCESTRY_PIDS
+  elif [ "$FM_ANCESTRY_COMPLETE" = 1 ]; then
+    if [ -z "${FM_STARTUP_ORIGIN:-}" ]; then
+      [ -z "${FM_WRITE_CALLER:-}" ] && return 0
+    elif fm_session_lock_origin_owned "$STATE" "$FM_STARTUP_ORIGIN"; then
+      pids=$FM_MAIN_LOOP
+    fi
+  fi
+  if [ -n "$pids" ] && [ "$FM_ANCESTRY_COMPLETE" = 1 ]; then
+    export FM_WRITE_CALLER=1
+    if [ -n "$FM_ANCESTRY_PIDS" ]; then
+      fm_session_lock_decide "$STATE" "$pids"
+    fi
+    reason=${FM_SESSION_LOCK_DECISION_REASON:-$FM_SESSION_LOCK_DECISION}
+    holder=$FM_SESSION_LOCK_FOREIGN_OWNER_PID
+    if [ "$FM_SESSION_LOCK_DECISION" = own ] &&
+      [ -f "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ] &&
+      line=$(cat "$STATE/.lock") && fm_session_pid_valid "$line" &&
+      [ ! -e "$STATE/.lock-pending" ] && [ ! -L "$STATE/.lock-pending" ]; then
+      # shellcheck disable=SC2034 # fm-lease.sh claims against this verified PID.
+      FM_WRITE_LINE=$line
+      if fm_main_migrated "$STATE"; then
+        if [ "$line" = "${FM_MAIN_LINE:-}" ] &&
+          { [ -z "${FM_STARTUP_ORIGIN:-}" ] || [ "$FM_STARTUP_ORIGIN" = "$FM_MAIN_TOKEN" ]; } &&
+          { [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] || [ "$FM_SESSION_LOCK_ANCHOR_STATE" = none ]; }; then
+          return 0
+        fi
+      elif [ -z "${FM_STARTUP_ORIGIN:-}" ] && loop=$(fm_session_loop_in "$pids") &&
+        fm_harness_pid_alive "$line" && fm_main_birth "$loop" >/dev/null 2>&1; then
+        case "$FM_SESSION_LOCK_ANCHOR_STATE" in
+          alive) [ "$loop" != "$FM_SESSION_LOCK_ANCHOR_PID" ] || return 0 ;;
+          none) [ "$line" != "$loop" ] || return 0 ;;
+        esac
+      fi
+      reason=publication-unverified
+    fi
+  fi
+  printf 'error: %s refused for %s (%s%s). Session is read-only. Rerun bin/fm-session-start.sh to reacquire before retrying.\n' \
+    "$action" "$STATE" "$reason" "${holder:+, holder $holder}" >&2
+  return 7
+}
+
+# A service grant is limited to its own child command and home. A scan flag
+# or drain audience by itself has no bearing on ownership.
+fm_main_write_service() {
+  local pid=$$ script depth word
+  local -a argv=()
+  [ -n "${FM_FLEET_SERVICE_STATE:-}" ] && [ "$FM_FLEET_SERVICE_STATE" -ef "$STATE" ] || return 1
+  case "$1" in
+    pr-check|spawn|control|send|'lifecycle control (fm-control)'|'steer (fm-send)'|'new-task spawn (fm-spawn)') script=fm-watch.sh ;;
+    wake-drain) script=fm-supervise-daemon.sh ;;
+    *) return 1 ;;
+  esac
+  for ((depth=0; depth<16; depth++)); do
+    fm_proc_info "$pid" || return 1
+    if [ "$pid" = "$FM_FLEET_SERVICE_PID" ]; then
+      if [ -r "/proc/$pid/cmdline" ]; then
+        while IFS= read -r -d '' word; do argv+=("$word"); done < "/proc/$pid/cmdline"
+      else
+        while IFS= read -r -d '' word; do argv+=("$word"); done < <(
+          python3 "$FM_LEASE_LIB_DIR/fm-procinfo.py" --argv "$pid" 2>/dev/null
+          printf '%s\0' "$?"
+        )
+        [ "${#argv[@]}" -gt 0 ] && [ "${argv[${#argv[@]}-1]}" = 0 ] || return 1
+        unset 'argv[${#argv[@]}-1]'
+      fi
+      [ "${#argv[@]}" -ge 2 ] || return 1
+      case "${argv[0]}" in bash|*/bash) ;; *) return 1 ;; esac
+      case "${argv[1]}" in /*) ;; *) return 1 ;; esac
+      [ "${argv[1]}" -ef "$FM_LEASE_LIB_DIR/$script" ]
+      return
+    fi
+    fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && return 1
+    pid=$FM_PROC_PPID
+    case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+  done
+  return 1
+}
 
 fm_lease_lock_helpers() {
   command -v fm_lock_acquire_wait >/dev/null 2>&1 && return 0
@@ -265,6 +371,7 @@ fm_lease_clear_stale() {
 # EXIT cleanup. This closes the check/use race with a concurrent claim.
 fm_lease_guard() {
   local task=$1 action=$2 actor lock lease_actor
+  fm_main_write_require "$action"
   fm_lease_valid_id "$task" || return 0
   actor=$(fm_lease_actor) || exit "$FM_LEASE_REFUSE_EXIT"
   case "${PI_CODING_AGENT:-}:${FM_SUPERVISION_ACTOR:-}" in
@@ -281,6 +388,7 @@ fm_lease_guard() {
     fm_lock_acquire_wait "$lock"
     FM_LEASE_GUARD_LOCK=$lock
   fi
+  fm_main_write_allowed "$action" || { fm_lease_guard_release; exit 7; }
   if ! fm_lease_live "$task"; then
     fm_lease_clear_stale "$task" || { fm_lease_guard_release; return 1; }
     return 0
@@ -322,6 +430,7 @@ fm_lease_away_relocated() {
 # without the flag the action is never relocated in any posture.
 fm_lease_forbid_branch() {
   local action=$1 relocatable=${2:-} actor
+  fm_main_write_require "$action"
   actor=$(fm_lease_actor) || exit "$FM_LEASE_REFUSE_EXIT"
   [ "$actor" = branch ] || return 0
   if [ "$relocatable" = --away-relocated ] && fm_lease_away_relocated; then

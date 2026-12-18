@@ -577,7 +577,8 @@ fm_proc_info() {  # <pid>
 #
 # fm_harness_ancestry_snapshot runs that walk in the current shell and keeps
 # what it proved: FM_ANCESTRY_PIDS is the run, FM_ANCESTRY_COMPLETE is 1 only
-# when the walk itself reached the end of the run, and FM_ANCESTRY_UNREAD is
+# when the walk reached the end of the run or proved a standalone shell
+# by reaching the process root without a harness. FM_ANCESTRY_UNREAD is
 # the parent pid a Claude run stopped at because it could not be read.
 FM_ANCESTRY_PIDS=
 FM_ANCESTRY_COMPLETE=0
@@ -597,7 +598,8 @@ fm_harness_ancestry_snapshot() {
         break
       fi
       extending=1
-    elif [ "$extending" -eq 1 ]; then
+    elif [ "$extending" -eq 1 ] ||
+      { [ "${FM_TEST_SEAM:-}" = 1 ] && [ "$pid" = "${FM_TEST_SHELL_PID:-}" ]; }; then
       FM_ANCESTRY_COMPLETE=1
       break
     fi
@@ -608,7 +610,7 @@ fm_harness_ancestry_snapshot() {
     # launchd) is not harness-shaped, so fm_harness_process_matches rejects it.
     case "$pid" in '' | *[!0-9]*) break ;; esac
     if [ "$pid" -lt 1 ]; then
-      [ "$extending" -eq 0 ] || FM_ANCESTRY_COMPLETE=1
+      FM_ANCESTRY_COMPLETE=1
       break
     fi
   done
@@ -618,6 +620,7 @@ fm_harness_ancestry_snapshot() {
   # walk finds nothing, which on Cygwin is what the severed parent link
   # guarantees it will do.
   if [ -z "$FM_ANCESTRY_PIDS" ] && fm_win_boundary_applies; then
+    FM_ANCESTRY_COMPLETE=0
     FM_ANCESTRY_PIDS=$(fm_win_harness_ancestry_pids) && FM_ANCESTRY_COMPLETE=1 && return 0
     FM_ANCESTRY_PIDS=
   fi

@@ -869,6 +869,9 @@ if [ -n "${FM_STATE_OVERRIDE:-}" ]; then
   FM_STATE_OVERRIDE=$(resolve_directory_input FM_STATE_OVERRIDE "$FM_BACKLOG_CONTAINED_PATH") || exit 1
 fi
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+# shellcheck source=bin/fm-lease-lib.sh
+. "$SCRIPT_DIR/fm-lease-lib.sh"
+fm_main_write_require spawn
 # spawn_refusal_note <status>: a relaunch, or a --secondmate respawn of an
 # existing local task, that exits nonzero without an fm-control transaction
 # owning its report names any agent still working in the recorded worktree
@@ -889,8 +892,14 @@ spawn_refusal_note() {  # <status>
   [ "$SPAWN_LIVE_NOTE_SHOWN" != 1 ] && [ -z "${FM_CONTROL_RELAUNCH_TX:-}" ] || return 0
   (
     if ! declare -F fm_agent_process_record_note >/dev/null 2>&1; then
-      { . "$SCRIPT_DIR/fm-backend.sh" && . "$SCRIPT_DIR/fm-agent-process-lib.sh"; } >/dev/null 2>&1 || exit 0
+      {
+        # shellcheck source=bin/fm-backend.sh
+        . "$SCRIPT_DIR/fm-backend.sh" || exit 0
+        # shellcheck source=bin/fm-agent-process-lib.sh
+        . "$SCRIPT_DIR/fm-agent-process-lib.sh"
+      } >/dev/null 2>&1 || exit 0
     fi
+    # shellcheck source=bin/fm-pr-lib.sh
     declare -F fm_task_id_creation_valid >/dev/null 2>&1 || . "$SCRIPT_DIR/fm-pr-lib.sh" >/dev/null 2>&1 || exit 0
     fm_task_id_creation_valid "$SPAWN_NOTE_ID" || exit 0
     note=$(fm_agent_process_record_note "$STATE" "$SPAWN_NOTE_ID" 2>/dev/null) || note=
@@ -2373,15 +2382,13 @@ fi
 # Role partition: spawning NEW work is MAIN-owned while attended. A relaunch of
 # an existing task is legitimate branch recovery (fm-control drives it through
 # this same entrypoint), so only a fresh spawn refuses the branch actor
-# (contract: bin/fm-lease-lib.sh; no-op in homes without a branch actor). While
+# (contract: bin/fm-lease-lib.sh). While
 # the away-posture record exists main is parked and a fresh spawn of queued
 # work relocates to the branch, under the record's spend cap below - the same
 # cap main meets in that posture. Queued means a dispatchable backlog item:
 # one already queued at entry, or one the branch filed itself because the
 # captain's away words explicitly call for that work (its backlog note cites
 # the words); filing the item the captain asked for is not inventing work.
-# shellcheck source=bin/fm-lease-lib.sh
-. "$SCRIPT_DIR/fm-lease-lib.sh"
 if [ "$RELAUNCH" -ne 1 ]; then
   fm_lease_forbid_branch "new-task spawn (fm-spawn)" --away-relocated
 fi
@@ -2651,6 +2658,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
   SPAWN_META_LOCK=$(fm_meta_lock_path "$RELAUNCH_META") || exit 1
   fm_lock_acquire_wait "$SPAWN_META_LOCK"
   SPAWN_META_LOCK_HELD=1
+  fm_main_write_require spawn
   fm_backlog_record_present "$RELAUNCH_META" "task record" "$STATE" || {
     echo "error: --relaunch refused after locking: $FM_BACKLOG_TRANSITION_ERROR" >&2
     exit 1
@@ -4518,6 +4526,7 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ -e "$CONFIG/lane-capa
     exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
   fi
   SPAWN_LANE_ADMISSION_LOCK_HELD=1
+  fm_main_write_require spawn
   SPAWN_LANE_RC=0
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
     "$SCRIPT_DIR/fm-capacity.sh" --spawn-gate </dev/null || SPAWN_LANE_RC=$?
@@ -5206,6 +5215,7 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
   exit 1
 fi
 
+fm_main_write_require spawn
 W="fm-$ID"
 if [ "$RELAUNCH" -eq 1 ]; then
   # A secondmate's home already resolved WT above through the same validation a
@@ -8177,7 +8187,7 @@ fi
 # "$FM_TASK_INBOX" instead of a path that grows with the home's depth. Like the
 # kill switch below it is an export statement, so it survives a compound raw
 # launch and the launch-env-allowlist `env -i` wrapper.
-LAUNCH="export FM_TASK_INBOX=$(shell_quote "$STATE_REAL/$ID.inbox"); $LAUNCH"
+LAUNCH="unset FM_STARTUP_ORIGIN FM_FLEET_SERVICE_PID FM_FLEET_SERVICE_STATE FM_WRITE_CALLER; export FM_TASK_INBOX=$(shell_quote "$STATE_REAL/$ID.inbox"); $LAUNCH"
 LAUNCH="export COMPACT_ADVISER_DISABLE=1; $LAUNCH"
 # When the live-harness gate has exported DISABLE_AUTOUPDATER into this spawn's
 # own environment, carry it into the launch command text so Claude Code's
@@ -8219,6 +8229,7 @@ spawn_record_traceparent() {
   return "$status"
 }
 
+fm_main_write_require spawn
 if [ "$BACKEND" = t3code ]; then
   # No pane to export into: the same facts, under the same conditions as the
   # pane path below, become the launch directory's harness config

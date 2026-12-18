@@ -441,6 +441,16 @@ _fm_session_lock_hold_for_anchor() {  # <caller-loop>
   fi
 }
 
+# A detached startup worker carries the loop registration captured by the
+# owning session. Scope the delegated identity to this one decision. The
+# shared verdict still checks birth, publication, sidecar and liveness.
+fm_session_lock_origin_owned() {  # <state> <registration-token>
+  fm_main_owner_read "$1" && [ "$FM_MAIN_TOKEN" = "$2" ] || return 1
+  # shellcheck disable=SC2034 # Dynamic scope for fm_main_background_seen.
+  local FM_ANCESTRY_PIDS=$FM_MAIN_LOOP FM_ANCESTRY_COMPLETE=1 FM_ANCESTRY_UNREAD=''
+  fm_session_lock_owned_by_self "$1" "$FM_MAIN_LOOP" && [ "$FM_MAIN_TOKEN" = "$2" ]
+}
+
 # True when fm_session_lock_decide finds this process's session owns state dir
 # $1's lock.
 fm_session_lock_owned_by_self() {  # <state> [<ancestry-snapshot>]

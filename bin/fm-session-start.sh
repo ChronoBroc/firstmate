@@ -813,14 +813,24 @@ else
   # pi/pi-signed primary so a non-Pi home runs neither step - homes on any
   # other harness stay entirely untouched (captain-decided criterion).
   if [ "$PRIMARY_HARNESS" = pi ] || [ "$PRIMARY_HARNESS" = pi-signed ]; then
-    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-lease.sh" sweep 2>/dev/null || true
+    SWEEP_RC=0
+    SWEEP_OUT=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-lease.sh" sweep 2>&1) || SWEEP_RC=$?
+    if [ "$SWEEP_RC" = 7 ]; then
+      printf '%s\n' "$SWEEP_OUT" >&2
+      exit 7
+    fi
     BRANCH_REPLAY_OUT=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$SCRIPT_DIR/fm-branch-outcome.sh" startup-replay 2>&1) || BRANCH_REPLAY_OUT=
     if [ -n "$BRANCH_REPLAY_OUT" ]; then
       printf '%s\n' "$BRANCH_REPLAY_OUT"
     fi
   fi
-  DRAIN_OUT=$(FM_WAKE_DRAIN_AUDIENCE=startup "$SCRIPT_DIR/fm-wake-drain.sh" 2>&1)
+  DRAIN_RC=0
+  DRAIN_OUT=$(FM_WAKE_DRAIN_AUDIENCE=startup "$SCRIPT_DIR/fm-wake-drain.sh" 2>&1) || DRAIN_RC=$?
+  if [ "$DRAIN_RC" = 7 ]; then
+    printf '%s\n' "$DRAIN_OUT" >&2
+    exit 7
+  fi
   if [ -n "$DRAIN_OUT" ]; then
     printf '%s\n' "$DRAIN_OUT"
   else

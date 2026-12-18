@@ -146,6 +146,34 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, while persistent-secondmate recovery is owned by `secondmate-provisioning`.
 
+### Fleet write admission
+
+A main session must prove it owns the target home's lock before changing task leases, steering or controlling workers, spawning or relaunching, promoting scouts, registering or scanning PRs, landing, tearing down, applying approval failover or claiming and acknowledging wakes.
+A task lease, a holder PID hint and a matching chat ID cannot substitute for this check.
+A missing lock, a dead holder or inconclusive process evidence leaves the session read-only.
+Exit 7 requests reacquisition through session start. Exit 6 still indicates a task lease or role conflict.
+Lease inspection and pending-wake queries remain available.
+A request already submitted to a remote service may finish after lock loss. Check the result before retrying.
+
+Worker task context and the supervision branch retain their own rules.
+Watcher scans, its secondmate recovery, idle stop and reconcile delivery, and daemon drains carry their service process and target home. The grant holds only while that process is bash running this installation's own `bin/fm-watch.sh` or `bin/fm-supervise-daemon.sh` by absolute path.
+A command started by an admitted main session refuses, rather than counting as a standalone shell, once it loses that session's ancestry.
+Each command checks ownership when it starts and again after waiting for a task lease command lock.
+It also rechecks at these checkpoints:
+- Lifecycle control rechecks before each interrupt or exit key, the typed exit command, a REST or T3 Code interrupt, and the relaunch handoff to spawn.
+- Steering rechecks before each key and composer clear, each remote key or steer transport including its retry, the inbox write and the start of a terminal submission.
+- Teardown rechecks after its secondmate registry and handoff lock waits, before child cleanup, the endpoint close stage, process termination, backlog publication, the Orca close, the scrub and return of the copy, each return retry and the final endpoint close. It also rechecks after the orphan job sweep.
+- Remote secondmate relaunch checks before transport and again before it republishes the route.
+- Secondmate recovery, whether from bootstrap or the watcher, checks before it records an attempt, closes an endpoint or resumes a thread.
+
+Ownership lost while an action is already in progress is caught only at the next checkpoint, so some steps can still run:
+- An in-progress spawn makes no further check before launch delivery, metadata publication or the backlog commit.
+- A teardown can still run the steps between two checkpoints after a wait, such as endpoint verification, branch removal and wiring cleanup.
+- A terminal submission that has started can still type its text or retry Enter after reading the composer.
+Deferred startup work and a steer's detached relaunch of a stopped worker carry the registered loop's identity and recheck it before acting.
+A secondmate acts against its own home's lock.
+Standalone operator shells remain available when a complete process walk finds no harness.
+
 ### Session lock recovery
 
 Run `bin/fm-lock.sh status --identity` in the affected home to inspect the registered loop or identify a legacy lock.
