@@ -1,0 +1,123 @@
+## Stubbed crew boundary (stub prints the given crew-route.v1 JSON or exits 1); real fm-spawn.sh --scout --model claude-fable-5-2 with pin claude-max-c present
+### ref-credits
+{
+  "schema": "crew-route.v1",
+  "routes": [
+    {
+      "provider": "claude",
+      "harness": "claude",
+      "account": "max-c",
+      "lane": "fable",
+      "confirmed": true,
+      "crossing": false,
+      "model": "claude-fable-5-2",
+      "effort": null,
+      "first_free_at": null,
+      "on_credits": true
+    }
+  ]
+}
+jq: error (at <stdin>:17): route uses purchased credits
+error: refusing invalid or unavailable crew account route for claude-fable-5-2
+rc=1
+task meta published: no
+### ref-crossing
+{
+  "schema": "crew-route.v1",
+  "routes": [
+    {
+      "provider": "codex",
+      "harness": "claude",
+      "account": "max-c",
+      "lane": "fable",
+      "confirmed": true,
+      "crossing": true,
+      "model": "claude-fable-5-2",
+      "effort": null,
+      "first_free_at": null,
+      "on_credits": false
+    }
+  ]
+}
+jq: error (at <stdin>:17): crossing to another provider
+error: refusing invalid or unavailable crew account route for claude-fable-5-2
+rc=1
+task meta published: no
+### ref-noaccount
+{
+  "schema": "crew-route.v1",
+  "routes": [
+    {
+      "provider": "claude",
+      "harness": "claude",
+      "account": null,
+      "lane": "fable",
+      "confirmed": true,
+      "crossing": false,
+      "model": "claude-fable-5-2",
+      "effort": null,
+      "first_free_at": "2026-12-19T00:00:00Z",
+      "on_credits": false
+    }
+  ]
+}
+jq: error (at <stdin>:17): no account available
+error: refusing invalid or unavailable crew account route for claude-fable-5-2
+rc=1
+task meta published: no
+### ref-unavailable
+crew: route unavailable
+error: cannot read crew account route for claude-fable-5-2
+rc=1
+task meta published: no
+### ref-unconfirmed
+{
+  "schema": "crew-route.v1",
+  "routes": [
+    {
+      "provider": "claude",
+      "harness": "claude",
+      "account": "max-c",
+      "lane": "fable",
+      "confirmed": false,
+      "crossing": false,
+      "model": "claude-fable-5-2",
+      "effort": null,
+      "first_free_at": null,
+      "on_credits": false
+    }
+  ]
+}
+jq: error (at <stdin>:17): unconfirmed account
+error: refusing invalid or unavailable crew account route for claude-fable-5-2
+rc=1
+task meta published: no
+### ref-unknownlabel
+{
+  "schema": "crew-route.v1",
+  "routes": [
+    {
+      "provider": "claude",
+      "harness": "claude",
+      "account": "max-z",
+      "lane": "fable",
+      "confirmed": true,
+      "crossing": false,
+      "model": "claude-fable-5-2",
+      "effort": null,
+      "first_free_at": null,
+      "on_credits": false
+    }
+  ]
+}
+error: crew route for claude-fable-5-2 names Claude account 'max-z' without a unique config directory in ~/.crew/accounts
+rc=1
+task meta published: no
+### crew calls
+account route claude --model claude-fable-5-2 --json
+account route claude --model claude-fable-5-2 --json
+account route claude --model claude-fable-5-2 --json
+account route claude --model claude-fable-5-2 --json
+account route claude --model claude-fable-5-2 --json
+account route claude --model claude-fable-5-2 --json
+### pin after: ~/.crew/accounts.d/claude-max-c

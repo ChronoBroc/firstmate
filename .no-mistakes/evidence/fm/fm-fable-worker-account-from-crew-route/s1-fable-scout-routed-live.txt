@@ -1,0 +1,37 @@
+## crew account route claude --model claude-fable-5-2 --json (real crew)
+{"schema":"crew-route.v1","routes":[{"provider":"claude","harness":"claude","account":"max-b","lane":"fable","confirmed":true,"crossing":false,"model":"claude-fable-5-2","effort":null,"first_free_at":null,"on_credits":false,"credits_until":null,"credits_question":null}],"pipeline":{"first":"claude","accounts":{"claude":"max-b","codex":"codex-b"},"reruns_waiting":0}}
+
+## fm-spawn.sh fable-scout <lab-proj> --scout --model claude-fable-5-2 (no pin, lab FM_HOME)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa
+spawned fable-scout harness=claude kind=scout window=s-fable-scout:fm-fable-scout worktree=~/.treehouse/proj-8f35dd/1/proj account=~/.crew/accounts.d/claude-max-b
+rc=0
+## state/fable-scout.meta
+window=s-fable-scout:fm-fable-scout
+endpoint_task_id=fable-scout
+worktree=~/.treehouse/proj-8f35dd/1/proj
+project=/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa/proj
+harness=claude
+approval_mode=bypass
+kind=scout
+tasktmp=/tmp/fm-fable-scout
+model=claude-fable-5-2
+effort=default
+account=~/.crew/accounts.d/claude-max-b
+busy_gen=g1797622105.40868.12394
+spawn_gen=s1797622105.28611.19225
+tmux_socket=/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa/tmux/tmux-501/fm-lab
+tmux_server=28494:1797622094
+## live worker pane
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Fable 5.2 · Claude Ultra
+ ▝▝   ▝▝   ~/.treehouse/proj-8f35dd/1/proj
+❯ : Firstmate operational input waiting: read '/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa/state/operational-inbox/1797622107-3b41fd3cf9f555fd.msg' and handle its contents
+  as Firstmate operational input.
+  Read 1 file
+⏺ DONE
+✻ Churned for 2s · done 1:28 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fable 5.2  context 7%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

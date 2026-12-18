@@ -1,0 +1,13 @@
+## Pin config/claude-account=claude-max-c present throughout
+### sonnet
+export CREW_SHIM_LOG=/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa/shim-sonnet.log
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa
+spawned sonnet-scout harness=claude kind=scout window=c-sonnet:fm-sonnet-scout worktree=~/.treehouse/proj-8f35dd/2/proj account=~/.crew/accounts.d/claude-max-c
+rc=0
+crew calls via logging shim: none
+### raw
+export CREW_SHIM_LOG=/private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa/shim-raw.log
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-lab.onsyEa
+spawned raw-fable-scout harness=claude kind=scout window=c-raw:fm-raw-fable-scout worktree=~/.treehouse/proj-8f35dd/3/proj account=~/.crew/accounts.d/claude-max-c
+rc=0
+crew calls via logging shim: none
