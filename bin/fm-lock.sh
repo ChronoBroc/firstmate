@@ -179,9 +179,8 @@ trap 'exit 1' HUP INT TERM
 # rewritten under the same recorded id keeps its modification time, which marks
 # when that session id was recorded, or the rewrite fails.
 publish_lock_session() {
-  local pids trusted='' rc anchor existing='' content start recorded tmp
+  local trusted='' rc anchor existing='' content start recorded tmp
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${CLAUDE_PID:-}" ] && [ -z "${CLAUDE_PID//[0-9]/}" ]; then
-    pids=$(fm_harness_ancestry_pids) || return 1
     rc=0
     trusted=$(fm_session_lock_trusted_session_id "$pids") || rc=$?
     [ "$rc" -ne 2 ] || return 1
@@ -251,12 +250,11 @@ publish_lock_session_or_die() {
 # for the guarded write below.
 # Confirm a verified owner under .lock.acquire.
 confirm_own_lock() {
-  local recorded pids reanchor=0
+  local recorded reanchor=0
   recorded=$old
   if [ "${FM_SESSION_LOCK_DECISION_REASON:-}" = front-departed ]; then
     reanchor=2
-  elif [ "$recorded" != "$me" ] && pids=$(fm_harness_ancestry_pids) \
-    && ! fm_harness_pid_listed "$recorded" "$pids"; then
+  elif [ "$recorded" != "$me" ] && ! fm_harness_pid_listed "$recorded" "$pids"; then
     reanchor=1
   fi
   if [ "$reanchor" != 0 ]; then
@@ -300,7 +298,7 @@ refuse_live_owner() {  # <recorded-pid>
   esac
   recorded=${FM_SESSION_LOCK_SNAPSHOT_ID:-}
   if [ -n "$recorded" ] \
-    && trusted=$(fm_session_lock_trusted_session_id) && [ "$trusted" = "$recorded" ]; then
+    && trusted=$(fm_session_lock_trusted_session_id "$pids") && [ "$trusted" = "$recorded" ]; then
     echo "error: another live process holds the lock under this same session id (pid $1, session $recorded) and this session's continuity with that holder could not be verified; operate read-only until resolved" >&2
   elif [ -n "$recorded" ]; then
     echo "error: another live firstmate session holds the lock (pid $1, session $recorded); operate read-only until resolved" >&2
@@ -490,7 +488,11 @@ no_engine() {
 pids=$(fm_harness_ancestry_pids) || no_engine ''
 background=0
 fm_main_background_seen "$STATE" "$pids" || background=$?
-if [ "$background" != 1 ]; then
+if [ "$background" = 3 ]; then
+  FM_SESSION_LOCK_DECISION_REASON='ancestry-incomplete'
+  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until resolved" >&2
+  exit 1
+elif [ "$background" != 1 ]; then
   FM_SESSION_LOCK_DECISION_REASON='background-loop'
   [ "$background" = 0 ] || echo "error: cannot record this session as a background loop in $STATE/.main-sessions" >&2
   echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
@@ -537,7 +539,7 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   if [ -n "$registration" ] && take_grant; then
     :
   else
-    FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE"
+    FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE" "$pids"
     case "$FM_SESSION_LOCK_DECISION" in
       own) confirm_own_lock ;;
       unknown|foreign) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;

@@ -393,6 +393,48 @@ def exercise():
         rc_b, _ = run(b, cmd)
         check(rc_b == 0 and lock.read_text() == f"{b.pid}\n", "damaged legacy lock without a surviving anchor is reclaimed")
 
+        # A missing legacy lock beside a surviving anchor is held, not free.
+        live = 'bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_foreign_owner_live "$FM_HOME/state"\''
+        reset()
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+        held = run(b, '"$B/fm-lock.sh" status')[1]
+        check(run(b, live)[0] == 0 and held == f"lock: held by live harness pid {a.pid}\n" and not lock.exists(),
+              "missing legacy lock keeps its surviving anchor")
+        side.write_text(f"S1\nanchor={gone.pid}\nanchor-start={start(a.pid)}\n")
+        check(run(b, live)[0] == 1 and run(b, '"$B/fm-lock.sh" status')[1] == "lock: free\n",
+              "missing legacy lock without a surviving anchor is free")
+
+        # ps fails for chosen processes: every read of a process whose
+        # arguments contain FAIL_ARGS, or with FAIL_AFTER_FIRST every read
+        # after the first.
+        pshim = home / "pshim"
+        pshim.mkdir(exist_ok=True)
+        (pshim / "ps").write_text(
+            '#!/bin/bash\nif [[ " $* " == *" comm= "* ]]; then\n  target=${@: -1}\n'
+            '  case "$("$REAL_PS" -o args= -p "$target" 2>/dev/null)" in\n    *"$FAIL_ARGS"*)\n'
+            '      if [ -z "${FAIL_AFTER_FIRST:-}" ] || [ -e "$FM_HOME/seen-$target" ]; then exit 1; fi\n'
+            '      : > "$FM_HOME/seen-$target" ;;\n  esac\nfi\nexec "$REAL_PS" "$@"\n')
+        (pshim / "ps").chmod(0o755)
+        shimmed = 'REAL_PS=$(command -v ps) PATH="$FM_HOME/pshim:$PATH" '
+        (home / "engine.sh").write_text('#!/bin/bash\nunset CLAUDE_PID\n'
+                                        '"$FM_HOME/claude" --norc --noprofile -c \'"$B/fm-lock.sh"; exit $?\'\nexit $?\n')
+        # A Claude process whose launcher cannot be read is no direct engine.
+        reset()
+        rc, out = run(b, shimmed + 'FAIL_ARGS=engine.sh bash "$FM_HOME/engine.sh"')
+        check(rc == 1 and not lock.exists() and not owner.exists(), "truncated walk is no direct engine")
+        reset()
+        rc, out = run(b, 'bash "$FM_HOME/engine.sh"')
+        check(rc == 0 and lock.exists(), "a complete singleton direct engine still acquires")
+
+        # A failed later probe cannot bypass the surviving registered loop.
+        reset()
+        register(a.pid, a_birth, gone.pid, earlier(a_birth))
+        for f in home.glob("seen-*"):
+            f.unlink()
+        rc, out = run(b, shimmed + 'FAIL_ARGS=fm-lock.sh FAIL_AFTER_FIRST=1 ' + cmd)
+        check(rc == 1 and lock.read_text() == f"{gone.pid}\n" and f"pid {a.pid}" in out,
+              "acquisition decides on its one classified snapshot")
+
         for variant in ("inherited", "none", "self"):
             first_sight(variant)
 
