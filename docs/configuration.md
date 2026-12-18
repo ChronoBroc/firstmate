@@ -1827,7 +1827,7 @@ Unpinned Codex and Pi launches use the destination pane's ambient account, inclu
 
 Claude Fable ships and scouts without a [declared account list](#several-claude-accounts-configclaude-accounts) require `crew account route claude --model <model> --json` on each launch and relaunch, even without a pin.
 The confirmed Claude route for the requested Fable model replaces the single pin for that launch only.
-A raw Claude launch command counts as Fable when its own `--model <model>` or `--model=<model>` argument names a Fable model; a raw command without that argument keeps the pin or ambient behavior.
+A raw Claude launch command counts as Fable when its own `--model <model>` or `--model=<model>` argument names a Fable model, after removing one matching pair of surrounding single or double quotes; a raw command without that argument keeps the pin or ambient behavior.
 Firstmate maps `main` to `ordinary` and looks up other Claude labels in `$CREW_HOME/accounts` (default `~/.crew/accounts`), checks sign-in and records the selected root as `account`.
 An unavailable, malformed, unconfirmed or unusable route refuses launch without fallback.
 Provider crossings and purchased credits also refuse to keep the requested harness and subscription billing.

@@ -424,6 +424,9 @@ fm_worker_account_select() {
         ;;
       esac
     done
+    case "$model" in
+    \'*\' | \"*\") model=${model:1:${#model}-2} ;;
+    esac
   fi
   if [ -n "$account" ] && [ "$harness" != claude ]; then
     echo "error: --account names one of config/claude-accounts and applies to Claude workers only, not $harness" >&2

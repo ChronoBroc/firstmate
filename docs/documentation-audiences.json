@@ -350,10 +350,6 @@
       "audience": "agent-runtime"
     },
     {
-      "path": "CONTEXT-MAP.md",
-      "audience": "maintainer-architecture"
-    },
-    {
       "path": "CONTRIBUTING.md",
       "audience": "maintainer-architecture"
     },

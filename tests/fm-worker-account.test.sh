@@ -772,7 +772,7 @@ test_account_list_secondmate_needs_its_own_pin() {
 }
 
 test_fable_route() {
-  local id=acct-fable out rc model=claude-fable-5-2 route edit reason raw
+  local id=acct-fable out rc model=claude-fable-5-2 route edit reason raw n=0
   new_case fable claude
   local CREW_HOME="$CASE/crew"
   export CREW_HOME
@@ -809,9 +809,11 @@ CASES
   run_pane
   assert_grep "CLAUDE_CONFIG_DIR=$CASE/other" "$CASE/claude-worker" "worker receives routed login"
   [ "$(cat "$HOME_DIR/config/claude-account")" = "$CASE/work" ] || fail "pin changed"
-  for raw in "claude --print --model $model" "FOO=1 claude --model=$model --print"; do
+  for raw in "claude --print --model $model" "FOO=1 claude --model=$model --print" \
+    "claude --model '$model' --print" "claude --print --model=\"$model\""; do
     rm -f "$CASE/claude-worker"
-    out=$(spawn_ship "$id-raw${#raw}" --harness "$raw"); rc=$?
+    n=$((n + 1))
+    out=$(spawn_ship "$id-raw$n" --harness "$raw"); rc=$?
     expect_code 0 "$rc" "raw Fable command should launch on the route: $out"
     assert_contains "$out" "account=$CASE/other" "raw Fable command reports the routed login"
     run_pane
