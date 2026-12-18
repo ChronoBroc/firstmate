@@ -1,0 +1,10 @@
+The default interactive shell is now zsh.
+To update your account to use zsh, please run `chsh -s /bin/zsh`.
+For more details, please visit https://support.apple.com/kb/HT208050.
+bash-3.2$ ps -o pid,ppid,comm -p $$ -p $PPID; bin/fm-lease.sh claim operator-task; echo "C-CLAIM-EXIT=$?"; cat $FM_HOME/state/.lease-operator-task
+  PID  PPID COMM
+11308     1 tmux
+59772 11308 bash
+C-CLAIM-EXIT=0
+main	11336	1797616059
+bash-3.2$

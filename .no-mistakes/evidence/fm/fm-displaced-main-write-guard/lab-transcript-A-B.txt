@@ -1,0 +1,23 @@
+Live lab transcript (real Claude Code primaries A and B in tmux -L fm-lab, shared disposable FM_HOME; commands run via Claude's ! bash mode so harness ancestry is real)
+
+[A] ! bin/fm-lock.sh            -> lock acquired: harness pid 11336, A-LOCK-EXIT=0
+[A] ! bin/fm-lease.sh claim owned-task -> A-CLAIM-EXIT=0; .lease-owned-task = main 11336 1797615946
+[B] ! bin/fm-lock.sh            -> another live session holds lock, B-LOCK-EXIT=1
+[B] ! bin/fm-lease.sh claim dup-task
+    error: lease claim refused for <lab>/state (foreign, holder 11336). Session is read-only. Rerun bin/fm-session-start.sh to reacquire before retrying.
+    B-CLAIM-EXIT=7 ; .lease-dup-task: No such file or directory
+[B] ! bin/fm-lease.sh sweep     -> error: lease sweep refused ... (foreign, holder 11336) ... B-SWEEP-EXIT=7
+[B] ! bin/fm-wake-drain.sh      -> error: wake-drain refused ... (foreign, holder 11336) ... B-DRAIN-EXIT=7
+[B] ! bin/fm-lease.sh check owned-task -> main 11336 1797615946 live, B-CHECK-EXIT=0 (read-only inspection still available)
+
+-- displacement: lock files of A moved aside in the lab; B acquires --
+[B] ! bin/fm-lock.sh -> lock acquired: harness pid 11351, B-LOCK-EXIT=0 ; lease claim b-task -> B-CLAIM-EXIT=0
+[A] ! bin/fm-lease.sh release owned-task -> error: lease release refused ... (foreign, holder 11351) ... A-RELEASE-EXIT=7
+[A] ! bin/fm-promote.sh owned-task      -> error: promote refused ... (foreign, holder 11351) ... A-PROMOTE-EXIT=7
+[A] ! bin/fm-teardown.sh owned-task     -> error: teardown refused ... (foreign, holder 11351) ... A-TEARDOWN-EXIT=7
+[A] ! bin/fm-lock.sh                    -> another live firstmate session holds the lock (pid 11351 ...), A-RELOCK-EXIT=1
+    .lease-owned-task unchanged: main 11336 1797615946
+
+-- recovery: B /exit; A reacquires --
+[A] ! bin/fm-lock.sh -> lock acquired: harness pid 11336, A-REACQUIRE-EXIT=0
+    lease release owned-task -> A-RELEASE2-EXIT=0 ; lease claim recovered -> A-CLAIM2-EXIT=0 (main 11336 1797616043)
