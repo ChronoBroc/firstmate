@@ -253,14 +253,23 @@ def exercise():
         busy = '"$B/fm-busy-event.sh"'
         rc, gen = run(a, busy + ' arm "$FM_HOME/parent" child')
         assert not rc
-        for event in ("user-prompt-submit", "stop-failure", "session-end", "progress"):
-            action = "progress" if event == "progress" else "apply"
-            args = f" busy --source claude-hook --event {event}" if action == "apply" else ""
-            call = f'{busy} {action} "$FM_HOME/parent" child{args} --gen {gen.strip()}'
+        # The argv each generated secondmate lifecycle writer passes.
+        writers = [(f"claude-hook {e}", f"apply busy --source claude-hook --event {e}")
+                   for e in ("user-prompt-submit", "stop-failure", "session-end")]
+        writers += [("claude-hook progress", "progress"),
+                    ("opencode-plugin", "apply busy --source opencode-plugin --event session.status"),
+                    ("pi-ext", "apply busy --source pi-ext --event agent_start"),
+                    ("pi-ext stream open", "stream open --request 1"),
+                    ("pi-ext stream progress", "stream progress --request 1"),
+                    ("pi-ext stream close", "stream close --request 1"),
+                    ("omp-ext", "apply idle --source omp-ext --event agent_end")]
+        for name, argv in writers:
+            action, _, rest = argv.partition(" ")
+            call = f'{busy} {action} "$FM_HOME/parent" child {rest} --gen {gen.strip()}'
             before = {p.name: p.read_bytes() for p in parent.iterdir()}
             rc, _ = run(b, call)
-            check(rc == 1 and before == {p.name: p.read_bytes() for p in parent.iterdir()}, "refused " + event)
-            assert run(a, call)[0] == 0
+            check(rc == 1 and before == {p.name: p.read_bytes() for p in parent.iterdir()}, "refused " + name)
+            check(run(a, call)[0] == 0, "owner " + name)
         # A recorded anchor whose start is disproved no longer identifies the
         # loop under the shared front-end, so nothing is published.
         side.write_text(f"S1\nanchor={a.pid}\nanchor-start=old-start\n")
@@ -278,7 +287,7 @@ def exercise():
             lock.unlink()
             check(run(b, cmd)[0] == 1 and run(a, cmd)[0] == 0, "missing lock preserves owner")
             check(run(a, "export CLAUDE_CODE_SESSION_ID=S2; " + cmd)[0] == 0, "clear")
-            check(run(b, call)[0] == 1 and run(a, call)[0] == 0, "registered progress after clear")
+            check(run(b, call)[0] == 1 and run(a, call)[0] == 0, "registered lifecycle write after clear")
         a_birth = birth(a.pid)
         sleeper = subprocess.Popen(["sleep", "120"])
         try:
@@ -502,6 +511,20 @@ def exercise():
         check([self_rc, inherited_rc, nested_owned, original_owned] == [1, 1, 1, 0]
               and lock.read_text() == f"{front}\n" and side.read_bytes() == sidecar and not owner.exists(),
               "nested duplicate under a legacy original owns nothing")
+
+        # A launcher refused over its live recorded child leaves that child owner.
+        reset()
+        lock.write_text(f"{front}\n")
+        sid = run(a, 'echo "$CLAUDE_CODE_SESSION_ID"')[1].strip()
+        side.write_text(f"{sid}\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+        refused = subprocess.run([bin_dir / "fm-lock.sh"], env=env, capture_output=True, text=True)
+        owned_rc, _ = run(a, 'bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_owned_by_self "$FM_HOME/state"\'')
+        rc, _ = run(a, cmd)
+        again, _ = run(a, cmd)
+        check(refused.returncode == 1 and owned_rc == 0 and rc == 0 and again == 0
+              and owner.exists() and owner.read_text().split("\t")[2] == str(a.pid)
+              and not (state / ".main-sessions" / f"{a.pid}.background").exists(),
+              "refused legacy launcher leaves its live recorded child owner")
 
         # The legacy front-end exits while the original loop survives.
         reset()

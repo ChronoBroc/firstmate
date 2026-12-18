@@ -242,7 +242,8 @@ lock_acquire || { umask "$old_umask"; exit 1; }
 # A secondmate hook writes its parent record under the child's session identity.
 hook_owns_session() {
   local child=$SESSION_HOME key value kind='' wt='' marker
-  case "$CMD:$SOURCE" in progress:*|apply:claude-hook) ;; *) return 0 ;; esac
+  case "$CMD:$SOURCE" in retire:*|apply:fm-spawn|apply:fm-interrupt|apply:fm-recovery) return 0 ;; esac
+  [ "$USE_CURRENT_GEN" = 0 ] || return 0
   if [ -f "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
     while IFS='=' read -r key value; do
       case "$key" in kind) kind=$value ;; worktree) wt=$value ;; esac

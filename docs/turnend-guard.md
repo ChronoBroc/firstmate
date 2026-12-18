@@ -111,7 +111,7 @@ Outside the recorded front-end's ancestry, legacy continuity also requires the t
 [Session lock recovery](configuration.md#session-lock-recovery) covers the ambiguous case.
 The decision uses one sidecar snapshot for the anchor, ID and refusal.
 
-Claude secondmate lifecycle events also check ownership of the child home at the parent busy writer.
+Every generated secondmate lifecycle writer (Claude hooks, both OpenCode plugins, Pi and Pi-signed apply and stream events, and omp events) also checks ownership of the child home at the parent busy writer; arm, retire and the `fm-spawn`, `fm-interrupt` and `fm-recovery` administrative writes do not.
 A duplicate sharing the launch generation cannot change the parent's busy state or progress.
 Ordinary worker hooks retain their generation check.
 

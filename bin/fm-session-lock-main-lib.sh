@@ -91,11 +91,12 @@ fm_main_departed() {  # <pid> <registered-birth>
   _fm_main_birth_differs "$birth" "$2"
 }
 
-# A loop seen running under a process registered in this home is a background
-# loop. Its classification is kept beside the registrations as <pid>.background,
-# bound to the home and that loop's birth, so it stays a non-owner after its
-# ancestry or the publication changes. A later process reusing the pid has
-# another birth and is not affected.
+# A loop seen running under the registered loop that owns this home is a
+# background loop. A registration an attempt left behind without becoming
+# owner never classifies anything. The classification is kept beside the
+# registrations as <pid>.background, bound to the home and that loop's birth,
+# so it stays a non-owner after its ancestry or the publication changes. A
+# later process reusing the pid has another birth and is not affected.
 fm_main_background_marked() {  # <state> <pid> [<birth>]
   local path version home pid mark extra birth=${3:-}
   path="$(fm_main_record_path "$1" "$2").background"
@@ -124,27 +125,25 @@ fm_main_mark_background() {  # <state> <pid>
 # Classify the innermost process of ancestry run $2 before anything resolves
 # or publishes ownership: 0 when it is a recorded background loop, 2 when it
 # is one but its classification could not be recorded, 3 when a walk that
-# stopped early leaves it unclassified, 1 otherwise. A registration counts
+# stopped early leaves it unclassified, 1 otherwise. The owner's loop counts
 # unless the listed process's birth positively differs; the parent such a walk
 # stopped at counts too.
 fm_main_background_seen() {  # <state> <pids>
-  local state=$1 inner=${2%%$'\n'*} list='' pid path version home rpid rbirth rest observed
+  local state=$1 inner=${2%%$'\n'*} list='' owner observed
   [ -d "$state/.main-sessions" ] && [ -n "$inner" ] || return 1
   fm_main_background_marked "$state" "$inner" && return 0
   [ "$2" = "$inner" ] || list=${2#*$'\n'}
   if [ "$2" = "$FM_ANCESTRY_PIDS" ] && [ -n "$FM_ANCESTRY_UNREAD" ]; then
     list=${list:+$list$'\n'}$FM_ANCESTRY_UNREAD
   fi
-  [ -z "$list" ] || while IFS= read -r pid; do
-    path=$(fm_main_record_path "$state" "$pid")
-    [ -f "$path" ] && [ ! -L "$path" ] || continue
-    IFS=$'\t' read -r version home rpid rbirth rest < "$path" || continue
-    [ "$version" = v1 ] && [ "$rpid" = "$pid" ] && [ -n "$rest" ] && [ "$home" = "$(cd "$state" && pwd -P)" ] || continue
-    observed=$(fm_main_birth "$pid" 2>/dev/null) || observed=
-    ! _fm_main_birth_differs "$observed" "$rbirth" || continue
-    fm_main_mark_background "$state" "$inner" || return 2
-    return 0
-  done <<< "$list"
+  if [ -n "$list" ] && owner=$(fm_main_owner_read "$state" && printf '%s\t%s' "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH") &&
+    fm_harness_pid_listed "${owner%%$'\t'*}" "$list"; then
+    observed=$(fm_main_birth "${owner%%$'\t'*}" 2>/dev/null) || observed=
+    if ! _fm_main_birth_differs "$observed" "${owner#*$'\t'}"; then
+      fm_main_mark_background "$state" "$inner" || return 2
+      return 0
+    fi
+  fi
   fm_harness_ancestry_complete "$2" || return 3
   return 1
 }
