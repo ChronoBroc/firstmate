@@ -3133,6 +3133,46 @@ test_herdr_reclaim_of_a_secondmate_names_its_own_owner() {
   pass "reclaim: a herdr secondmate whose endpoint is gone is sent to its own respawn owner"
 }
 
+test_relaunch_captain_hold() {
+  local dir out rc=0 file gen_before gen_after
+  fm_tasks_axi_compatible || { pass "skipped: captain hold needs compatible tasks-axi"; return; }
+  dir=$(new_case hold rlhold)
+  add_ship_task "$dir" rlhold claude
+  seed_backlog "$dir" rlhold in_flight
+  file="$dir/home/data/backlog.md"
+  FM_HOME="$dir/home" "$ROOT/bin/fm-captain-hold.sh" hold rlhold --reason "decision pending" >/dev/null || fail "hold failed"
+  gen_before=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/home/state" rlhold)
+  printf 'busy_gen=%s\n' "$gen_before" >> "$dir/home/state/rlhold.meta"
+  cp "$file" "$dir/before"
+  out=$(run_control "$dir" rlhold relaunch --note continue) || rc=$?
+  expect_code 0 "$rc" "held in-flight relaunch failed: $out"
+  cmp -s "$file" "$dir/before" || fail "relaunch rewrote a held item"
+  gen_after=$(meta_field "$dir" rlhold busy_gen)
+  [ -n "$gen_after" ] && [ "$gen_after" != "$gen_before" ] \
+    || fail "a held relaunch must arm a fresh busy generation, got '$gen_after'"
+  assert_grep "/exit" "$dir/fake/literal" "the held agent should have been exited"
+  assert_grep "Firstmate operational input waiting: read" "$dir/fake/literal" "the replacement should have been launched"
+
+  tasks-axi add rlqueued "queued task" --kind ship --file "$file" >/dev/null || fail "add failed"
+  FM_HOME="$dir/home" "$ROOT/bin/fm-captain-hold.sh" hold rlqueued --reason "decision pending" >/dev/null || fail "queued hold failed"
+  mkdir -p "$dir/home/data/rlqueued"
+  cp "$dir/home/data/rlhold/brief.md" "$dir/home/data/rlqueued/brief.md"
+  out=$(run_spawn "$dir" rlqueued "$dir/proj" --mode no-mistakes --yolo off --harness claude) || rc=$?
+  expect_code 1 "$rc" "fresh held dispatch should refuse: $out"
+  assert_contains "$out" "not dispatchable in state queued yes no" "wrong refusal: $out"
+
+  dir=$(new_case queuedhold rlblocked)
+  add_ship_task "$dir" rlblocked claude
+  seed_backlog "$dir" rlblocked queued
+  FM_HOME="$dir/home" "$ROOT/bin/fm-captain-hold.sh" hold rlblocked --reason "decision pending" >/dev/null || fail "hold failed"
+  rc=0
+  out=$(run_control "$dir" rlblocked relaunch --note continue) || rc=$?
+  expect_code 1 "$rc" "held queued relaunch should refuse: $out"
+  assert_contains "$out" "not dispatchable" "wrong relaunch refusal: $out"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "refusal stopped the agent"
+  pass "only in-flight relaunch preserves a captain hold and continues"
+}
+
 test_relaunch_reverifies_an_already_in_flight_item_instead_of_rewriting_it() {
   local dir out rc=0
   command -v tasks-axi >/dev/null 2>&1 || {
@@ -3607,6 +3647,7 @@ test_herdr_reclaim_refuses_an_agent_that_came_back
 test_herdr_reclaim_keeps_the_task_whole
 test_herdr_reclaim_of_a_secondmate_names_its_own_owner
 test_herdr_rebind_failure_from_a_plain_shell_names_the_real_cause
+test_relaunch_captain_hold
 test_relaunch_reverifies_an_already_in_flight_item_instead_of_rewriting_it
 test_relaunch_moves_a_drifted_item_back_in_flight
 test_away_branch_relaunch_accepts_existing_dispatchable_items

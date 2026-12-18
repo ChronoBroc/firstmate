@@ -87,6 +87,7 @@ A relaunch does take one session reference when the endpoint's own runtime recor
    An omp secondmate replacement likewise passes its [per-secondmate omp profile](configuration.md#per-secondmate-omp-profile) file check before the old agent stops.
    Ship and scout replacements also pass the [worker tool exclusion checks](configuration.md#worker-tool-exclusions-configcrew-exclude-tools) at this step.
    A Claude ship or scout replacement in a lean home also passes the [lean session allowlist check](configuration.md#changing-the-allowlist) here.
+   A ship or scout whose backlog item is not [eligible for relaunch](configuration.md#automatic-dispatch-and-completion), or cannot be read, is refused here too, before the old agent stops.
    While an away record stands, a ship or scout relaunch also meets the away spend cap here, while the old agent still runs: it is exempt only when that worker is actively working, and otherwise, with the cap full, it prints `deferred:` and exits 75 before anything is touched ([`bin/fm-afk-contract.sh`](../bin/fm-afk-contract.sh) SPEND CAP owns the rule).
    That exit is a wait for a worker to finish or for the captain's return, not a failed relaunch.
 2. **Safe checkpoint.**
