@@ -254,8 +254,8 @@ def exercise():
         rc, gen = run(a, busy + ' arm "$FM_HOME/parent" child')
         assert not rc
         # The argv each generated secondmate lifecycle writer passes.
-        writers = [(f"claude-hook {e}", f"apply busy --source claude-hook --event {e}")
-                   for e in ("user-prompt-submit", "stop-failure", "session-end")]
+        writers = [(f"claude-hook {e}", f"apply {v} --source claude-hook --event {e} --session-home \"$FM_HOME\"")
+                   for e, v in (("user-prompt-submit", "busy"), ("stop-failure", "idle"), ("session-end", "idle"))]
         writers += [("claude-hook progress", "progress"),
                     ("opencode-plugin", "apply busy --source opencode-plugin --event session.status"),
                     ("pi-ext", "apply busy --source pi-ext --event agent_start"),

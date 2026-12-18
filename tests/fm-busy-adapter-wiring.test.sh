@@ -70,6 +70,13 @@ switch (process.env.MODE) {
     await handlers["agent_start"]({}, ctx);
     break;
   case "turn-end": await handlers["turn_end"]({}, ctx); break;
+  case "agent-end": await handlers["agent_end"]({ willContinue: false }, ctx); break;
+  case "context": await handlers["context"]({ messages: [] }, ctx); break;
+  case "stream-cycle":
+    await handlers["context"]({ messages: [] }, ctx);
+    await handlers["message_update"]({ message: { role: "assistant", content: [{ type: "thinking", thinking: "reason" }] } }, ctx);
+    await handlers["message_end"]({ message: { role: "assistant" } }, ctx);
+    break;
   case "progress": await handlers["codex-native:progress"]({ type: "commandExecution", phase: "completed" }); break;
   default: throw new Error("unknown mode " + process.env.MODE);
 }
@@ -986,6 +993,10 @@ spawn_secondmate_harness() { # <case-dir> <id> <harness> [extra fake tools...]
     mkdir -p "$sm/.claude"
     cp "$SECONDMATE_LOCAL_SETTINGS" "$sm/.claude/settings.local.json"
   fi
+  if [ -n "${SECONDMATE_HARNESS_VERSION:-}" ]; then
+    # shellcheck disable=SC2016 # Expanded by the fake harness stub.
+    printf '#!/usr/bin/env bash\n[ "${1:-}" != --version ] || echo %s\nexit 0\n' "$SECONDMATE_HARNESS_VERSION" > "$fakebin/$harness"
+  fi
   : > "$case_dir/launch.log"
   FM_BACKEND=tmux FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" \
     fm_test_run_spawn "$primary" "$sm" "$fakebin" "$id" "$sm" "$harness" --secondmate
@@ -1296,6 +1307,105 @@ test_secondmate_opencode_plugin_closes_without_a_parent_turnend() {
   pass "an opencode secondmate plugin closes the parent busy record without a parent turn-end"
 }
 
+# A refused duplicate in a secondmate home shares the parent's busy generation.
+# Each generated lifecycle writer runs once under a session whose child-home
+# lock names a different live harness, then under the session the lock names.
+sm_lifecycle_run() { # <sm> <harness> <owner|refused> <command...>
+  local sm=$1 fake="$TMP_ROOT/fake-harness/$2" role=$3 holder='' status
+  shift 3
+  mkdir -p "$TMP_ROOT/fake-harness"
+  [ -e "$fake" ] || ln -s /bin/bash "$fake"
+  if [ "$role" = refused ]; then
+    "$fake" -c 'sleep 60; exit 0' &
+    holder=$!
+    printf '%s\n' "$holder" > "$sm/state/.lock"
+  fi
+  # shellcheck disable=SC2016 # Expanded by the fake harness shell.
+  env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID FM_TEST_LOCK="$sm/state/.lock" FM_TEST_ROLE="$role" "$fake" -c \
+    '[ "$FM_TEST_ROLE" = refused ] || printf "%s\n" "$$" > "$FM_TEST_LOCK"; "$@"; status=$?; exit "$status"' \
+    "$fake" "$@" >/dev/null 2>&1
+  status=$?
+  if [ -n "$holder" ]; then
+    kill "$holder" 2>/dev/null
+    wait "$holder" 2>/dev/null
+  fi
+  return "$status"
+}
+
+sm_lifecycle_records() { # <state> <id>
+  local f
+  for f in busy-state busy-gen progress model-stream model-stream-order turn-ended; do
+    [ -e "$1/$2.$f" ] || continue
+    printf '%s %s %s\n' "$f" "$(cksum < "$1/$2.$f")" "$(stat -f %m "$1/$2.$f" 2>/dev/null || stat -c %Y "$1/$2.$f")"
+  done
+}
+
+# <label> <sm> <state> <id> <harness> <expected verdict or -> <command...>
+check_sm_lifecycle_writer() {
+  local label=$1 sm=$2 state=$3 id=$4 harness=$5 expect=$6 before out
+  shift 6
+  touch -t 202001010000 "$state/$id.progress"
+  before=$(sm_lifecycle_records "$state" "$id")
+  sm_lifecycle_run "$sm" "$harness" refused "$@"
+  [ "$(sm_lifecycle_records "$state" "$id")" = "$before" ] \
+    || fail "$label: a refused secondmate session changed the parent's busy records"
+  sm_lifecycle_run "$sm" "$harness" owner "$@"
+  [ "$(sm_lifecycle_records "$state" "$id")" != "$before" ] \
+    || fail "$label: the owning secondmate session's event did not reach the parent's busy records"
+  [ "$expect" = - ] || {
+    out=$(classify "$harness" "$id" "$state")
+    [ "$out" = "$expect" ] || fail "$label: the owner's event must classify '$expect', got '$out'"
+  }
+}
+
+test_secondmate_lifecycle_writers_require_child_ownership() {
+  local case_dir sm state id out plugin ext version
+  export -f run_claude_hook drive_oc_plugin drive_pi_ext
+
+  case_dir="$TMP_ROOT/sm-own-claude" id=sm-own-claude sm="$case_dir/sm" state="$case_dir/primary/state"
+  out=$(spawn_secondmate_harness "$case_dir" "$id" claude) || fail "claude secondmate spawn failed: $out"
+  out="$state/$id.claude-settings.json"
+  check_sm_lifecycle_writer "claude UserPromptSubmit" "$sm" "$state" "$id" claude "busy claude-hook" run_claude_hook "$out" UserPromptSubmit
+  check_sm_lifecycle_writer "claude PreToolUse" "$sm" "$state" "$id" claude "busy claude-hook" run_claude_hook "$out" PreToolUse
+  check_sm_lifecycle_writer "claude StopFailure" "$sm" "$state" "$id" claude "idle claude-hook" run_claude_hook "$out" StopFailure
+  check_sm_lifecycle_writer "claude SessionEnd" "$sm" "$state" "$id" claude "idle claude-hook" run_claude_hook "$out" SessionEnd
+
+  for version in 1.4.0 2.0.21; do
+    case_dir="$TMP_ROOT/sm-own-oc-$version" id="sm-own-oc-${version%%.*}" sm="$case_dir/sm" state="$case_dir/primary/state"
+    out=$(SECONDMATE_HARNESS_VERSION=$version spawn_secondmate_harness "$case_dir" "$id" opencode) \
+      || fail "opencode $version secondmate spawn failed: $out"
+    plugin="$sm/.opencode/plugins/fm-busy-state.js"
+    if [ "$version" = 1.4.0 ]; then
+      check_sm_lifecycle_writer "opencode $version busy" "$sm" "$state" "$id" opencode "busy opencode-plugin" drive_oc_plugin "$plugin" "$(oc_status ses_main busy)"
+      check_sm_lifecycle_writer "opencode $version idle" "$sm" "$state" "$id" opencode "idle opencode-plugin" drive_oc_plugin "$plugin" "$(oc_status ses_main busy)" "$(oc_idle ses_main)"
+    else
+      check_sm_lifecycle_writer "opencode $version busy" "$sm" "$state" "$id" opencode "busy opencode-plugin" drive_oc_plugin "$plugin" "$(oc_exec_started ses_main)"
+      check_sm_lifecycle_writer "opencode $version idle" "$sm" "$state" "$id" opencode "idle opencode-plugin" drive_oc_plugin "$plugin" "$(oc_exec_started ses_main)" "$(oc_exec_terminal ses_main succeeded)"
+    fi
+  done
+
+  for harness in pi pi-signed; do
+    case_dir="$TMP_ROOT/sm-own-$harness" id="sm-own-$harness" sm="$case_dir/sm" state="$case_dir/primary/state"
+    out=$(FM_STREAM_SILENT_MAX_SECS=300 SECONDMATE_HARNESS_VERSION=1.2.0 spawn_secondmate_harness "$case_dir" "$id" "$harness") \
+      || fail "$harness secondmate spawn failed: $out"
+    ext="$state/$id.pi-ext.ts"
+    check_sm_lifecycle_writer "$harness agent_start" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" agent-start
+    check_sm_lifecycle_writer "$harness stream open" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" context
+    [ -e "$state/$id.model-stream" ] || fail "$harness: the owner's context did not open stream evidence"
+    check_sm_lifecycle_writer "$harness stream progress and close" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" stream-cycle
+    [ ! -e "$state/$id.model-stream" ] || fail "$harness: the owner's assistant end did not close stream evidence"
+    check_sm_lifecycle_writer "$harness progress" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" progress
+    check_sm_lifecycle_writer "$harness agent_settled" "$sm" "$state" "$id" pi "idle pi-ext" drive_pi_ext "$ext" settle-idle
+  done
+
+  case_dir="$TMP_ROOT/sm-own-omp" id=sm-own-omp sm="$case_dir/sm" state="$case_dir/primary/state"
+  out=$(spawn_secondmate_harness "$case_dir" "$id" omp) || fail "omp secondmate spawn failed: $out"
+  ext="$state/$id.omp-ext.ts"
+  check_sm_lifecycle_writer "omp agent_start" "$sm" "$state" "$id" omp "busy omp-ext" drive_pi_ext "$ext" agent-start
+  check_sm_lifecycle_writer "omp agent_end" "$sm" "$state" "$id" omp "idle omp-ext" drive_pi_ext "$ext" agent-end
+  pass "every generated secondmate lifecycle writer is refused for a non-owning session and applied for the owner"
+}
+
 # A raw launch command carries none of the launch-template flags (--settings,
 # -e) that load the secondmate wiring, so a record armed for it would never be
 # updated by the launched command.
@@ -1383,6 +1493,7 @@ test_secondmate_pi_extension_reports_busy_without_a_parent_turnend
 test_secondmate_omp_extension_reports_busy_without_a_parent_turnend
 test_secondmate_opencode_plugin_closes_without_a_parent_turnend
 test_secondmate_codex_and_grok_do_not_arm_a_parent_turnend
+test_secondmate_lifecycle_writers_require_child_ownership
 test_pi_extension_semantic_lifecycle
 test_pi_extension_serializes_settle_before_next_start
 test_pi_extension_stale_incarnation_rejected
