@@ -40,6 +40,18 @@ def earlier(stamp):
     return "Mon Jan  1 00:00:00 2024"
 
 
+def malformed_births(stamp):
+    # Stamps of each supported provider's form that no real process birth can
+    # have: a truncated or non-canonical boot UUID, a padded or empty tick
+    # count, an impossible clock or calendar date, and a weekday that the date
+    # (2024-01-01, a Monday) does not fall on.
+    boot = stamp.split("@", 1)[1] if stamp.startswith("proc-starttime=") else "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+    return ["garbage", "proc-starttime=123@a", "proc-starttime=0123@" + boot,
+            "proc-starttime=123@" + boot.upper(), "proc-starttime=@" + boot, "win-ticks=", "win-ticks=0",
+            "Foo Bar 39 29:59:69 2024", "Mon Jan  1 24:00:00 2024", "Thu Feb 30 00:00:00 2024",
+            "Tue Jan  1 00:00:00 2024", "Mon Jan 01 00:00:00 2024"]
+
+
 def reset():
     for path in state.glob(".*"):
         if path.is_dir():
@@ -195,7 +207,13 @@ def first_sight(variant):
             wrapped = detached(wrapper)[0]
             marker = st / ".main-sessions" / f"{spare}.background"
             marked = marker.exists()
+            damaged_marks = []
             if marked:
+                # A damaged birth in the marker proves no pid reuse, so the
+                # classified loop stays a non-owner.
+                for bad in malformed_births(birth(spare)):
+                    marker.write_text(f"v1\t{st.resolve()}\t{spare}\t{bad}\n")
+                    damaged_marks.append(detached(wrapper)[0])
                 marker.unlink()
             unmarked = detached(wrapper)[0]
         check(first[0] == 1 and restart in first[1] and ppid != str(launcher.pid) and later[0] == 1
@@ -204,6 +222,8 @@ def first_sight(variant):
         check(fresh == 0 and fresh_owner and again[0] == 1,
               f"a foreground session still acquires after the {variant} background loop is classified")
         check(retry[0] == 1 and retry_held, f"a failed first probe keeps the {variant} background loop off a missing lock")
+        check(damaged_marks and set(damaged_marks) == {1},
+              f"a damaged {variant} background marker birth does not release the classified loop")
         check(direct == 1 and wrapped == 1 and marked and unmarked == 0,
               f"direct and shell-wrapped readers under the {variant} background loop do not own its publication")
     finally:
@@ -346,7 +366,9 @@ def exercise():
         # A malformed birth in the publication proves nothing about either
         # registered process, so the lock naming the surviving front-end is
         # neither reclaimed nor reported stale.
-        for loop_birth, line_birth in ((earlier(b_birth), "garbage"), ("garbage", a_birth)):
+        cases = [(earlier(b_birth), bad, "front-end") for bad in malformed_births(a_birth)]
+        cases += [(bad, a_birth, "loop") for bad in malformed_births(a_birth)]
+        for loop_birth, line_birth, which in cases:
             for damaged in (False, True):
                 reset()
                 register(other.pid, loop_birth, a.pid, line_birth)
@@ -356,7 +378,7 @@ def exercise():
                 seen = run(b, status)[1]
                 rc, out = run(b, cmd)
                 check(rc == 1 and lock.read_text() == before and not seen.startswith("lock: stale"),
-                      f"a malformed {'front-end' if loop_birth != 'garbage' else 'loop'} birth does not"
+                      f"a malformed {which} birth {(line_birth if which == 'front-end' else loop_birth)!r} does not"
                       f" prove departure ({'damaged' if damaged else 'intact'} lock)")
         # A damaged line naming another process born with the front-end's
         # recorded birth is not the front-end.

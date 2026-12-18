@@ -51,15 +51,43 @@ fm_process_start() {
   printf '%s\n' "$stamp"
 }
 
-# True when $1 has a form fm_main_birth produces: a /proc start tick bound to
-# its boot, Windows start ticks, or a UTC ps lstart.
-fm_main_birth_valid() {  # <stamp>
-  local lstart='^[A-Z][a-z]{2} [A-Z][a-z]{2} [ 1-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-6][0-9] [0-9]{4}$'
+# Print the form of birth stamp $1 as fm_main_birth produces it: proc, a
+# canonical /proc start tick bound to its kernel boot UUID; win, Windows start
+# ticks; or lstart, a real UTC ps lstart date whose weekday matches. False
+# for anything else.
+fm_main_birth_form() {  # <stamp>
+  local uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+  local lstart='^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ 1-3][0-9]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] ([1-9][0-9]{3})$'
+  local months=JanFebMarAprMayJunJulAugSepOctNovDec days=SunMonTueWedThuFriSat
+  local wday mon day year len y offsets=(0 3 2 5 0 3 5 1 4 6 2 4)
   case "$1" in
-    proc-starttime=*) [[ $1 =~ ^proc-starttime=[0-9]+@[0-9a-f-]+$ ]] ;;
-    win-ticks=*) [[ $1 =~ ^win-ticks=[0-9]+$ ]] ;;
-    *) [[ $1 =~ $lstart ]] ;;
+    proc-starttime=*)
+      [[ $1 =~ ^proc-starttime=(0|[1-9][0-9]{0,18})@$uuid$ ]] || return 1
+      echo proc; return ;;
+    win-ticks=*)
+      [[ $1 =~ ^win-ticks=[1-9][0-9]{0,18}$ ]] || return 1
+      echo win; return ;;
   esac
+  [[ $1 =~ $lstart ]] || return 1
+  wday=${days%%"${BASH_REMATCH[1]}"*} mon=${months%%"${BASH_REMATCH[2]}"*}
+  wday=$((${#wday} / 3)) mon=$((${#mon} / 3 + 1))
+  day=${BASH_REMATCH[3]# } year=${BASH_REMATCH[5]}
+  case "$day" in 0*) return 1 ;; esac
+  case $mon in
+    2) len=28
+      if (( year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) )); then len=29; fi ;;
+    4|6|9|11) len=30 ;;
+    *) len=31 ;;
+  esac
+  (( day >= 1 && day <= len )) || return 1
+  y=$year
+  (( mon >= 3 )) || y=$((y - 1))
+  (( (y + y / 4 - y / 100 + y / 400 + offsets[mon - 1] + day) % 7 == wday )) || return 1
+  echo lstart
+}
+
+fm_main_birth_valid() {  # <stamp>
+  fm_main_birth_form "$1" >/dev/null
 }
 
 fm_main_record_path() {
@@ -84,13 +112,13 @@ fm_main_owner_read() {
 }
 
 # True when observed birth $1 is positive evidence that a different process
-# now holds a pid registered with birth $2: both are of the same form and differ.
+# now holds a pid registered with birth $2: both are valid stamps of the same
+# form and differ.
 _fm_main_birth_differs() {  # <observed> <registered>
-  [ -n "$1" ] && [ "$1" != "$2" ] || return 1
-  case "$1:$2" in
-    proc-starttime=*:proc-starttime=*|win-ticks=*:win-ticks=*) ;;
-    proc-starttime=*:*|*:proc-starttime=*|win-ticks=*:*|*:win-ticks=*) return 1 ;;
-  esac
+  local observed registered
+  [ "$1" != "$2" ] || return 1
+  observed=$(fm_main_birth_form "$1") && registered=$(fm_main_birth_form "$2") || return 1
+  [ "$observed" = "$registered" ]
 }
 
 # True when the process registered as pid $1 with birth $2 has positively
