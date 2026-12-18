@@ -367,7 +367,9 @@ fm_session_lock_decide() {  # <state>
   fi
   case "$FM_SESSION_LOCK_ANCHOR_STATE" in
     alive|unknown)
-      if ! fm_harness_pid_listed "$FM_SESSION_LOCK_ANCHOR_PID" "$pids"; then
+      if ! fm_harness_pid_listed "$FM_SESSION_LOCK_ANCHOR_PID" "$pids" &&
+        ! { fm_main_owner_read "$state" && [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$FM_MAIN_LOOP" ] &&
+          fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; }; then
         FM_SESSION_LOCK_FOREIGN_OWNER_PID=$FM_SESSION_LOCK_ANCHOR_PID
         if ! fm_harness_ancestry_complete "$pids"; then
           FM_SESSION_LOCK_DECISION=unknown
@@ -492,13 +494,48 @@ fm_session_lock_decision_reason_text() {
 # valid line 1 whose identity cannot be read and that is not otherwise
 # classified is unknown with FM_LOCK_INSPECT_DETAIL holder-unverified. A
 # line 1 that is not held beside a sidecar that exists but cannot be read is
-# unknown too, with FM_LOCK_INSPECT_DETAIL sidecar-unreadable. Existence of a lock file, a session
+# unknown too, with FM_LOCK_INSPECT_DETAIL sidecar-unreadable. A migrated home
+# is classified by its registered incarnation instead
+# (_fm_session_lock_inspect_registered). Existence of a lock file, a session
 # record, or a pane is never treated as liveness.
 # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
 FM_LOCK_INSPECT_STATE=unknown
 FM_LOCK_INSPECT_PID=
 FM_LOCK_INSPECT_LIVE_HARNESS=unknown
 FM_LOCK_INSPECT_DETAIL=
+# A migrated home whose line 1 is the published line is held only while its
+# registered loop is the registered
+# incarnation. A departed loop is stale whatever line 1 now names, and a loop
+# whose birth or harness identity cannot be established is unknown.
+# shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+_fm_session_lock_inspect_registered() {  # <line-pid>
+  local birth
+  FM_LOCK_INSPECT_STATE=unknown
+  FM_LOCK_INSPECT_LIVE_HARNESS=unknown
+  fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
+  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ]; then
+    FM_LOCK_INSPECT_STATE=stale
+    FM_LOCK_INSPECT_LIVE_HARNESS=false
+    return 0
+  fi
+  if birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null) && _fm_main_birth_differs "$birth" "$FM_MAIN_BIRTH"; then
+    FM_LOCK_INSPECT_STATE=stale
+    FM_LOCK_INSPECT_LIVE_HARNESS=false
+    return 0
+  fi
+  if [ "$birth" != "$FM_MAIN_BIRTH" ] || [ "$FM_SESSION_LOCK_PID_VERDICT" != readable ] ||
+    ! fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
+    FM_LOCK_INSPECT_PID=$FM_MAIN_LOOP
+    FM_LOCK_INSPECT_DETAIL='anchor-unverified'
+    return 0
+  fi
+  FM_LOCK_INSPECT_STATE=held
+  FM_LOCK_INSPECT_LIVE_HARNESS=true
+  if [ "$1" != "$FM_MAIN_LOOP" ] && [ "$(fm_main_birth "$1" 2>/dev/null)" != "$FM_MAIN_LINE_BIRTH" ]; then
+    FM_LOCK_INSPECT_PID=$FM_MAIN_LOOP
+  fi
+}
+
 fm_session_lock_inspect() {  # <state>
   local state=$1 lock pid
   # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
@@ -535,6 +572,10 @@ fm_session_lock_inspect() {  # <state>
   # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
   FM_LOCK_INSPECT_PID=$pid
   fm_session_pid_valid "$pid" || return 0
+  if [ -e "$state/.lock-format" ] && [ "$pid" = "$FM_MAIN_LINE" ]; then
+    _fm_session_lock_inspect_registered "$pid"
+    return 0
+  fi
   # One verdict for every identity form. A tagged Windows pid is resolved by
   # this same call through the Windows table, so the match below is the single
   # place "live verified harness" is decided; deciding it a second time ahead

@@ -69,6 +69,13 @@ done
 printf '%s\n' "$$" > "$FM_HOME/state/frontend-pid"
 CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" > "$FM_HOME/state/frontend-lock.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/frontend-lock.rc"
+[ ! -e "$FM_HOME/state/.lock-session" ] || cp "$FM_HOME/state/.lock-session" "$FM_HOME/state/frontend-sidecar"
+# The launcher hands its model loop a one-use token in the launch environment.
+token_file=$(mktemp)
+"$FM_HOME/bin/fm-lock.sh" handoff > "$token_file" 2> "$FM_HOME/state/frontend-handoff.out"
+FM_LOCK_HANDOFF=$(cat "$token_file")
+rm -f "$token_file"
+export FM_LOCK_HANDOFF
 "$FM_FIXTURE_CLAUDE" "$FM_HOME/daemon.sh" &
 disown
 while [ ! -e "$FM_HOME/state/stop-frontend" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -92,6 +99,8 @@ exit 0
 SH
   cat > "$dir/spare.sh" <<'SH'
 #!/usr/bin/env bash
+CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" > "$FM_HOME/state/spare-start.out" 2>&1
+printf '%s\n' "$?" > "$FM_HOME/state/spare-start.rc"
 printf '%s\n' "$$" > "$FM_HOME/state/spare-pid"
 n=1
 while [ ! -e "$FM_HOME/state/stop-spare" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -210,12 +219,15 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   expect_code 0 "$(tr -d '[:space:]' < "$dir/state/frontend-lock.rc")" "the front-end could not acquire the lock: $(cat "$dir/state/frontend-lock.out")"
   [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$frontend" ] \
     || fail "the front-end's lock names $(cat "$dir/state/.lock"), expected its own pid $frontend"
-  [ ! -e "$dir/state/.lock-session" ] \
-    || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/.lock-session")"
+  [ ! -e "$dir/state/frontend-sidecar" ] \
+    || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/frontend-sidecar")"
 
-  # Model a pre-upgrade front with its distinct, previously recorded loop.
-  rm -f "$dir/state/.lock-owner" "$dir/state/.lock-format"
-  printf 'S1\nanchor=%s\nanchor-start=%s\n' "$spare" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$spare")" > "$dir/state/.lock-session"
+  # The spawned model loop redeems the launcher's token at its session start:
+  # it takes over the registration while line 1 stays on the live front-end.
+  expect_code 0 "$(tr -d '[:space:]' < "$dir/state/spare-start.rc")" "the spawned loop could not redeem the launcher handoff: $(cat "$dir/state/spare-start.out") $(cat "$dir/state/frontend-handoff.out")"
+  [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$frontend" ] || fail "the handoff moved line 1 off the front-end: $(cat "$dir/state/.lock")"
+  FM_HOME="$dir" "$ROOT/bin/fm-lock.sh" status --identity | grep -q "^identity: registered loop $spare " \
+    || fail "the handoff did not register the spawned loop: $(FM_HOME="$dir" "$ROOT/bin/fm-lock.sh" status --identity)"
 
   # Phase 1: the healthy contiguous chain, the session's own id. Line 1 stays on
   # the front-end, an ancestor, and the sidecar records the id with the spare,

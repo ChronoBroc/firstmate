@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 Path = pathlib.Path
 bin_dir = Path(__file__).resolve().parents[1] / "bin"
@@ -56,10 +57,10 @@ def register(loop_pid, stamp, line, line_stamp):
     (state / ".lock").write_text(f"{line}\n")
 
 
-def loop():
+def loop(extra=None):
     p = subprocess.Popen([home / "claude", "--norc", "--noprofile"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, env=env)
+                         stderr=subprocess.STDOUT, text=True, env=dict(env, **(extra or {})))
     run(p, "export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=S1")
     return p
 
@@ -81,7 +82,8 @@ def grant(pid):
     try:
         # Reparent before exec so the operator does not descend from the fixture.
         r, w = os.pipe()
-        args = [str(bin_dir / "fm-lock.sh"), "recover", "--loop", str(pid), "--start", start(pid)]
+        stamp = subprocess.check_output([bin_dir / "fm-lock.sh", "identify", str(pid)], text=True, env=env).strip()
+        args = [str(bin_dir / "fm-lock.sh"), "recover", "--loop", str(pid), "--start", stamp]
         os.set_inheritable(w, True)
         child = os.fork()
         if not child:
@@ -204,6 +206,57 @@ def exercise():
         _, ident = run(a, '"$B/fm-lock.sh" status --identity')
         check(rc == 1 and record.read_bytes() == before and f"identity: registered loop {a.pid} " in ident,
               "failed publication restores the registration")
+        reset()
+        register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
+        side.write_text(f"S1\nanchor={a.pid}\n")
+        rc, out = run(b, cmd)
+        check(rc == 0 and lock.read_text() == f"{b.pid}\n", "registered reuse beside a sidecar without a start")
+
+        status = '"$B/fm-lock.sh" status'
+        reset()
+        register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
+        reused = run(b, status)[1]
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        reset()
+        register(gone.pid, earlier(a_birth), front, birth(front))
+        departed = run(b, status)[1]
+        reset()
+        register(a.pid, a_birth, a.pid, a_birth)
+        live = run(b, status)[1]
+        check(reused.startswith("lock: stale") and departed.startswith("lock: stale")
+              and live == f"lock: held by live harness pid {a.pid}\n", "inspection checks the registered incarnation")
+
+        for name, text in (("missing", None), ("damaged", "garbage\n")):
+            reset()
+            register(a.pid, a_birth, front, birth(front))
+            (state / ".lease-t1").write_text(f"main\t{front}\t{int(time.time())}\n")
+            if text is None:
+                lock.unlink()
+            else:
+                lock.write_text(text)
+            rc, out = run(a, cmd)
+            held = run(a, '"$B/fm-lease.sh" check t1')[1].split()
+            check(rc == 0 and lock.read_text() == f"{a.pid}\n" and held[:2] == ["main", str(a.pid)],
+                  f"{name} lock repair moves the front-end lease")
+
+        reset()
+        subprocess.run([bin_dir / "fm-lock.sh"], env=env, check=True, capture_output=True)
+        token = subprocess.check_output([bin_dir / "fm-lock.sh", "handoff"], text=True, env=env).strip()
+        wrong, child, replay = (loop({"FM_LOCK_HANDOFF": t}) for t in ("0" * 32, token, token))
+        try:
+            refused = [run(p, cmd)[0] for p in (wrong, b)]
+            rc, out = run(child, cmd)
+            ident = run(child, '"$B/fm-lock.sh" status --identity')[1]
+            check(refused == [1, 1] and rc == 0 and lock.read_text() == f"{front}\n"
+                  and f"identity: registered loop {child.pid} " in ident, "launcher handoff admits only its token holder")
+            check(run(replay, cmd)[0] == 1 and run(child, cmd)[0] == 0 and run(b, cmd)[0] == 1,
+                  "launcher handoff token is single-use")
+        finally:
+            for p in (wrong, child, replay):
+                p.stdin.close()
+                p.wait()
+
         reset()
         gone = subprocess.Popen(["true"])
         gone.wait()

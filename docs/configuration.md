@@ -156,6 +156,13 @@ A refused session stays read-only.
 Restore process visibility and state directory permissions before retrying an unreadable lock.
 On Windows the tagged loop requires PowerShell access to its process creation time.
 
+A launcher that acquires the lock before it spawns its model loop hands that loop one admission.
+After its own acquisition the launcher runs `bin/fm-lock.sh handoff`, which prints a one-use token, and sets it as `FM_LOCK_HANDOFF` in the launch environment of the loop it spawns.
+That loop's session start then takes over the registration while line 1 stays on the launcher.
+Only a loop under the registered launcher, with a verified birth, that presents the matching token is admitted, once, under the claim lock.
+The home stores only a hash of the token, bound to the home, the launcher birth and its registration.
+A sibling without the token, a wrong token and a replayed token are refused.
+
 A shared launcher alone cannot distinguish the original from a resumed duplicate.
 This can also happen when a helper chain changed and a legacy sidecar records only an ID.
 Use attended recovery only after checking which loop belongs to the intended terminal.
