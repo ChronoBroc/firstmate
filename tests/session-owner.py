@@ -316,6 +316,35 @@ def exercise():
         other = subprocess.Popen(["true"])
         other.wait()
         status = '"$B/fm-lock.sh" status'
+        # The departed loop's pid is reused by a live harness and written on
+        # line 1 while the registered front-end survives.
+        b_birth = birth(b.pid)
+        for front_birth, held in ((a_birth, True), (earlier(a_birth), False)):
+            reset()
+            register(b.pid, earlier(b_birth), a.pid, front_birth)
+            lock.write_text(f"{b.pid}\n")
+            seen = run(b, status)[1]
+            rc, out = run(b, cmd)
+            if held:
+                check(rc == 1 and lock.read_text() == f"{b.pid}\n" and f"pid {a.pid}" in out
+                      and seen == f"lock: held by live harness pid {a.pid}\n",
+                      "a reused loop pid on line 1 does not bypass the surviving front-end")
+            else:
+                check(rc == 0 and lock.read_text() == f"{b.pid}\n" and seen.startswith("lock: stale"),
+                      "a reused loop pid on line 1 is reclaimable once the front-end departs")
+        # A damaged line naming another process born with the front-end's
+        # recorded birth is not the front-end.
+        sleeper = subprocess.Popen(["sleep", "120"])
+        try:
+            reset()
+            register(a.pid, a_birth, front, birth(sleeper.pid))
+            lock.write_text(f"{sleeper.pid}\n")
+            seen = run(b, status)[1]
+            check(seen == f"lock: held by live harness pid {a.pid}\n",
+                  "inspection names the registered loop, not a process sharing the front-end birth")
+        finally:
+            sleeper.kill()
+            sleeper.wait()
         shapes = (("intact", f"{a.pid}\n"), ("missing", None), ("damaged", "garbage\n"), ("zero", "0\n"),
                   ("double zero", "00\n"), ("dead loop", f"{gone.pid}\n"), ("dead", f"{other.pid}\n"))
         for name, text in shapes:
@@ -349,8 +378,6 @@ def exercise():
             check(rc == 1 and (lock.read_text() if lock.exists() else None) == text and f"pid {a.pid}" in out
                   and seen == f"lock: held by live harness pid {a.pid}\n",
                   f"a conflicting live sidecar anchor blocks reclaim, {name} lock")
-            if name == "intact":
-                continue
             # The surviving original keeps the home and repairs the line.
             reset()
             register(a.pid, a_birth, front, birth(front))

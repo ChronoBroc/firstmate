@@ -284,14 +284,17 @@ fm_main_background_seen() {  # <state> <pids>
 }
 
 # True when line $2 of home $1 names no holder: it is not a pid, or the home is
-# registered and the line is neither its published line nor a live holder.
+# registered and the line is not its published line but its registered loop pid,
+# which only the registration identifies, or names no live holder.
 fm_main_line_damaged() {  # <state> <line>
   fm_session_pid_valid "$2" || return 0
-  fm_main_owner_read "$1" && [ "$2" != "$FM_MAIN_LINE" ] && ! fm_session_lock_pid_blocks_reclaim "$2"
+  fm_main_owner_read "$1" && [ "$2" != "$FM_MAIN_LINE" ] || return 1
+  [ "$2" = "$FM_MAIN_LOOP" ] || ! fm_session_lock_pid_blocks_reclaim "$2"
 }
 
-# True while pid $1 is still the published front-end incarnation.
+# True while pid $1 is the published front-end and still its incarnation.
 _fm_main_line_current() {  # <pid>
+  [ "$1" = "$FM_MAIN_LINE" ] || return 1
   fm_session_lock_pid_verdict "$1"
   [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ] && [ "$(fm_main_birth "$1" 2>/dev/null)" = "$FM_MAIN_LINE_BIRTH" ]
 }
@@ -329,7 +332,7 @@ fm_main_decide() {
   esac
   if [ "$departed" = 1 ]; then
     FM_SESSION_LOCK_DECISION_REASON=owner-unverified
-    if [ "$line" = "$FM_MAIN_LOOP" ] || { [ "$line" = "$FM_MAIN_LINE" ] && fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH"; }; then
+    if [ "$line" = "$FM_MAIN_LINE" ] && { [ "$line" = "$FM_MAIN_LOOP" ] || fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH"; }; then
       FM_SESSION_LOCK_DECISION_REASON=owner-departed
     elif [ "$line" = "$FM_MAIN_LINE" ] && fm_harness_pid_listed "$line" "$pids" &&
       [ "$(fm_main_birth "$line")" = "$FM_MAIN_LINE_BIRTH" ]; then
@@ -650,10 +653,13 @@ FM_LOCK_INSPECT_STATE=unknown
 FM_LOCK_INSPECT_PID=
 FM_LOCK_INSPECT_LIVE_HARNESS=unknown
 FM_LOCK_INSPECT_DETAIL=
-# A migrated home whose line 1 is the published line is held only while its
-# registered loop is the registered
-# incarnation. A departed loop is stale whatever line 1 now names, and a loop
-# whose birth or harness identity cannot be established is unknown.
+# A migrated home whose line 1 is the published line, or is damaged, is held
+# while its registered loop is the registered incarnation. After that loop
+# departs it is held by a distinct published front-end that is still its
+# registered incarnation, and is otherwise stale here; a stale result then
+# still yields to a live or unverifiable sidecar anchor in
+# fm_session_lock_inspect. A loop or front-end whose birth or harness identity
+# cannot be established is unknown.
 # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
 _fm_session_lock_inspect_registered() {  # <line-pid>
   local birth

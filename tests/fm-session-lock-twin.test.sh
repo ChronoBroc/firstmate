@@ -107,6 +107,9 @@ for role in "$@"; do
 done
 while [ ! -e "$FM_HOME/state/stop-front" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
   && [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do
+  if [ -e "$FM_HOME/state/hold-front" ]; then
+    exec -a "$FM_FIXTURE_CLAUDE" perl -e 'select(undef, undef, undef, 0.05) until -e $ARGV[0]' "$FM_HOME/state/stop-front"
+  fi
   sleep 0.05
 done
 exit 0
@@ -361,21 +364,34 @@ test_e2e_sibling_model_loops_under_a_shared_front_end() {
   cmp -s "$dir/sidecar-before-dup" "$dir/state/.lock-session" \
     || fail "the unverified duplicate changed the sidecar: $(cat "$dir/state/.lock-session")"
 
-  : > "$dir/state/stop-sib-orig"
+  # The front-end stops reaping and the original loop exits: until the
+  # front-end reaps it, the original is a zombie that still answers kill -0.
+  : > "$dir/state/hold-front"
   local i=0
-  while [ "$i" -lt 200 ] && kill -0 "$orig" 2>/dev/null; do
+  while [ "$i" -lt 200 ] && ! ps -o args= -p "$front" 2>/dev/null | grep -q 'select(undef'; do
     sleep 0.05
     i=$((i + 1))
   done
-  kill -0 "$orig" 2>/dev/null && fail "the original loop did not exit"
+  ps -o args= -p "$front" 2>/dev/null | grep -q 'select(undef' || fail "the front-end did not stop reaping"
+  : > "$dir/state/stop-sib-orig"
+  i=0
+  while [ "$i" -lt 200 ] && ! ps -o stat= -p "$orig" 2>/dev/null | grep -q Z; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  ps -o stat= -p "$orig" 2>/dev/null | grep -q Z || fail "the original loop did not become an unreaped zombie"
+  kill -0 "$orig" 2>/dev/null || fail "the unreaped original no longer answers kill -0"
   fire_twin "$dir" sib-dup 3
-  expect_code 0 "$(twin_value "$dir" sib-dup 3 lock.rc)" "the surviving loop could not own its front-end's lock after the original loop exited: $(cat "$dir/state/sib-dup-3/lock.out")"
+  expect_code 0 "$(twin_value "$dir" sib-dup 3 lock.rc)" "the surviving loop could not own its front-end's lock while the original loop was an unreaped zombie: $(cat "$dir/state/sib-dup-3/lock.out")"
   [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$front" ] || fail "the surviving loop moved line 1 off the front-end"
+  [ "$(tr -d '[:space:]' < "$dir/state/front-pid")" = "$front" ] || fail "the shared front-end pid changed"
+  kill -0 "$front" 2>/dev/null || fail "the shared front-end did not survive"
   anchored_sidecar "$dir/state/.lock-session" S1 "$dup" \
     || fail "the surviving loop did not record itself as the anchor: $(cat "$dir/state/.lock-session")"
+  ps -o stat= -p "$orig" 2>/dev/null | grep -q Z || fail "the original was reaped before the sibling's acquisition was checked"
   : > "$dir/state/stop-sib-dup"
   : > "$dir/state/stop-front"
-  pass "session-lock e2e: a duplicate model loop under a shared front-end is refused while the original loop lives, and the surviving loop owns the lock once it has exited"
+  pass "session-lock e2e: a duplicate model loop under a shared front-end is refused while the original loop lives, and the surviving loop owns the lock through the surviving front-end while the original is still an unreaped zombie"
 }
 
 

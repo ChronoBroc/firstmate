@@ -494,7 +494,8 @@ decide_prior_owner() {
         echo "lock acquired: harness pid $old"
         exit 0
       fi
-      if [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && fm_session_lock_pid_blocks_reclaim "$old"; then
+      if [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && ! fm_main_line_damaged "$STATE" "$old" &&
+        fm_session_lock_pid_blocks_reclaim "$old"; then
         refuse_live_owner "$old"
       fi ;;
   esac
