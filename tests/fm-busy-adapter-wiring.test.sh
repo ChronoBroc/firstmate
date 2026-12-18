@@ -72,11 +72,6 @@ switch (process.env.MODE) {
   case "turn-end": await handlers["turn_end"]({}, ctx); break;
   case "agent-end": await handlers["agent_end"]({ willContinue: false }, ctx); break;
   case "context": await handlers["context"]({ messages: [] }, ctx); break;
-  case "stream-cycle":
-    await handlers["context"]({ messages: [] }, ctx);
-    await handlers["message_update"]({ message: { role: "assistant", content: [{ type: "thinking", thinking: "reason" }] } }, ctx);
-    await handlers["message_end"]({ message: { role: "assistant" } }, ctx);
-    break;
   case "progress": await handlers["codex-native:progress"]({ type: "commandExecution", phase: "completed" }); break;
   default: throw new Error("unknown mode " + process.env.MODE);
 }
@@ -1332,12 +1327,100 @@ sm_lifecycle_run() { # <sm> <harness> <owner|refused> <command...>
   return "$status"
 }
 
+if [ "$(uname)" = Darwin ]; then
+  sm_lifecycle_mtime() { /usr/bin/stat -f %m "$1"; }
+else
+  sm_lifecycle_mtime() { stat -c %Y "$1"; }
+fi
+
 sm_lifecycle_records() { # <state> <id>
   local f
-  for f in busy-state busy-gen progress model-stream model-stream-order turn-ended; do
+  for f in busy-state busy-gen progress model-stream model-stream-order model-progress turn-ended; do
     [ -e "$1/$2.$f" ] || continue
-    printf '%s %s %s\n' "$f" "$(cksum < "$1/$2.$f")" "$(stat -f %m "$1/$2.$f" 2>/dev/null || stat -c %Y "$1/$2.$f")"
+    printf '%s %s %s\n' "$f" "$(cksum < "$1/$2.$f")" "$(sm_lifecycle_mtime "$1/$2.$f")"
   done
+}
+
+# One generated Pi extension instance keeps its accepted stream request while
+# the child-home lock moves between it and a different live harness, so stream
+# progress and close are refused or applied against the same open request.
+SM_STREAM_DRIVER='
+import { pathToFileURL } from "node:url";
+import { createInterface } from "node:readline";
+const mod = await import(pathToFileURL(process.env.EXT_PATH).href);
+const h = {};
+mod.default({ on: (n, f) => { h[n] = f; }, events: { on: (n, f) => { h[n] = f; } } });
+const ctx = { isIdle: () => true };
+let clock = Date.now(), n = 0;
+Date.now = () => clock;
+for await (const line of createInterface({ input: process.stdin })) {
+  clock += 2000; n += 1;
+  if (line === "open") await h.context({ messages: [] }, ctx);
+  if (line === "progress") await h.message_update({ message: { role: "assistant", content: [{ type: "thinking", thinking: "step " + n }] } }, ctx);
+  if (line === "close") await h.message_end({ message: { role: "assistant" } }, ctx);
+  process.stdout.write("done\n");
+}'
+
+sm_stream_step() { # <owner|refused> <open|progress|close>
+  local tries=0
+  if [ "$1" = owner ]; then
+    printf '%s\n' "$SM_STREAM_PID" > "$SM_STREAM_SM/state/.lock"
+  else
+    printf '%s\n' "$SM_STREAM_HOLDER" > "$SM_STREAM_SM/state/.lock"
+  fi
+  SM_STREAM_STEPS=$((SM_STREAM_STEPS + 1))
+  printf '%s\n' "$2" >&7
+  while [ "$(grep -c . "$SM_STREAM_OUT")" -lt "$SM_STREAM_STEPS" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 300 ] || return 1
+    sleep 0.1
+  done
+}
+
+sm_stream_rev() { # <record>
+  sed -n 's/.* rev=\([0-9]*\) .*/\1/p' "$1"
+}
+
+# <label> <sm> <state> <id> <ext>
+check_sm_stream_ownership() {
+  local label=$1 state=$3 id=$4 fake="$TMP_ROOT/fake-harness/pi" dir before rev
+  SM_STREAM_SM=$2
+  dir=$(mktemp -d "$TMP_ROOT/stream.XXXXXX")
+  mkfifo "$dir/in"
+  : > "$dir/out"
+  SM_STREAM_OUT=$dir/out SM_STREAM_STEPS=0
+  exec 7<>"$dir/in"
+  mkdir -p "$TMP_ROOT/fake-harness"
+  [ -e "$fake" ] || ln -s /bin/bash "$fake"
+  # shellcheck disable=SC2016 # Expanded by the fake harness shell.
+  env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID EXT_PATH="$5" "$fake" -c \
+    'node --input-type=module -e "$1"; status=$?; exit "$status"' "$fake" "$SM_STREAM_DRIVER" <"$dir/in" >"$dir/out" 2>/dev/null 7>&- &
+  SM_STREAM_PID=$!
+  "$fake" -c 'sleep 120; exit 0' 7>&- &
+  SM_STREAM_HOLDER=$!
+
+  sm_stream_step owner open || fail "$label: the stream driver did not answer"
+  rev=$(sm_stream_rev "$state/$id.model-stream")
+  [ "$rev" = 1 ] || fail "$label: the owner's open did not record an accepted request, got rev '$rev'"
+  before=$(sm_lifecycle_records "$state" "$id")
+  sm_stream_step refused progress || fail "$label: the stream driver did not answer"
+  [ "$(sm_lifecycle_records "$state" "$id")" = "$before" ] \
+    || fail "$label: a refused session's stream progress changed the parent's records"
+  sm_stream_step owner progress || fail "$label: the stream driver did not answer"
+  [ "$(sm_stream_rev "$state/$id.model-stream")" = 2 ] && [ "$(sm_stream_rev "$state/$id.model-progress")" = 2 ] \
+    || fail "$label: the owner's stream progress did not advance the accepted request"
+  before=$(sm_lifecycle_records "$state" "$id")
+  sm_stream_step refused close || fail "$label: the stream driver did not answer"
+  [ "$(sm_lifecycle_records "$state" "$id")" = "$before" ] && [ -e "$state/$id.model-stream" ] \
+    || fail "$label: a refused session's stream close changed the parent's records"
+  sm_stream_step owner open || fail "$label: the stream driver did not answer"
+  sm_stream_step owner close || fail "$label: the stream driver did not answer"
+  [ ! -e "$state/$id.model-stream" ] || fail "$label: the owner's stream close did not clear stream evidence"
+
+  exec 7>&-
+  kill "$SM_STREAM_HOLDER" "$SM_STREAM_PID" 2>/dev/null
+  wait "$SM_STREAM_PID" "$SM_STREAM_HOLDER" 2>/dev/null
+  rm -rf "$dir"
 }
 
 # <label> <sm> <state> <id> <harness> <expected verdict or -> <command...>
@@ -1392,8 +1475,7 @@ test_secondmate_lifecycle_writers_require_child_ownership() {
     check_sm_lifecycle_writer "$harness agent_start" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" agent-start
     check_sm_lifecycle_writer "$harness stream open" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" context
     [ -e "$state/$id.model-stream" ] || fail "$harness: the owner's context did not open stream evidence"
-    check_sm_lifecycle_writer "$harness stream progress and close" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" stream-cycle
-    [ ! -e "$state/$id.model-stream" ] || fail "$harness: the owner's assistant end did not close stream evidence"
+    check_sm_stream_ownership "$harness stream" "$sm" "$state" "$id" "$ext"
     check_sm_lifecycle_writer "$harness progress" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" progress
     check_sm_lifecycle_writer "$harness agent_settled" "$sm" "$state" "$id" pi "idle pi-ext" drive_pi_ext "$ext" settle-idle
   done
