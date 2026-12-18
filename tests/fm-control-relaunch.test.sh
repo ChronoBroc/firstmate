@@ -3134,18 +3134,24 @@ test_herdr_reclaim_of_a_secondmate_names_its_own_owner() {
 }
 
 test_relaunch_captain_hold() {
-  local dir out rc=0 file
+  local dir out rc=0 file gen_before gen_after
   fm_tasks_axi_compatible || { pass "skipped: captain hold needs compatible tasks-axi"; return; }
   dir=$(new_case hold rlhold)
   add_ship_task "$dir" rlhold claude
   seed_backlog "$dir" rlhold in_flight
   file="$dir/home/data/backlog.md"
   FM_HOME="$dir/home" "$ROOT/bin/fm-captain-hold.sh" hold rlhold --reason "decision pending" >/dev/null || fail "hold failed"
+  gen_before=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/home/state" rlhold)
+  printf 'busy_gen=%s\n' "$gen_before" >> "$dir/home/state/rlhold.meta"
   cp "$file" "$dir/before"
   out=$(run_control "$dir" rlhold relaunch --note continue) || rc=$?
   expect_code 0 "$rc" "held in-flight relaunch failed: $out"
   cmp -s "$file" "$dir/before" || fail "relaunch rewrote a held item"
-  [ "$(cat "$dir/fake/command")" = claude ] || fail "replacement absent"
+  gen_after=$(meta_field "$dir" rlhold busy_gen)
+  [ -n "$gen_after" ] && [ "$gen_after" != "$gen_before" ] \
+    || fail "a held relaunch must arm a fresh busy generation, got '$gen_after'"
+  assert_grep "/exit" "$dir/fake/literal" "the held agent should have been exited"
+  assert_grep "Firstmate operational input waiting: read" "$dir/fake/literal" "the replacement should have been launched"
 
   tasks-axi add rlqueued "queued task" --kind ship --file "$file" >/dev/null || fail "add failed"
   FM_HOME="$dir/home" "$ROOT/bin/fm-captain-hold.sh" hold rlqueued --reason "decision pending" >/dev/null || fail "queued hold failed"

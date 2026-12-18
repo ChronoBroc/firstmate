@@ -7788,6 +7788,13 @@ spawn_commit_backlog_transition() {
 # and the backlog row under the same per-task lock as the commit, repairs a row
 # the commit believed it moved, and sets SPAWN_PRESERVED_CLAIM to exactly what
 # was verified or attempted - never intent phrased as outcome.
+spawn_backlog_row_in_flight() {
+  case "$FM_BACKLOG_ROW_STATE" in
+    in_flight\ *) fm_backlog_row_dispatchable "$FM_BACKLOG_ROW_STATE" "$RELAUNCH" "$FM_BACKLOG_ROW_HOLD_KIND" ;;
+    *) return 1 ;;
+  esac
+}
+
 spawn_report_preserved_state() {
   local repair_error=
   if ! fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE"; then
@@ -7802,7 +7809,7 @@ spawn_report_preserved_state() {
     fi
     return 1
   fi
-  if [ "$FM_BACKLOG_ROW_STATE" = "in_flight no no" ]; then
+  if spawn_backlog_row_in_flight; then
     SPAWN_PRESERVED_CLAIM="verified preserved: its paired task record is present and its backlog item is In flight"
     return 0
   fi
@@ -7811,7 +7818,7 @@ spawn_report_preserved_state() {
   fm_backlog_start "$DATA" "$ID" || repair_error=$FM_BACKLOG_TRANSITION_ERROR
   if [ -z "$repair_error" ] &&
     fm_backlog_row_probe "$DATA" "$ID" &&
-    [ "$FM_BACKLOG_ROW_STATE" = "in_flight no no" ]; then
+    spawn_backlog_row_in_flight; then
     SPAWN_PRESERVED_CLAIM="its backlog item did not read back In flight after the commit; it was moved to In flight now and verified, together with its paired task record"
     return 0
   fi
