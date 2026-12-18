@@ -440,11 +440,14 @@ test_same_session_id_owns_a_recycled_background_chain() {
   fi
   foreign_owner "$fakebin" "$state" >/dev/null \
     || fail "with no session id the live owner was not reported as foreign"
-  # 5. The healthy chain owns by ancestry whatever the environment says.
+  # 5. The healthy chain owns through its recorded loop whatever the session
+  # id says, but a multi-process run with no CLAUDE_PID naming its loop is not
+  # told apart from a duplicate under the same front-end.
   FM_TEST_DAEMON_PRESENT=1 FM_TEST_SESSION_ID=S2 FM_TEST_CLAUDE_PID=710 owned "$fakebin" "$state" \
     || fail "ancestry membership lost to a different session id"
-  FM_TEST_DAEMON_PRESENT=1 owned "$fakebin" "$state" \
-    || fail "ancestry membership lost with no session id"
+  if FM_TEST_DAEMON_PRESENT=1 owned "$fakebin" "$state"; then
+    fail "a run with no loop pid owned a front-end lock by ancestry alone"
+  fi
   if FM_TEST_DAEMON_PRESENT=1 FM_TEST_SESSION_ID=S2 FM_TEST_CLAUDE_PID=710 foreign_owner "$fakebin" "$state" >/dev/null; then
     fail "an ancestor was reported as a foreign owner"
   fi
@@ -466,13 +469,18 @@ test_same_session_id_owns_a_recycled_background_chain() {
   fi
   # 7. A walk that stops because a parent cannot be read is incomplete, while
   # one that reaches a non-harness parent is complete.
-  lib_eval "$fakebin" 'fm_harness_ancestry_complete "$(fm_harness_ancestry_pids)"' \
+  lib_eval "$fakebin" 'fm_harness_ancestry_snapshot && fm_harness_ancestry_complete "$FM_ANCESTRY_PIDS"' \
     || fail "a walk that reached the non-harness top of the recycled chain was reported incomplete"
   got=$(FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_pids') \
     || fail "the walk failed outright instead of stopping at the unreadable pty-host"
   [ "$got" = 710 ] || fail "a walk stopped at an unreadable parent printed '$got', expected the spare 710 alone"
-  if FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_complete 710'; then
+  if FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_snapshot && fm_harness_ancestry_complete 710'; then
     fail "a walk that stopped at an unreadable Claude parent was reported complete"
+  fi
+  got=$(FM_TEST_PS_FAIL_PID=720 lib_eval "$fakebin" 'fm_harness_ancestry_snapshot; printf "%s|%s" "$FM_ANCESTRY_COMPLETE" "$FM_ANCESTRY_UNREAD"')
+  [ "$got" = '0|720' ] || fail "a walk stopped at an unreadable parent reported '$got', expected incomplete at 720"
+  if lib_eval "$fakebin" 'fm_harness_ancestry_complete "$(fm_harness_ancestry_pids)"'; then
+    fail "a run from another walk was reported complete without this shell's snapshot"
   fi
   unset FM_PROC_ROOT_OVERRIDE
   pass "session-lock: a trusted same-session id keeps owning a recycled background chain, and nothing weaker does"
@@ -487,18 +495,21 @@ test_anchor_pid_is_the_model_loop_process_only_for_a_trusted_id() {
   got=$(FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=710 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
     || fail "no anchor pid was resolved for a trusted id"
   [ "$got" = 710 ] || fail "a trusted id anchored '$got', expected the model-loop process 710"
-  got=$(lib_eval "$fakebin" 'fm_session_lock_anchor_pid') || fail "no anchor pid was resolved without an id"
-  [ "$got" = 720 ] || fail "without an id the anchor was '$got', expected the outermost pid 720"
-  got=$(FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=700 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
-    || fail "no anchor pid was resolved for an untrusted id"
-  [ "$got" = 720 ] || fail "an untrusted id anchored '$got', expected the outermost pid 720"
-  got=$(FM_TEST_DAEMON_PRESENT=1 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
-    || fail "no anchor pid was resolved for the healthy chain"
-  [ "$got" = 700 ] || fail "the healthy chain without an id anchored '$got', expected the outermost pid 700"
+  # A multi-process Claude run with no listed CLAUDE_PID names no distinct
+  # loop, and the outermost launcher is never chosen in its place.
+  if got=$(lib_eval "$fakebin" 'fm_session_lock_anchor_pid'); then
+    fail "without an id the ambiguous run anchored '$got' instead of refusing"
+  fi
+  if got=$(FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=700 lib_eval "$fakebin" 'fm_session_lock_anchor_pid'); then
+    fail "an unlisted CLAUDE_PID anchored '$got' instead of refusing"
+  fi
+  if got=$(FM_TEST_DAEMON_PRESENT=1 lib_eval "$fakebin" 'fm_session_lock_anchor_pid'); then
+    fail "the healthy chain without an id anchored '$got' instead of refusing"
+  fi
   got=$(FM_TEST_DAEMON_PRESENT=1 FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=710 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
     || fail "no anchor pid was resolved for the healthy chain with a trusted id"
   [ "$got" = 710 ] || fail "the healthy chain with a trusted id anchored '$got', expected 710 rather than the front-end"
-  pass "session-lock: a trusted id anchors the lock on the model-loop process, anything else on the outermost pid"
+  pass "session-lock: a listed CLAUDE_PID anchors the lock on the model-loop process, and an ambiguous run anchors nothing"
 }
 
 # --- Cygwin / Git-for-Windows layer ------------------------------------------
@@ -514,6 +525,8 @@ test_anchor_pid_is_the_model_loop_process_only_for_a_trusted_id() {
 cygwin_fakebin() {  # <dir>
   local dir=$1 fakebin
   fakebin=$(fm_fakebin "$dir")
+  printf '%s\n' '#!/usr/bin/env bash' 'echo 123456789' > "$fakebin/powershell.exe"
+  chmod +x "$fakebin/powershell.exe"
   cat > "$fakebin/uname" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' 'MINGW64_NT-10.0-26200'
@@ -771,12 +784,14 @@ $current_row"
   [ "$status" -eq 0 ] || fail "fm-lock.sh refused a tagged owner absent from the Windows table: $out"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a dead tagged owner was not replaced by the current session"
 
+  rm -f "$home/state/.lock-owner" "$home/state/.lock-format"
   printf 'win:7204\n' > "$home/state/.lock"
   printf 'S1\n' > "$home/state/.lock-session"
   if out=$(attempt_lock 7300 S2 "$reused_table" 0 '' 2>&1); then status=0; else status=$?; fi
   [ "$status" -eq 0 ] || fail "fm-lock.sh refused a reused tagged pid naming a non-harness: $out"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a reused non-harness pid was not reclaimed"
 
+  rm -f "$home/state/.lock-owner" "$home/state/.lock-format"
   printf 'win:7204\n' > "$home/state/.lock"
   printf 'S1\nanchor=win:7204\n' > "$home/state/.lock-session"
   if out=$(attempt_lock 7300 S2 "$live_table" 0 '' 2>&1); then status=0; else status=$?; fi
@@ -790,6 +805,7 @@ $current_row"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a recorded tagged anchor reused by a non-harness was not reclaimed"
 
   for record in '' '   ' not-a-pid 0 00 000 0000 win: win:7abc; do
+    rm -f "$home/state/.lock-owner" "$home/state/.lock-format"
     printf '%s\n' "$record" > "$home/state/.lock"
     printf 'S1\n' > "$home/state/.lock-session"
     if out=$(attempt_lock 7300 S2 "$dead_table" 0 '' 2>&1); then status=0; else status=$?; fi
@@ -974,6 +990,8 @@ if [ "${FM_FIXTURE_ORPHAN_HERE:-0}" = 1 ]; then
 fi
 printf '%s\n' "$$" > "$FM_HOME/state/session-pid"
 printf '%s\n' "$$" > "$FM_HOME/state/.lock"
+# A Claude model loop publishes its own pid to its hooks.
+export CLAUDE_PID=$$
 "$FM_HOME/bin/fm-claude-stop-autoarm.sh" </dev/null > "$FM_HOME/state/hook.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/hook.rc"
 SH

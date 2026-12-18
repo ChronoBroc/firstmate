@@ -99,26 +99,29 @@ The guard cooperates with that arm rather than trusting a beacon left by the cyc
 
 When a home instead has a session lock that the current session does not own and that has a live or unverifiable holder - line 1 refused for reclaim by the shared `fm_session_lock_pid_blocks_reclaim` verdict, or a recorded model-loop anchor outside the session's ancestry that is alive or cannot be confirmed gone - the Claude guard emits a read-only ownership diagnostic and allows the turn to end safely.
 
-Ownership is the shared `fm_session_lock_owned_by_self` verdict in `bin/fm-session-lock-lib.sh`, one ordered decision (`fm_session_lock_decide`).
-A model-loop anchor recorded in `state/.lock-session` outside the hook's ancestry that is still running by its pid and start time, or that has not been shown to have exited while its start time cannot be confirmed, is a holder that may be live: the hook is a non-owner even when line 1 is a shared front-end in its ancestry. Only positive evidence that the anchor ended - no such pid, a different readable start time, or a tagged Windows pid that now names a readable non-harness executable - lets the decision continue.
-Otherwise the current session owns the lock when either of these holds:
+The shared `fm_session_lock_decide` verdict in [the session lock library](../bin/fm-session-lock-lib.sh) checks the caller against the published process incarnation.
+The loop's PID and birth must match the home registration, and the complete PID in the lock must match the publication.
+An ID change in the same loop does not transfer ownership.
+A shared launcher in the ancestry cannot prove which child owns the home.
+A missing publication after migration, a conflicting live loop, an interrupted publication or unreadable evidence makes the Stop read-only.
+A positively identified zombie counts as exited even before its parent reaps it.
 
-- The recorded pid is a member of the current session's contiguous harness ancestry.
-- The trusted Claude session id recorded beside the lock in `state/.lock-session` matches this hook's own environment, the model-loop anchor recorded beside that id is in this hook's own ancestry and is still the recorded process by its start time, and the recorded pid is still a live harness.
+For a legacy lock, the same loop resolver identifies the caller, and only a direct session process on line 1 or a live recorded loop that is the caller itself can establish continuity. A live or unverifiable recorded loop that is not the caller keeps the lock held even when line 1 names an exited front-end or is missing, empty or malformed, and `fm-lock.sh status` reports that anchor as the holder, so a duplicate, including one started beneath the original loop, cannot reclaim it.
+Outside the recorded front-end's ancestry, legacy continuity also requires the trusted Claude ID and a verified live front-end.
+[Session lock recovery](configuration.md#session-lock-recovery) covers the ambiguous case.
+The decision uses one sidecar snapshot for the anchor, ID and refusal.
 
-That second signal keeps a background Claude session owning its own lock after the transient helper chain between its hooks and its recorded owner is recycled.
-For a hook outside line 1's ancestry, a recorded anchor outside its own ancestry, a reused anchor pid, and a sidecar that records no anchor or no anchor start time prove no continuity with the live holder; a hook whose ancestry contains line 1 still owns through the first signal unless the live-holder rule above applies. Such a non-owning hook may belong to a second running copy of the same session, such as a running session resumed again under another terminal server, or to a genuine original whose evidence is insufficient; either way it is a non-owner and its turns end through this diagnostic.
-A lock or sidecar that exists but cannot be read, and a start time recorded by a different source than the one now readable, are likewise never read as an ended holder.
-Upgrade note: a sidecar written before model-loop anchors existed records the session id alone. When line 1 beside it is a front-end shared by more than one model loop, the original loop cannot be told from a duplicate, so every loop under that front-end other than line 1 itself is refused with the could-not-verify diagnostic, which says so, and its Stop takes this read-only exit without touching the continuation budget. This arises once, for a session started before this change under a shared front-end, and clears when the recorded front-end process is stopped: line 1 is then dead and the next session start reclaims the lock as before.
-The library's header owns the trust gate (`CLAUDE_PID` must be a Claude-shaped member of the current run).
-`bin/fm-lock.sh` owns the sidecar and the line-1 anchor it records for such a session.
+Every generated secondmate lifecycle writer (Claude hooks, both OpenCode plugins, Pi and Pi-signed apply and stream events, and omp events) also checks ownership of the child home at the parent busy writer; arm, retire and the `fm-spawn`, `fm-interrupt` and `fm-recovery` administrative writes do not.
+Each of those writers names the child home itself (`--session-home`), so a callback that runs before the parent publishes the task metadata is still checked, and a child state directory that cannot be searched refuses the write rather than reading as an uninitialized home.
+A duplicate sharing the launch generation cannot change the parent's busy state or progress.
+Ordinary worker hooks retain their generation check.
 
 A Claude session that does not own the lock cannot arm or repair the home without stealing the live owner's lock, so blocking it would create an unbounded loop.
 The lock-owning session remains responsible for restoring supervision.
 
 The exception has these limits:
 
-- Malformed or absent lock records, and a dead line 1 whose recorded anchor is not a holder that may still be running, do not satisfy this Claude-specific exception and retain the ordinary guard behavior.
+- Before migration, malformed or absent lock records and a dead line 1 whose recorded anchor is not a holder that may still be running, do not satisfy this Claude-specific exception and retain the ordinary guard behavior.
 - The exception is decided before the guard reads or writes anything else, so a refused session never touches the owner's continuation budget, failure records, or watcher state on any path, and when the holder cannot be verified - an unreadable sidecar, an unreadable ancestry, or a legacy shared front-end - its diagnostic says why. The same holds for an unreadable lock, a lock that is a symlink or not a regular file, a line 1 whose identity cannot be read, and an ancestry walk that stopped on a failed read: each is refused, and the diagnostic names only what the probes established rather than a definite live owner.
 - A missing or mismatched sidecar or an untrusted id grants no ownership, so a live owner outside the ancestry still takes this exit exactly as before; a recorded model-loop anchor in any sidecar still applies the live-holder rule above, so a hook whose ancestry contains line 1 is refused while that anchor runs outside it.
 

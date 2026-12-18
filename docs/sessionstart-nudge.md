@@ -95,12 +95,7 @@ The full digest updates the completion record in this order:
 
 So `clear` or `compact` cannot skip startup sweeps after a truncated run.
 
-`bin/fm-lock.sh` treats a lock as this session's own when it is owned through either of these:
-
-- The shared ancestry verdict.
-- A trusted same-session Claude id.
-
-So a proven `clear` or `compact` re-emit re-verifies ownership and proceeds.
+A `clear` or `compact` re-emit re-verifies the [session owner](turnend-guard.md#foreign-session-lock-owner) before proceeding.
 A lock another live session took meanwhile still produces the ordinary read-only digest.
 
 The [`bin/fm-lock.sh` header](../bin/fm-lock.sh) owns claim-lock recovery and refusal behavior.
@@ -109,9 +104,8 @@ If startup names an unreclaimable lock directory, inspect the reported path's co
 ### Nudge wrapper on a run-tier harness
 
 On a run-tier harness, only `resume`, `reload`, and `fork` are routed to the nudge wrapper.
-The nudge wrapper has its own separate ancestry-only check, which normally stays silent when this process already holds the lock.
-A background Claude helper-chain recycle can break that ancestry.
-The wrapper may then emit a redundant nudge even though the shared same-session verdict still owns the lock.
+The wrapper suppresses the nudge only after the shared ownership check succeeds.
+A duplicate under the same launcher receives the instruction to run session start, which reports the refusal.
 The requested session start remains idempotent.
 
 ### Re-emit mechanics
@@ -207,15 +201,8 @@ The Ahoy skill's own step 0 helm check is the fallback that protects a nudge-tie
 
 ### Nudge wrapper lock check
 
-Before printing, the nudge wrapper reads `state/.lock` and walks at most eight parents from its own pid.
-It does this in its own separate, hard-coded loop, independent of two other ownership checks:
-
-- The shared sixteen-hop ancestry walk in `bin/fm-session-lock-lib.sh` that `bin/fm-lock.sh` uses for anchor selection and ownership.
-- Pi's `lockOwnership()`.
-
-If the lock names a live pid in that ancestry, session start already ran in this harness session and the wrapper stays silent.
-That loop reads each parent link through the `ps` binary, so a host that refuses `ps` cannot confirm a numeric lock's ancestry and the wrapper prints the nudge even for a session that already holds the lock.
-On Windows/Git Bash, a lock holding a tagged `win:<pid>` identity is outside this process table, so the wrapper instead asks the library's `fm_session_lock_owned_by_self`, whose Windows process-boundary bridge owns that identity.
+The wrapper uses `fm_session_lock_owned_by_self` in [the session lock library](../bin/fm-session-lock-lib.sh) on all platforms, including the tagged Windows bridge.
+An unresolved identity leaves the nudge visible.
 
 ### Exit codes
 

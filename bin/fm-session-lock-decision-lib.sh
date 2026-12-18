@@ -46,7 +46,7 @@ _fm_session_lock_anchor_in() {  # <sidecar-text>
 
 # Print the anchor start time on line 3 of sidecar text $1, or return 1.
 # bin/fm-lock.sh writes it as the third line `anchor-start=<start>`
-# (fm_pid_start_time of the anchor) whenever that start time is readable; a
+# (fm_process_start of the anchor) whenever that start time is readable; a
 # sidecar without it, as for a tagged Windows anchor, records none.
 _fm_session_lock_anchor_start_in() {  # <sidecar-text>
   local line
@@ -63,31 +63,40 @@ _fm_session_lock_anchor_start_in() {  # <sidecar-text>
 #               anchor is not known.
 #   gone        positive evidence the recorded process ended: no such pid, a
 #               readable start time of the same kind that differs from the
-#               recorded one, or a tagged Windows pid whose readable executable
-#               is not a verified harness.
+#               recorded one, a tagged Windows pid whose readable executable
+#               is not a verified harness, or the home's registered loop whose
+#               registered incarnation has departed.
 #   alive       the pid's readable start time equals the recorded one.
 #   unknown     the pid still exists but its identity cannot be confirmed: no
-#               start time is recorded, the current one cannot be read, or the
-#               two come from different sources (fm_pid_start_time's
-#               `proc-starttime=` form against its ps form) and cannot be
-#               compared.
+#               start time is recorded, the current one cannot be read, either
+#               is not a well-formed start time, or the two come from
+#               different sources (fm_pid_start_time's `proc-starttime=` form
+#               against its ps form) and cannot be compared.
 # shellcheck disable=SC2034 # Output globals, read by sourcing callers.
 FM_SESSION_LOCK_ANCHOR_PID=
 # shellcheck disable=SC2034 # Output globals, read by sourcing callers.
 FM_SESSION_LOCK_ANCHOR_STATE=none
 fm_session_lock_anchor_state() {  # <state>
-  local text anchor recorded current
+  local text anchor recorded current form
+  FM_SESSION_LOCK_SNAPSHOT_ID=
+  FM_SESSION_LOCK_OBSERVED_START=
   FM_SESSION_LOCK_ANCHOR_PID=
   FM_SESSION_LOCK_ANCHOR_STATE=none
-  [ -f "$1/.lock-session" ] && [ ! -L "$1/.lock-session" ] || return 0
+  if [ -L "$1/.lock-session" ] || { [ -e "$1/.lock-session" ] && [ ! -f "$1/.lock-session" ]; }; then
+    FM_SESSION_LOCK_ANCHOR_STATE=unreadable
+    return 0
+  fi
+  [ -f "$1/.lock-session" ] || return 0
   if ! text=$(_fm_session_lock_sidecar_text "$1"); then
     FM_SESSION_LOCK_ANCHOR_STATE=unreadable
     return 0
   fi
+  FM_SESSION_LOCK_SNAPSHOT_ID=$(_fm_session_lock_session_id_in "$text") || :
   anchor=$(_fm_session_lock_anchor_in "$text") || return 0
   FM_SESSION_LOCK_ANCHOR_PID=$anchor
   fm_session_lock_pid_verdict "$anchor"
-  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ]; then
+  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ] ||
+    { fm_main_owner_read "$1" && [ "$anchor" = "$FM_MAIN_LOOP" ] && fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; }; then
     FM_SESSION_LOCK_ANCHOR_STATE=gone
     return 0
   fi
@@ -108,11 +117,10 @@ fm_session_lock_anchor_state() {  # <state>
     # shellcheck source=/dev/null
     . "$FM_SESSION_LOCK_LIB_DIR/fm-wake-lib.sh"
   fi
-  current=$(fm_pid_start_time "$anchor" 2>/dev/null) && [ -n "$current" ] || return 0
-  case "$current:$recorded" in
-    proc-starttime=*:proc-starttime=*) ;;
-    proc-starttime=*:*|*:proc-starttime=*) return 0 ;;
-  esac
+  current=$(fm_process_start "$anchor") || return 0
+  # shellcheck disable=SC2034 # Used by fm-lock.sh during publication.
+  FM_SESSION_LOCK_OBSERVED_START=$current
+  form=$(fm_process_start_form "$current") && [ "$form" = "$(fm_process_start_form "$recorded")" ] || return 0
   if [ "$current" = "$recorded" ]; then
     FM_SESSION_LOCK_ANCHOR_STATE=alive
   else
@@ -131,86 +139,149 @@ fm_session_lock_same_session() {  # <state> [<ancestry-pids>]
   [ "$recorded" = "$trusted" ]
 }
 
-# Print the pid bin/fm-lock.sh records on lock line 1 for this session. For a
-# Claude session with a trusted id that is CLAUDE_PID, the model-loop process:
-# never the shared transient daemon and never a front-end that outlives the
-# session, so "recorded pid dead" keeps meaning "session gone" instead of
-# wedging a home behind a live daemon whose session died. A replaced background
-# helper leaves a dead pid that its own session's next hook reclaims, because
-# the sidecar still names that session. Every other session records the
-# outermost pid of its contiguous run, exactly as before; a trusted Windows
-# session's run is its tagged CLAUDE_PID alone, so it records that tagged pid.
+# Resolve a verified loop independently of the mutable conversation id.
 fm_session_lock_anchor_pid() {
-  local pids
-  pids=$(fm_harness_ancestry_pids) || return 1
-  if fm_session_lock_trusted_session_id "$pids" >/dev/null \
-    && fm_harness_pid_listed "$CLAUDE_PID" "$pids"; then
-    printf '%s\n' "$CLAUDE_PID"
-    return 0
-  fi
-  _fm_harness_outermost_pid "$pids"
+  fm_harness_ancestry_snapshot || return 1
+  fm_session_loop_in "$FM_ANCESTRY_PIDS"
 }
 
-# The one ownership decision for state dir $1's lock, taken against this
-# process's contiguous harness ancestry. The first matching row decides:
-#
-#   1. The sidecar's recorded model-loop anchor
-#      (fm_session_lock_anchor_state) is outside this ancestry and alive, or
-#      unknown because its pid still exists but its identity cannot be
-#      confirmed: a holder may be live, so the verdict names that anchor, even
-#      when line 1 is a shared front-end inside this ancestry. It is foreign
-#      when the anchor is alive and this ancestry was read to its end
-#      (fm_harness_ancestry_complete); otherwise unknown, with reason
-#      ancestry-incomplete when the walk stopped on a failed read, else
-#      anchor-unverified. Only gone - no such pid, a different readable start
-#      time, or a tagged pid naming a non-harness - lets the decision continue
-#      past an anchor outside this ancestry.
-#   2. The sidecar records a session id but no anchor, as one written before
-#      anchors existed does, this process proves a trusted Claude session whose
-#      CLAUDE_PID is not line 1, and line 1 is a member of this ancestry: line
-#      1 is a front-end shared by more than one model loop, and the original
-#      cannot be told from a duplicate, so the verdict is unknown naming line
-#      1, with FM_SESSION_LOCK_DECISION_REASON legacy-front. This arises once, for
-#      a session started before anchors existed under a shared front-end, and
-#      clears when that front-end process stops: line 1 is then dead and the
-#      ordinary reclaim applies. A process whose CLAUDE_PID is line 1 is not
-#      affected and owns through the next row.
-#   3. Line 1 is a member of this ancestry: own. This covers a recorded anchor
-#      that is this process or its ancestor, a recorded anchor that has exited
-#      or whose pid was reused while line 1 is still this process's ancestor,
-#      and a sidecar that is absent or records the id alone.
-#   4. The trusted Claude session id equals the recorded one, the live
-#      recorded anchor is in this ancestry, and line 1 is still a live harness:
-#      own. This is a recycled helper chain whose surviving model loop is the
-#      recorded anchor; an id alone, an exited or reused anchor, or no recorded
-#      start time is no such proof.
-#   5. Line 1 must not be reclaimed (fm_session_lock_pid_blocks_reclaim):
-#      the verdict names line 1. It is foreign when line 1 is a readable live
-#      harness and this ancestry was read to its end; otherwise unknown, with
-#      reason holder-unverified when line 1's identity could not be read, else
-#      ancestry-incomplete. Otherwise none, and bin/fm-lock.sh reclaims.
-#
-# A lock that is a symlink or not a regular file is unknown naming no pid
-# (reason lock-nonregular), and one that exists but cannot be read likewise
-# (reason lock-unreadable). A missing or malformed line 1 is none. A sidecar that exists but cannot be
-# read is unknown naming line 1, before any other row (reason
-# sidecar-unreadable). An ancestry that cannot be resolved is unknown, naming
-# the holder that may be live - a recorded anchor that is not gone, else a line
-# 1 that must not be reclaimed - and none when neither exists (reason
-# ancestry-unresolved). Sets FM_SESSION_LOCK_DECISION
-# (own|foreign|unknown|none), FM_SESSION_LOCK_DECISION_REASON for unknown, and,
-# for foreign or unknown, FM_SESSION_LOCK_FOREIGN_OWNER_PID.
-# shellcheck disable=SC2034 # Output globals, read by sourcing callers.
+# A loop may survive a change of front-end or session id. Only the exact
+# process, including its birth, can confirm its publication. A failed birth
+# probe is replaced only by the birth fm-lock.sh observed for the same loop
+# during the current acquisition (FM_LOCK_LOOP and FM_LOCK_LOOP_BIRTH).
+fm_main_decide() {
+  local state=$1 line=$2 pids=$3 caller birth='' departed=0 front='' gen
+  FM_SESSION_LOCK_DECISION=unknown
+  FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+  fm_main_owner_read "$state" || return 0
+  gen=$FM_MAIN_GENERATION
+  FM_SESSION_LOCK_FOREIGN_OWNER_PID=$FM_MAIN_LOOP
+  fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
+  case "$FM_SESSION_LOCK_PID_VERDICT" in
+    dead) departed=1 ;;
+    readable)
+      if [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$FM_MAIN_LOOP" ] && [ -n "$FM_SESSION_LOCK_OBSERVED_START" ] &&
+        [ "${FM_SESSION_LOCK_OBSERVED_START#proc-starttime=}" = "$FM_SESSION_LOCK_OBSERVED_START" ]; then
+        birth=$FM_SESSION_LOCK_OBSERVED_START
+      elif ! birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null); then
+        FM_SESSION_LOCK_DECISION_REASON="anchor-unverified"
+        [ "${FM_LOCK_CONFIRMING:-}" = "$state" ] && [ "${FM_LOCK_LOOP:-}" = "$FM_MAIN_LOOP" ] &&
+          [ -n "${FM_LOCK_LOOP_BIRTH:-}" ] || return 0
+        birth=$FM_LOCK_LOOP_BIRTH
+      fi
+      if [ "$birth" != "$FM_MAIN_BIRTH" ]; then
+        _fm_main_birth_differs "$birth" "$FM_MAIN_BIRTH" || return 0
+        departed=1
+      fi
+      ;;
+    *) return 0 ;;
+  esac
+  if [ "$departed" = 1 ]; then
+    FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+    if [ "$line" = "$FM_MAIN_LINE" ] && { [ "$line" = "$FM_MAIN_LOOP" ] || fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH"; }; then
+      FM_SESSION_LOCK_DECISION_REASON=owner-departed
+    elif [ "$line" = "$FM_MAIN_LINE" ] && fm_harness_pid_listed "$line" "$pids" &&
+      [ "$(fm_main_birth "$line")" = "$FM_MAIN_LINE_BIRTH" ]; then
+      FM_SESSION_LOCK_DECISION_REASON='departed-loop'
+    fi
+    FM_SESSION_LOCK_DECISION=none
+    caller=$(fm_session_loop_in "$pids") || caller=
+    _fm_session_lock_hold_for_anchor "$caller"
+    return 0
+  fi
+  FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+  fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 0
+  if [ "$pids" = "$FM_MAIN_LOOP" ]; then
+    caller=$pids
+  else
+    caller=$(fm_session_loop_in "$pids") || caller=
+  fi
+  if [ "$caller" != "$FM_MAIN_LOOP" ]; then
+    if fm_harness_pid_listed "$FM_MAIN_LOOP" "$pids"; then
+      FM_SESSION_LOCK_DECISION_REASON=background-loop
+    elif [ -n "$caller" ]; then
+      FM_SESSION_LOCK_DECISION=foreign
+    fi
+    return 0
+  fi
+  if [ "$line" != "$FM_MAIN_LINE" ]; then
+    if fm_harness_pid_alive "$line"; then
+      FM_SESSION_LOCK_DECISION=foreign
+      FM_SESSION_LOCK_FOREIGN_OWNER_PID=$line
+    fi
+    return 0
+  fi
+  if [ "$line" != "$caller" ] && ! _fm_main_line_current "$line"; then
+    [ "${FM_LOCK_CONFIRMING:-}" = "$state" ] && fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH" || return 0
+    front=departed
+  fi
+  case "$FM_SESSION_LOCK_ANCHOR_STATE" in
+    alive|unknown) [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$caller" ] || return 0 ;;
+    gone|unreadable) return 0 ;;
+  esac
+  fm_main_owner_read "$state" && [ "$gen" = "$FM_MAIN_GENERATION" ] && [ ! -e "$state/.lock-pending" ] || return 0
+  [ "$front" != departed ] || FM_SESSION_LOCK_DECISION_REASON='front-departed'
+  FM_SESSION_LOCK_DECISION=own
+}
+
+# The one loop resolver for every reader and writer. CLAUDE_PID counts only
+# as the innermost harness process; an inherited launcher pid further out
+# is no evidence of this session's loop. Without it, only a single-process
+# run whose walk reached its end is an unambiguous direct engine.
+fm_session_loop_in() {
+  local pids=$1
+  if [ -n "${CLAUDE_PID:-}" ] && [ "${pids%%$'\n'*}" = "$CLAUDE_PID" ]; then
+    fm_proc_info "$CLAUDE_PID" || return 1
+    fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && [ "$FM_HARNESS_IS_CLAUDE" = 1 ] || return 1
+    printf '%s\n' "$CLAUDE_PID"
+  else
+    case "$pids" in ''|*$'\n'*) return 1 ;; esac
+    fm_harness_ancestry_complete "$pids" || return 1
+    printf '%s\n' "$pids"
+  fi
+}
+
+# Read the sidecar once. A live or unresolved competing anchor wins over
+# ancestry. Migrated homes require the published incarnation. Legacy homes
+# need a direct engine or a distinct loop anchor under a shared launcher.
+# shellcheck disable=SC2034 # Output global.
+
 FM_SESSION_LOCK_DECISION=none
 # shellcheck disable=SC2034 # Output globals, read by sourcing callers.
 FM_SESSION_LOCK_DECISION_REASON=
 # shellcheck disable=SC2034 # Output global, read by the sourcing guard caller.
 FM_SESSION_LOCK_FOREIGN_OWNER_PID=
-fm_session_lock_decide() {  # <state>
-  local state=$1 lock_pid pids
+fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
+  _fm_session_lock_decide "$@"
+  case $FM_SESSION_LOCK_FOREIGN_OWNER_PID in *[1-9]*) ;; *) FM_SESSION_LOCK_FOREIGN_OWNER_PID= ;; esac
+  fm_session_pid_valid "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" || FM_SESSION_LOCK_FOREIGN_OWNER_PID=
+  return 0
+}
+
+_fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
+  local state=$1 lock_pid='' pids='' walked=0 loop
   FM_SESSION_LOCK_DECISION=none
   FM_SESSION_LOCK_DECISION_REASON=
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=
+  FM_SESSION_LOCK_SNAPSHOT_ID=
+  [ ! -f "$state/.lock" ] || { IFS= read -r lock_pid < "$state/.lock"; } 2>/dev/null || :
+  if [ -n "${2:-}" ]; then
+    pids=$2 walked=1
+  elif [ "$lock_pid" = "$PPID" ] && [ "${CLAUDE_PID:-$PPID}" = "$PPID" ] && [ "${FM_LOCK_CONFIRMING:-}" != "$state" ]; then
+    if fm_main_background_marked "$state" "$PPID"; then
+      _fm_session_lock_refuse_unclassified "$lock_pid" 0
+      return 0
+    fi
+  else
+    walked=2
+    fm_harness_ancestry_snapshot && walked=1 pids=$FM_ANCESTRY_PIDS
+  fi
+  [ "$walked" != 1 ] || ! _fm_session_lock_classified_refusal "$state" "$pids" "$lock_pid" || return 0
+  if [ -e "$state/.lock-pending" ] || [ -L "$state/.lock-pending" ]; then
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+    return 0
+  fi
   if [ -L "$state/.lock" ] || { [ -e "$state/.lock" ] && [ ! -f "$state/.lock" ]; }; then
     FM_SESSION_LOCK_DECISION=unknown
     FM_SESSION_LOCK_DECISION_REASON='lock-nonregular'
@@ -220,10 +291,10 @@ fm_session_lock_decide() {  # <state>
     if [ -e "$state/.lock" ]; then
       FM_SESSION_LOCK_DECISION=unknown
       FM_SESSION_LOCK_DECISION_REASON='lock-unreadable'
+      return 0
     fi
-    return 0
+    lock_pid=
   fi
-  fm_session_pid_valid "$lock_pid" || return 0
   fm_session_lock_anchor_state "$state"
   if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = unreadable ]; then
     FM_SESSION_LOCK_DECISION=unknown
@@ -231,7 +302,35 @@ fm_session_lock_decide() {  # <state>
     FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
     return 0
   fi
-  if ! pids=$(fm_harness_ancestry_pids); then
+  if fm_main_migrated "$state" && ! fm_main_owner_read "$state"; then
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+    FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+    return 0
+  fi
+  if fm_main_line_damaged "$state" "$lock_pid"; then
+    loop=
+    [ "$walked" != 1 ] || loop=$(fm_session_loop_in "$pids") || loop=
+    _fm_session_lock_hold_for_anchor "$loop"
+    return 0
+  fi
+  if [ "$lock_pid" = "$PPID" ] && [ -f "$state/.lock-owner" ] &&
+    [ "${CLAUDE_PID:-$PPID}" = "$PPID" ] && [ "${FM_LOCK_CONFIRMING:-}" != "$state" ]; then
+    fm_main_decide "$state" "$lock_pid" "$PPID"
+    return 0
+  fi
+  if [ "$walked" = 0 ]; then
+    walked=2
+    fm_harness_ancestry_snapshot && walked=1 pids=$FM_ANCESTRY_PIDS
+    [ "$walked" != 1 ] || ! _fm_session_lock_classified_refusal "$state" "$pids" "$lock_pid" || return 0
+  fi
+  if [ "$walked" != 1 ]; then
+    if fm_main_migrated "$state"; then
+      FM_SESSION_LOCK_DECISION=unknown
+      FM_SESSION_LOCK_DECISION_REASON=ancestry-unresolved
+      FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+      return 0
+    fi
     case "$FM_SESSION_LOCK_ANCHOR_STATE" in
       alive|unknown)
         FM_SESSION_LOCK_DECISION=unknown
@@ -265,20 +364,25 @@ fm_session_lock_decide() {  # <state>
       fi
       ;;
   esac
-  if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = none ] && fm_harness_pid_listed "$lock_pid" "$pids" \
-    && [ "$lock_pid" != "${CLAUDE_PID:-}" ] && [ "$lock_pid" != "$FM_WIN_PID_PREFIX${CLAUDE_PID:-}" ] \
-    && fm_session_lock_recorded_session_id "$state" >/dev/null \
-    && fm_session_lock_trusted_session_id "$pids" >/dev/null; then
-    FM_SESSION_LOCK_DECISION=unknown
-    FM_SESSION_LOCK_DECISION_REASON=legacy-front
-    FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+  if fm_main_migrated "$state"; then
+    fm_main_decide "$state" "$lock_pid" "$pids"
     return 0
   fi
+  loop=$(fm_session_loop_in "$pids") || loop=
   if fm_harness_pid_listed "$lock_pid" "$pids"; then
-    FM_SESSION_LOCK_DECISION=own
+    if [ "$lock_pid" = "$loop" ] ||
+      { [ -n "$loop" ] && [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$loop" ]; }; then
+      FM_SESSION_LOCK_DECISION=own
+    else
+      FM_SESSION_LOCK_DECISION=unknown
+      FM_SESSION_LOCK_DECISION_REASON=legacy-front
+      FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+    fi
     return 0
   fi
-  if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && fm_session_lock_same_session "$state" "$pids" \
+  if [ -n "$loop" ] && [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$loop" ] \
+    && [ -n "$FM_SESSION_LOCK_SNAPSHOT_ID" ] \
+    && [ "$(fm_session_lock_trusted_session_id "$pids")" = "$FM_SESSION_LOCK_SNAPSHOT_ID" ] \
     && fm_harness_pid_alive "$lock_pid"; then
     FM_SESSION_LOCK_DECISION=own
     return 0
@@ -296,13 +400,51 @@ fm_session_lock_decide() {  # <state>
       FM_SESSION_LOCK_DECISION=foreign
     fi
   fi
+  [ "$FM_SESSION_LOCK_DECISION" != none ] || _fm_session_lock_hold_for_anchor "$loop"
   return 0
+}
+
+# Classify ancestry run $2 in home $1 and refuse as its result requires;
+# false when the caller is not refused by it.
+_fm_session_lock_classified_refusal() {  # <state> <pids> <lock-pid>
+  local rc=0
+  fm_main_background_seen "$1" "$2" || rc=$?
+  _fm_session_lock_refuse_unclassified "$3" "$rc"
+}
+
+# Turn a background classification result (fm_main_background_seen) into
+# the refusal it requires; false when the caller is not refused by it.
+_fm_session_lock_refuse_unclassified() {  # <lock-pid> <classification>
+  case $2 in
+    0|2) FM_SESSION_LOCK_DECISION_REASON=background-loop ;;
+    3) FM_SESSION_LOCK_DECISION_REASON='ancestry-incomplete' ;;
+    *) return 1 ;;
+  esac
+  FM_SESSION_LOCK_DECISION=unknown
+  # shellcheck disable=SC2034 # Output global, read by sourcing callers.
+  FM_SESSION_LOCK_FOREIGN_OWNER_PID=$1
+}
+
+# A live or unresolved sidecar anchor that is not the caller's own loop keeps
+# a lock this session does not own from reading as free, whether line 1 is
+# dead or damaged.
+_fm_session_lock_hold_for_anchor() {  # <caller-loop>
+  case "$FM_SESSION_LOCK_ANCHOR_STATE" in alive|unknown) ;; *) return 0 ;; esac
+  [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$1" ] || return 0
+  # shellcheck disable=SC2034 # Output global, read by sourcing callers.
+  FM_SESSION_LOCK_FOREIGN_OWNER_PID=$FM_SESSION_LOCK_ANCHOR_PID
+  if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ]; then
+    FM_SESSION_LOCK_DECISION=foreign
+  else
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON='anchor-unverified'
+  fi
 }
 
 # True when fm_session_lock_decide finds this process's session owns state dir
 # $1's lock.
-fm_session_lock_owned_by_self() {  # <state>
-  fm_session_lock_decide "$1"
+fm_session_lock_owned_by_self() {  # <state> [<ancestry-snapshot>]
+  fm_session_lock_decide "$1" "${2:-}"
   [ "$FM_SESSION_LOCK_DECISION" = own ]
 }
 
@@ -313,6 +455,10 @@ fm_session_lock_owned_by_self() {  # <state>
 # FM_SESSION_LOCK_FOREIGN_OWNER_PID for a diagnostic caller.
 fm_session_lock_foreign_owner_live() {  # <state>
   fm_session_lock_decide "$1"
+  if [ "$FM_SESSION_LOCK_DECISION" = none ] && fm_main_migrated "$1"; then
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+  fi
   case "$FM_SESSION_LOCK_DECISION" in
     foreign|unknown) return 0 ;;
   esac
@@ -323,6 +469,8 @@ fm_session_lock_foreign_owner_live() {  # <state>
 # the holder, from FM_SESSION_LOCK_DECISION_REASON.
 fm_session_lock_decision_reason_text() {
   case "$FM_SESSION_LOCK_DECISION_REASON" in
+    owner-unverified) printf '%s\n' "the durable session owner cannot be verified, rerun bin/fm-session-start.sh to reacquire" ;;
+    background-loop) printf '%s\n' "this session was seen running under another session registered in this home, so it cannot prove it owns this home; restart it as an ordinary foreground session" ;;
     legacy-front) printf '%s\n' "the lock was recorded before model-loop anchors existed under a front-end this session shares, so the original model loop cannot be told from a duplicate" ;;
     sidecar-unreadable) printf '%s\n' "the session sidecar beside the lock cannot be read" ;;
     ancestry-unresolved) printf '%s\n' "this session's harness ancestry cannot be read" ;;
@@ -357,13 +505,57 @@ fm_session_lock_decision_reason_text() {
 # valid line 1 whose identity cannot be read and that is not otherwise
 # classified is unknown with FM_LOCK_INSPECT_DETAIL holder-unverified. A
 # line 1 that is not held beside a sidecar that exists but cannot be read is
-# unknown too, with FM_LOCK_INSPECT_DETAIL sidecar-unreadable. Existence of a lock file, a session
+# unknown too, with FM_LOCK_INSPECT_DETAIL sidecar-unreadable. A migrated home
+# is classified by its registered incarnation instead
+# (_fm_session_lock_inspect_registered). Existence of a lock file, a session
 # record, or a pane is never treated as liveness.
 # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
 FM_LOCK_INSPECT_STATE=unknown
 FM_LOCK_INSPECT_PID=
 FM_LOCK_INSPECT_LIVE_HARNESS=unknown
 FM_LOCK_INSPECT_DETAIL=
+# A migrated home is held while its registered loop is the registered
+# incarnation, whatever line 1 names. After that loop departs it is held by a
+# distinct published front-end that is still its registered incarnation, and
+# is otherwise stale here; a stale result then still yields to another
+# process line 1 names and to a live or unverifiable sidecar anchor in
+# fm_session_lock_inspect. A loop or front-end whose birth or harness identity
+# cannot be established is unknown.
+# shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+_fm_session_lock_inspect_registered() {  # <line-pid>
+  local birth
+  FM_LOCK_INSPECT_STATE=unknown
+  FM_LOCK_INSPECT_LIVE_HARNESS=unknown
+  if fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; then
+    if [ "$FM_MAIN_LINE" = "$FM_MAIN_LOOP" ] || fm_main_departed "$FM_MAIN_LINE" "$FM_MAIN_LINE_BIRTH"; then
+      FM_LOCK_INSPECT_STATE=stale
+      FM_LOCK_INSPECT_LIVE_HARNESS=false
+    elif _fm_main_line_current "$FM_MAIN_LINE" && [ "$FM_SESSION_LOCK_PID_VERDICT" = readable ] &&
+      fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
+      FM_LOCK_INSPECT_STATE=held
+      FM_LOCK_INSPECT_LIVE_HARNESS=true
+      FM_LOCK_INSPECT_PID=$FM_MAIN_LINE
+    else
+      FM_LOCK_INSPECT_PID=$FM_MAIN_LINE
+      FM_LOCK_INSPECT_DETAIL='anchor-unverified'
+    fi
+    return 0
+  fi
+  fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
+  birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null) || birth=
+  if [ "$birth" != "$FM_MAIN_BIRTH" ] || [ "$FM_SESSION_LOCK_PID_VERDICT" != readable ] ||
+    ! fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
+    FM_LOCK_INSPECT_PID=$FM_MAIN_LOOP
+    FM_LOCK_INSPECT_DETAIL='anchor-unverified'
+    return 0
+  fi
+  FM_LOCK_INSPECT_STATE=held
+  FM_LOCK_INSPECT_LIVE_HARNESS=true
+  if [ "$1" != "$FM_MAIN_LOOP" ] && ! _fm_main_line_current "$1"; then
+    FM_LOCK_INSPECT_PID=$FM_MAIN_LOOP
+  fi
+}
+
 fm_session_lock_inspect() {  # <state>
   local state=$1 lock pid
   # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
@@ -375,51 +567,77 @@ fm_session_lock_inspect() {  # <state>
   # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
   FM_LOCK_INSPECT_DETAIL=
   lock="$state/.lock"
+  if [ -e "$state/.lock-pending" ] || [ -L "$state/.lock-pending" ]; then
+    FM_LOCK_INSPECT_STATE=unreadable
+    return 0
+  fi
+  if fm_main_migrated "$state" && ! fm_main_owner_read "$state"; then
+    FM_LOCK_INSPECT_STATE=unreadable
+    return 0
+  fi
+  pid=
   if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
-    FM_LOCK_INSPECT_STATE=free
-    FM_LOCK_INSPECT_LIVE_HARNESS=false
-    return 0
-  fi
-  if [ ! -f "$lock" ] || [ -L "$lock" ]; then
-    FM_LOCK_INSPECT_STATE=unreadable
-    return 0
-  fi
-  pid=$(cat "$lock" 2>/dev/null) || {
-    FM_LOCK_INSPECT_STATE=unreadable
-    return 0
-  }
-  pid=${pid%%$'\n'*}
-  # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
-  FM_LOCK_INSPECT_PID=$pid
-  fm_session_pid_valid "$pid" || return 0
-  # One verdict for every identity form. A tagged Windows pid is resolved by
-  # this same call through the Windows table, so the match below is the single
-  # place "live verified harness" is decided; deciding it a second time ahead
-  # of this one is what let a holder read as held there and unknown here.
-  fm_session_lock_pid_verdict "$pid"
-  case "$FM_SESSION_LOCK_PID_VERDICT" in
-    dead)
-      # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-      FM_LOCK_INSPECT_STATE=stale
-      # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+    if ! fm_main_migrated "$state"; then
+      FM_LOCK_INSPECT_STATE=free
       FM_LOCK_INSPECT_LIVE_HARNESS=false
-      ;;
-    readable)
-      if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
-        # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-        FM_LOCK_INSPECT_STATE=held
-        # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-        FM_LOCK_INSPECT_LIVE_HARNESS=true
-      else
-        # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
-        FM_LOCK_INSPECT_LIVE_HARNESS=false
-      fi
-      ;;
-    unreadable)
+    fi
+  else
+    if [ ! -f "$lock" ] || [ -L "$lock" ]; then
+      FM_LOCK_INSPECT_STATE=unreadable
+      return 0
+    fi
+    pid=$(cat "$lock" 2>/dev/null) || {
+      FM_LOCK_INSPECT_STATE=unreadable
+      return 0
+    }
+    pid=${pid%%$'\n'*}
+    # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
+    FM_LOCK_INSPECT_PID=$pid
+  fi
+  if fm_main_migrated "$state"; then
+    _fm_session_lock_inspect_registered "$pid"
+    [ "$FM_LOCK_INSPECT_STATE" = stale ] || return 0
+    case "$pid" in *[1-9]*) ;; *) pid= ;; esac
+    if [ "$pid" = "$FM_MAIN_LINE" ] || [ "$pid" = "$FM_MAIN_LOOP" ]; then
+      pid=
+    elif ! fm_session_pid_valid "$pid"; then
+      pid=
       # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
-      FM_LOCK_INSPECT_DETAIL='holder-unverified'
-      ;;
-  esac
+      FM_LOCK_INSPECT_PID=$FM_MAIN_LINE
+    else
+      # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+      FM_LOCK_INSPECT_STATE=unknown FM_LOCK_INSPECT_LIVE_HARNESS=unknown
+    fi
+  fi
+  if fm_session_pid_valid "$pid"; then
+    # One verdict for every identity form. A tagged Windows pid is resolved by
+    # this same call through the Windows table, so the match below is the single
+    # place "live verified harness" is decided.
+    fm_session_lock_pid_verdict "$pid"
+    case "$FM_SESSION_LOCK_PID_VERDICT" in
+      dead)
+        # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+        FM_LOCK_INSPECT_STATE=stale
+        # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+        FM_LOCK_INSPECT_LIVE_HARNESS=false
+        ;;
+      readable)
+        if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
+          # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+          FM_LOCK_INSPECT_STATE=held
+          # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+          FM_LOCK_INSPECT_LIVE_HARNESS=true
+        else
+          # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
+          FM_LOCK_INSPECT_LIVE_HARNESS=false
+        fi
+        ;;
+      unreadable)
+        # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
+        FM_LOCK_INSPECT_DETAIL='holder-unverified'
+        ;;
+    esac
+  fi
   [ "$FM_LOCK_INSPECT_STATE" != held ] || return 0
   fm_session_lock_anchor_state "$state"
   if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = unreadable ]; then

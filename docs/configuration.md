@@ -146,6 +146,43 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, while persistent-secondmate recovery is owned by `secondmate-provisioning`.
 
+### Session lock recovery
+
+Run `bin/fm-lock.sh status --identity` in the affected home to inspect the registered loop or identify a legacy lock.
+Upgrade a home and its hook writer together.
+Run `bin/fm-session-start.sh` in the original session to register an unambiguous legacy owner.
+The same command repairs a missing PID file when the surviving registration proves the caller is the owner.
+A registration whose loop has a different birth is departed whatever the PID file or sidecar now names, and once its recorded front-end incarnation has departed too, another process holding either PID does not block a new session; until then that front-end holds the home against sessions outside it, and `bin/fm-lock.sh status` reports it as the live holder.
+In a registered home, any PID file other than the published line, including a missing one, is first checked against the registration, and a live harness it names still blocks; one that is missing, malformed, zero or names a process that is not a live holder counts as damaged: the surviving registered loop repairs it; once that loop has departed while its published front-end incarnation survives, a session running under that front-end repairs it instead, moving line 1 and its task leases to its own loop; and any other session must first show that both the loop and its front-end have departed. A home is registered once either `state/.lock-owner` or `state/.lock-format` exists; if the other is missing or the registration does not validate, acquisition refuses and `fm-lock.sh status` reports the lock as unreadable, whatever line 1 holds.
+A refused session stays read-only.
+Restore process visibility and state directory permissions before retrying an unreadable lock.
+On Windows the tagged loop requires PowerShell access to its process creation time.
+On macOS where the `ps` binary cannot execute, the process birth comes from `bin/fm-procinfo.py --lstart`, which needs `python3` and prints the same stamp `ps` would.
+A missing or damaged legacy lock is held while its sidecar names a live or unverifiable loop and is reclaimable when the sidecar records only an ID or a loop that has exited.
+
+A Claude background session whose front-end acquired the lock before spawning its model loop is registered under that front-end.
+Its background loop cannot prove it owns the home and never becomes the owner: session start refuses with a message to restart it as an ordinary foreground session.
+The first time the innermost harness process of any session, hook or session start is seen under the loop that the validated published owner record (`state/.lock-owner`) names, before its own loop is resolved and before any publication, repair or reclaim check, `state/.main-sessions/<pid>.background` records it, bound to the home and that process's birth, so it stays a non-owner after the daemon exits, its ancestry changes or the publication is missing or interrupted, whatever `CLAUDE_PID` it presents.
+Session start classifies and resolves its loop from one ancestry walk and decides ownership and records its sidecar from that same walk; when that walk fails it refuses rather than retrying, a walk that stopped on a failed read proves no direct engine and clears no background classification, the published owner's loop at the parent that walk could not read classifies the caller as background, while a registration that never became the published owner, such as one a refused launcher leaves behind, classifies nothing, and a session whose direct parent is a recorded background loop is not an owner either.
+A marker whose birth cannot be compared with the current one keeps applying, and a marker that cannot be written refuses session start with an error naming `state/.main-sessions`.
+A later process that reuses the PID has a different birth and is not affected.
+`CLAUDE_PID` counts as loop evidence only when it names the innermost harness process, so a value inherited from the launcher proves nothing.
+
+A shared launcher alone cannot distinguish the original from a resumed duplicate.
+This can also happen when a helper chain changed and a legacy sidecar records only an ID.
+Use attended recovery only after checking which loop belongs to the intended terminal.
+
+1. Finish or stop outstanding operations and close the duplicate normally.
+2. In an independent operator terminal, confirm the home and the original model loop PID from its known terminal and process tree.
+3. Run `bin/fm-lock.sh identify PID` and copy the complete stamp.
+4. Run `bin/fm-lock.sh recover --loop PID --start 'STAMP'` and confirm the displayed state directory, previous holder and selected loop.
+5. Within five minutes run `bin/fm-session-start.sh` in the selected session and verify the result with `bin/fm-lock.sh status --identity`.
+
+The one-use grant checks the selected process birth and legacy lock again at redemption.
+The operator command cannot run from a managed session or override a registered owner.
+If the original cannot be identified, close the candidate sessions and the old launcher normally, confirm exit and start one session.
+Preserve the home, task leases and worktrees throughout recovery.
+
 ## Orchestrator behavior (AGENTS.md)
 
 The shared orchestrator behavior lives in [`AGENTS.md`](../AGENTS.md).

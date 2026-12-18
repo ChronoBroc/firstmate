@@ -207,11 +207,11 @@ try:
     # anchor existed does, proves no continuity either: the twin stays refused.
     # A recorded anchor that has exited proves no continuity either, so the
     # live line 1 is never handed to a same-id process outside its ancestry.
-    # Positive control: a process that is itself the recorded model-loop
-    # anchor, pid and start time, as a surviving helper is after its chain
-    # to line 1 is recycled, continues the session, so the lock accepts it and re-anchors line 1 onto
-    # its CLAUDE_PID, keeping the recorded id. A different id against the
-    # re-anchored lock keeps the refusal and names the recorded id.
+    # A process that rewrites the sidecar to name itself as the model-loop
+    # anchor, pid and start time, proves nothing while the registered owner
+    # loop survives: the owner registration, not the sidecar, identifies the
+    # owner, so the lock refuses it and line 1 stays on the owner. A different
+    # id keeps the refusal and names the recorded id.
     same, same_env = make("same-session")
     same_env["CLAUDE_CODE_SESSION_ID"] = "synthetic-same"
     same_owner = start(
@@ -314,23 +314,23 @@ try:
     accepted_pid = (same / "state/accepted-pid").read_text().strip()
     accepted_log = (OUT / "same-accepted.txt").read_text(errors="replace")
     print("same-session acquisition", "rc=" + (same / "state/accepted-rc").read_text().strip(), "pid=" + accepted_pid, "output=" + repr(accepted_log), flush=True)
-    require((same / "state/accepted-rc").read_text().strip() == "0", "the same session id was refused as a foreign live owner")
-    require(same_owner.poll() is None, "the original owner exited, so the re-anchor proves nothing over a live line 1")
+    require((same / "state/accepted-rc").read_text().strip() == "1", "a self-recorded sidecar took the lock from the live registered owner")
+    require(same_owner.poll() is None, "the original owner exited, so the refusal proves nothing over a live owner")
     require(accepted_pid != same_lock_owner, "the same-session acquisition ran as the original owner")
-    require(session_lock_text(same_lock) == accepted_pid, "a same-session confirmation outside the owner's ancestry did not re-anchor line 1 onto its own CLAUDE_PID")
-    require((same / "state/.lock-session").read_text().splitlines()[0] == "synthetic-same", "a same-session confirmation changed the recorded id")
+    require(f"pid {same_lock_owner}, session synthetic-same" in accepted_log, "the refusal did not name the registered owner pid and the recorded session id")
+    require(session_lock_text(same_lock) == same_lock_owner, "a self-recorded sidecar moved line 1 off the live registered owner")
     refused = run(
         same_env | {"CLAUDE_CODE_SESSION_ID": "synthetic-other"},
         'export CLAUDE_PID=$$; "$FM_ROOT_OVERRIDE/bin/fm-lock.sh"; rc=$?; printf "lock_rc=%s\\n" "$rc"; true',
     )
     print("other-session acquisition", "rc=" + str(refused.returncode), "stdout=" + repr(refused.stdout), "stderr=" + repr(refused.stderr), flush=True)
     require("lock_rc=1" in refused.stdout, "a different session id acquired the re-anchored lock")
-    require(f"pid {accepted_pid}, session synthetic-same" in refused.stderr, "the refusal did not name the re-anchored pid and the recorded session id")
+    require("session synthetic-same" in refused.stderr, "the refusal did not name the recorded session id")
     other_stop = guard(same_env | {"CLAUDE_CODE_SESSION_ID": "synthetic-other"}, "other-session stop", prefix="export CLAUDE_PID=$$; ")
     require(other_stop.returncode == 0, "a different-session Stop must still end safely")
     require("SUPERVISION IS OWNED BY ANOTHER LIVE SESSION: this read-only session" in other_stop.stdout, "a different-session Stop lost the foreign-owner diagnostic")
-    require(session_lock_text(same_lock) == accepted_pid, "a Stop moved the re-anchored lock line")
-    print("FIXED same-session id re-anchors the lock onto its own process; a different id is still foreign", flush=True)
+    require(session_lock_text(same_lock) == same_lock_owner, "a Stop moved the owner's lock line")
+    print("FIXED a self-recorded sidecar cannot take the registered owner's lock; a different id is still foreign", flush=True)
     stop(same_owner)
 
     single, single_env = make("single-idle")
@@ -349,8 +349,8 @@ try:
     stop(owner)
     beat_before = beat.stat().st_mtime
     replacement = start(
-        env,
-        '{ printf \'%s\\n\' \'{"session_id":"replacement","stop_hook_active":true}\' | "$FM_ROOT_OVERRIDE/bin/fm-claude-stop-autoarm.sh"; printf "replacement_rc=%s\\n" "$?"; } & '
+        env | {"REPLACEMENT_HOOK": 'printf \'%s\\n\' \'{"session_id":"replacement","stop_hook_active":true}\' | "$FM_ROOT_OVERRIDE/bin/fm-claude-stop-autoarm.sh"; printf "replacement_rc=%s\\n" "$?"'},
+        'bash -c "$REPLACEMENT_HOOK" & '
         'until [ -e "$FM_HOME/state/replacement-guard-go" ] || ! kill -0 ' + str(os.getpid()) + ' 2>/dev/null || [ "$SECONDS" -ge 120 ]; do sleep 0.1; done; '
         '[ -e "$FM_HOME/state/replacement-guard-go" ] || kill -TERM 0; '
         'printf \'%s\\n\' \'' + PAYLOAD + '\' | "$FM_ROOT_OVERRIDE/bin/fm-turnend-guard.sh" --claude; printf "replacement_guard_rc=%s\\n" "$?"; '

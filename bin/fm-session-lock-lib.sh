@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
 # Shared session-lock harness identity.
 #
-# ONE owner of the "which verified-harness process holds this home's session
-# lock, and does the current process run inside that same session?" decision.
-# bin/fm-lock.sh uses it to acquire and inspect state/.lock and its
-# state/.lock-session sidecar; bin/fm-claude-stop-autoarm.sh uses it to prove a
-# Stop hook fires inside the lock-owning primary session before it may arm or
-# rewake. One ordered rule decides ownership (fm_session_lock_decide): a
-# recorded model-loop anchor still running outside this process's contiguous
-# harness ancestry is a live holder; otherwise the recorded pid being a member
-# of that ancestry owns, or the trusted Claude session id below matching the
-# id recorded beside a live lock whose live recorded anchor is in that
-# ancestry. No signal ever fails open: no id, no sidecar, an untrusted id, or a
-# different recorded id grants no ownership beyond the ancestry verdict, and a
-# live recorded anchor outside the ancestry still refuses whatever id it was
-# recorded under (docs/turnend-guard.md "Foreign session-lock owner").
+# fm_session_lock_decide checks a registered loop's incarnation or applies
+# legacy continuity before migration. The launcher and session id alone
+# cannot select a child loop. See docs/turnend-guard.md, Foreign session-lock owner.
 # A second decision is owned here too: fm_session_lock_pid_blocks_reclaim
 # answers whether a recorded owner may be reclaimed, so recovery callers
 # delegate that question instead of re-deriving liveness from the fields.
@@ -585,16 +574,31 @@ fm_proc_info() {  # <pid>
 # claude), with no non-harness process between them. Which pid in that run is the
 # session cannot be read off the ancestry at all, so the whole contiguous run is
 # reported and the callers below decide what they need from it.
-fm_harness_ancestry_pids() {
-  local pid=$$ extending=0 printed=0
+#
+# fm_harness_ancestry_snapshot runs that walk in the current shell and keeps
+# what it proved: FM_ANCESTRY_PIDS is the run, FM_ANCESTRY_COMPLETE is 1 only
+# when the walk itself reached the end of the run, and FM_ANCESTRY_UNREAD is
+# the parent pid a Claude run stopped at because it could not be read.
+FM_ANCESTRY_PIDS=
+FM_ANCESTRY_COMPLETE=0
+FM_ANCESTRY_UNREAD=
+fm_harness_ancestry_snapshot() {
+  local pid=$$ extending=0
+  FM_ANCESTRY_PIDS='' FM_ANCESTRY_COMPLETE=0 FM_ANCESTRY_UNREAD=''
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-    fm_proc_info "$pid" || break
+    if ! fm_proc_info "$pid"; then
+      [ "$extending" -eq 0 ] || FM_ANCESTRY_UNREAD=$pid
+      break
+    fi
     if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
-      printf '%s\n' "$pid"
-      printed=1
-      [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || break
+      FM_ANCESTRY_PIDS=${FM_ANCESTRY_PIDS:+$FM_ANCESTRY_PIDS$'\n'}$pid
+      if [ "$FM_HARNESS_IS_CLAUDE" -ne 1 ]; then
+        FM_ANCESTRY_COMPLETE=1
+        break
+      fi
       extending=1
     elif [ "$extending" -eq 1 ]; then
+      FM_ANCESTRY_COMPLETE=1
       break
     fi
     pid=$FM_PROC_PPID
@@ -603,47 +607,45 @@ fm_harness_ancestry_pids() {
     # very process this walk exists to find. A host's real pid 1 (init, systemd,
     # launchd) is not harness-shaped, so fm_harness_process_matches rejects it.
     case "$pid" in '' | *[!0-9]*) break ;; esac
-    [ "$pid" -ge 1 ] || break
+    if [ "$pid" -lt 1 ]; then
+      [ "$extending" -eq 0 ] || FM_ANCESTRY_COMPLETE=1
+      break
+    fi
   done
   # A harness living in the same process table is always preferred, so an
   # ordinary POSIX ancestry keeps resolving to plain pids and nothing about the
   # existing platforms changes. The Windows bridge is consulted only after that
   # walk finds nothing, which on Cygwin is what the severed parent link
   # guarantees it will do.
-  if [ "$printed" -eq 0 ] && fm_win_boundary_applies; then
-    fm_win_harness_ancestry_pids && return 0
+  if [ -z "$FM_ANCESTRY_PIDS" ] && fm_win_boundary_applies; then
+    FM_ANCESTRY_PIDS=$(fm_win_harness_ancestry_pids) && FM_ANCESTRY_COMPLETE=1 && return 0
+    FM_ANCESTRY_PIDS=
   fi
-  [ "$printed" -eq 1 ]
+  [ -n "$FM_ANCESTRY_PIDS" ]
+}
+
+fm_harness_ancestry_pids() {
+  fm_harness_ancestry_snapshot || return 1
+  printf '%s\n' "$FM_ANCESTRY_PIDS"
 }
 
 # Print the outermost pid of this session's contiguous harness run for callers
-# that need that ancestry identity. This is not necessarily the pid written to
-# the session lock: fm_session_lock_anchor_pid owns that choice and uses a
-# trusted Claude session's model-loop pid instead. Every non-Claude harness
-# reports a single pid, so this remains its innermost match unchanged.
+# that need that ancestry identity. This is not necessarily the pid that
+# acquisition registers: fm_session_loop_in (through fm_session_lock_anchor_pid)
+# owns that choice, taking CLAUDE_PID only when it is the innermost verified
+# Claude process, or else a complete single-process run. Every non-Claude
+# harness reports a single pid, so this remains its innermost match unchanged.
 fm_harness_ancestry_pid() {
   local pids
   pids=$(fm_harness_ancestry_pids) || return 1
   _fm_harness_outermost_pid "$pids"
 }
 
-# True when ancestry list $1, as fm_harness_ancestry_pids printed it, ended
-# because the walk reached the end of the session's contiguous run rather than
-# because a read failed: its outermost pid is not a Claude harness, is a tagged
-# Windows pid, or has a readable parent that is not a Claude harness or no
-# parent at all.
+# True when ancestry list $1 is the run this shell's last
+# fm_harness_ancestry_snapshot walked to its end. A list from any other walk,
+# including one taken in a command substitution, proves nothing here.
 fm_harness_ancestry_complete() {  # <ancestry-pids>
-  local outermost ppid
-  outermost=$(_fm_harness_outermost_pid "$1") || return 1
-  case "$outermost" in "$FM_WIN_PID_PREFIX"*) return 0 ;; esac
-  fm_proc_info "$outermost" || return 1
-  fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1
-  [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || return 0
-  ppid=$FM_PROC_PPID
-  [ -n "$ppid" ] || return 1
-  [ "$ppid" != 0 ] || return 0
-  fm_proc_info "$ppid" || return 1
-  ! { fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]; }
+  [ "$FM_ANCESTRY_COMPLETE" = 1 ] && [ -n "$1" ] && [ "$1" = "$FM_ANCESTRY_PIDS" ]
 }
 
 # Print the last (outermost) pid of ancestry list $1, or return 1 when empty.
@@ -699,6 +701,9 @@ fm_session_lock_pid_verdict() {
   # live and keep a stale lock from ever being reclaimed - the same
   # permanent read-only wedge this change exists to remove.
   if kill -0 "$pid" 2>/dev/null; then
+    case "$(ps -p "$pid" -o stat= 2>/dev/null)" in
+      Z*) FM_SESSION_LOCK_PID_VERDICT=dead; return 0 ;;
+    esac
     # Alive. Its identity may still be unreadable, and that is the case
     # this verdict exists for: the owner is live, so its lock must not
     # be reclaimed.
@@ -793,31 +798,37 @@ fm_session_lock_pid_blocks_reclaim() {
 # bridged to its front-end by a shared daemon, and when that bridge is recycled
 # the contiguous claude-named ancestry from a hook to the recorded lock owner
 # breaks while the owner pid stays alive, so ancestry alone reads the session's
-# own lock as another live session's. The id is the one identity that survives
-# the recycling, so it is accepted as a second ownership signal - but only from
-# an environment proven to belong to the current Claude run.
+# own lock as another live session's. In a legacy home, one without a
+# published owner record, the id is accepted as a second continuity signal -
+# but only from an environment proven to belong to the current Claude run.
+# A registered home never relies on the id: its owner is the registered
+# model-loop process and birth (fm_main_decide), so that owner keeps the lock
+# across /clear or any other change of id, and a different process with the
+# same id gains nothing.
 #
-# Trust gate: CLAUDE_PID must be a Claude-shaped member of this process's
-# contiguous harness ancestry. An id merely retained in a helper environment
-# fails that membership and is ignored: a hand-started Pi or codex primary under
-# a Claude pane still carries the pane's CLAUDE_CODE_SESSION_ID and CLAUDE_PID,
-# and must never own a lock with them. On Windows the ancestry is that tagged
-# CLAUDE_PID itself, so this membership is no secondary check there; the
-# FM_WIN_HARNESS_PID_VARS comment owns that limitation. Ids are read from the
-# environment only, never from ps argv, where prompts and briefs are visible.
+# Trust gate: CLAUDE_PID must be the innermost process of this process's
+# contiguous harness ancestry and a verified Claude process. A CLAUDE_PID found
+# further out is inherited from a launcher and trusts nothing, as does an id
+# merely retained in a helper environment: a hand-started Pi or codex primary
+# under a Claude pane still carries the pane's CLAUDE_CODE_SESSION_ID and
+# CLAUDE_PID, and must never own a lock with them. On Windows the ancestry is
+# that tagged CLAUDE_PID itself, so this check is no secondary evidence there;
+# the FM_WIN_HARNESS_PID_VARS comment owns that limitation. Ids are read from
+# the environment only, never from ps argv, where prompts and briefs are
+# visible.
 #
-# A --fork-session successor mints a new id, so it stays a foreign live owner
-# until the pre-fork process exits; that is the safe direction and a documented
-# non-goal. A second live copy of one session under the same id - a running
-# session resumed again elsewhere - shares that id, so the id alone never
-# proves ownership: a same-id caller owns a lock outside its ancestry only
-# through positive continuity with the live recorded model-loop anchor
-# (fm_session_lock_decide). A sidecar without an anchor, as every pre-anchor
-# sidecar is, proves no continuity.
+# In a legacy home a --fork-session successor mints a new id, so it stays a
+# foreign live owner until the pre-fork process exits; that is the safe
+# direction and a documented non-goal. A second live copy of one session under
+# the same id - a running session resumed again elsewhere - shares that id, so
+# the id alone never proves ownership: a same-id caller owns a legacy lock
+# outside its ancestry only through positive continuity with the live
+# recorded model-loop anchor (fm_session_lock_decide). A sidecar without an
+# anchor, as every pre-anchor sidecar is, proves no continuity.
 
 # Print the Claude session id this process may own with, or return 1, or 2 when
-# CLAUDE_PID, plain or tagged, is in the ancestry but its process could not be
-# read. $1 is the
+# CLAUDE_PID, plain or tagged, is the innermost ancestry process but could not
+# be read. CLAUDE_PID elsewhere in the run is inherited and trusts nothing. $1 is the
 # ancestry list an earlier walk already produced, so a caller that walked once
 # need not walk again.
 fm_session_lock_trusted_session_id() {  # [<ancestry-pids>]
@@ -828,35 +839,33 @@ fm_session_lock_trusted_session_id() {  # [<ancestry-pids>]
   if [ -z "$pids" ]; then
     pids=$(fm_harness_ancestry_pids) || return 1
   fi
-  while IFS= read -r pid; do
-    # On Windows the ancestry is the tagged pid the bridge already confirmed
-    # from CLAUDE_PID and this same id, so it is matched in that form.
-    case "$pid" in
-      "$claude_pid")
-        fm_proc_info "$pid" || return 2
-        fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1
-        ;;
-      "$FM_WIN_PID_PREFIX$claude_pid")
-        fm_session_lock_pid_verdict "$pid"
-        case "$FM_SESSION_LOCK_PID_VERDICT" in
-          readable) fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1 ;;
-          dead) return 1 ;;
-          *) return 2 ;;
-        esac
-        ;;
-      *) continue ;;
-    esac
-    [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || return 1
-    printf '%s\n' "$id"
-    return 0
-  done <<EOF
-$pids
-EOF
-  return 1
+  pid=${pids%%$'\n'*}
+  # On Windows the ancestry is the tagged pid the bridge already confirmed
+  # from CLAUDE_PID and this same id, so it is matched in that form.
+  case "$pid" in
+    "$claude_pid")
+      fm_proc_info "$pid" || return 2
+      fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1
+      ;;
+    "$FM_WIN_PID_PREFIX$claude_pid")
+      fm_session_lock_pid_verdict "$pid"
+      case "$FM_SESSION_LOCK_PID_VERDICT" in
+        readable) fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1 ;;
+        dead) return 1 ;;
+        *) return 2 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+  [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || return 1
+  printf '%s\n' "$id"
 }
 
-# The sidecar records, the anchor classification, the one ownership decision,
-# and the read-only lock inspection live beside this file and are part of this
-# library's interface; sourcing this file loads them.
+# The registered main-session records, the sidecar records, the anchor
+# classification, the one ownership decision, and the read-only lock
+# inspection live beside this file and are part of this library's interface;
+# sourcing this file loads them.
+# shellcheck source=bin/fm-session-lock-main-lib.sh
+. "$FM_SESSION_LOCK_LIB_DIR/fm-session-lock-main-lib.sh"
 # shellcheck source=bin/fm-session-lock-decision-lib.sh
 . "$FM_SESSION_LOCK_LIB_DIR/fm-session-lock-decision-lib.sh"

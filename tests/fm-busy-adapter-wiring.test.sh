@@ -14,6 +14,8 @@ set -u
 
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-busy-lib.sh"
+# shellcheck source=tests/busy-secondmate-ownership-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/busy-secondmate-ownership-helpers.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-busy-adapter-wiring)
 
@@ -70,6 +72,8 @@ switch (process.env.MODE) {
     await handlers["agent_start"]({}, ctx);
     break;
   case "turn-end": await handlers["turn_end"]({}, ctx); break;
+  case "agent-end": await handlers["agent_end"]({ willContinue: false }, ctx); break;
+  case "context": await handlers["context"]({ messages: [] }, ctx); break;
   case "progress": await handlers["codex-native:progress"]({ type: "commandExecution", phase: "completed" }); break;
   default: throw new Error("unknown mode " + process.env.MODE);
 }
@@ -986,6 +990,10 @@ spawn_secondmate_harness() { # <case-dir> <id> <harness> [extra fake tools...]
     mkdir -p "$sm/.claude"
     cp "$SECONDMATE_LOCAL_SETTINGS" "$sm/.claude/settings.local.json"
   fi
+  if [ -n "${SECONDMATE_HARNESS_VERSION:-}" ]; then
+    # shellcheck disable=SC2016 # Expanded by the fake harness stub.
+    printf '#!/usr/bin/env bash\n[ "${1:-}" != --version ] || echo %s\nexit 0\n' "$SECONDMATE_HARNESS_VERSION" > "$fakebin/$harness"
+  fi
   : > "$case_dir/launch.log"
   FM_BACKEND=tmux FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" \
     fm_test_run_spawn "$primary" "$sm" "$fakebin" "$id" "$sm" "$harness" --secondmate
@@ -1262,14 +1270,7 @@ test_secondmate_omp_extension_reports_busy_without_a_parent_turnend() {
   [ ! -e "$state/$id.turn-ended" ] || fail "omp secondmate turn_end touched the parent's turn-ended marker"
   out=$(classify omp "$id" "$state")
   [ "$out" = "busy fm-spawn" ] || fail "omp secondmate turn_end must stay a notification, got '$out'"
-  # drive_pi_ext has no agent_end mode. Fire the omp handler through node.
-  EXT_PATH="$ext" node --input-type=module <<'EOF'
-import { pathToFileURL } from "node:url";
-const mod = await import(pathToFileURL(process.env.EXT_PATH).href);
-const handlers = {};
-mod.default({ on: (name, fn) => { handlers[name] = fn; } });
-await handlers["agent_end"]({ willContinue: false }, {});
-EOF
+  out=$(drive_pi_ext "$ext" agent-end) || fail "omp secondmate agent_end drive failed: $out"
   out=$(classify omp "$id" "$state")
   [ "$out" = "idle omp-ext" ] || fail "omp secondmate agent_end must classify idle omp-ext, got '$out'"
   pass "an omp secondmate names only the out-of-home busy extension and does not emit a parent turn-end"
@@ -1383,6 +1384,7 @@ test_secondmate_pi_extension_reports_busy_without_a_parent_turnend
 test_secondmate_omp_extension_reports_busy_without_a_parent_turnend
 test_secondmate_opencode_plugin_closes_without_a_parent_turnend
 test_secondmate_codex_and_grok_do_not_arm_a_parent_turnend
+test_secondmate_lifecycle_writers_require_child_ownership
 test_pi_extension_semantic_lifecycle
 test_pi_extension_serializes_settle_before_next_start
 test_pi_extension_stale_incarnation_rejected

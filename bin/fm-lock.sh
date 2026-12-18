@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
 # Acquire or inspect the per-home firstmate session lock.
 #
-# Line 1 of state/.lock is the owning session's anchor pid, resolved by
-# fm_session_lock_anchor_pid in bin/fm-session-lock-lib.sh: the harness (agent)
-# process found by walking the shell's ancestry, which lives as long as the
-# firstmate session - unlike the transient subshell PID of any one tool call,
-# which is dead moments after it is written. For a Claude session that proves a
-# trusted session id the anchor is CLAUDE_PID, the model-loop process, so a
-# shared transient daemon or a front-end that outlives the session never keeps
-# a dead session's lock alive. On Windows that pid is recorded tagged, and a
-# /clear re-key under the same tagged pid refreshes the sidecar as it does on
-# POSIX. Line 1 keeps its whole-line pid format because every other reader
-# takes the first line as the pid.
+# Line 1 of state/.lock remains a complete PID, tagged on Windows.
+# One ancestry snapshot is classified, then fm_session_loop_in selects the
+# engine for a fresh acquisition.
+# Confirmation can preserve a live front-end above a verified loop.
 #
 # Acquisition serializes through state/.lock.acquire. Both claim paths use
 # fm-wake-lib.sh's stale real-directory recovery for that lock and its .steal
@@ -20,26 +13,10 @@
 # the path to inspect for contents or permission problems. Live contention has no new
 # deadline. tests/fm-watcher-lock.test.sh covers recovery and refusal.
 #
-# The trusted id itself is recorded beside the lock in state/.lock-session, a
-# sidecar written only here and only under the claim lock: refreshed on every
-# confirmed-own acquisition, including the early already-mine exit that waits
-# for the claim lock, removed when the acquiring session proves no trusted id,
-# and left byte-identical when it already has the content this acquisition
-# would write. Its second line `anchor=<pid>` records the acquiring session's
-# own anchor pid beside the id, and its third line `anchor-start=<start>` that
-# process's start time. fm_session_lock_decide in bin/fm-session-lock-lib.sh
-# turns them into one verdict: a recorded anchor still running outside the
-# caller's ancestry is a live holder that refuses the caller even when line 1
-# is a shared front-end in its ancestry; a same-id caller outside the lock's
-# ancestry owns the lock only when that live recorded anchor is in its own
-# ancestry; any other same-id caller, including one beside a sidecar with no
-# anchor or no start time, is refused without a continuity verdict and never
-# re-anchors the lock. A same-session
-# confirmation keeps a live line 1 that is in this session's harness ancestry,
-# because bin/fm-startup-network.sh compares that pid across its deferred
-# sweeps; a dead recorded pid is reclaimed and rewritten to this session's
-# anchor. A live line 1 outside the ancestry, owned only through the trusted
-# id, is rewritten to the anchor under the claim lock and then the
+# The optional .lock-session sidecar carries a trusted Claude id, anchor
+# and start stamp. A confirmed re-key preserves the registration. A live
+# front-end outside the verified loop's ancestry moves to the loop PID
+# under the claim lock and then the
 # lease-command lock, and task leases recorded against the old pid move to the
 # anchor in that same section (fm_lease_rekey_holder in bin/fm-lease-lib.sh),
 # as does a Claude auto-arm rewake bound to the old pid, under
@@ -53,8 +30,17 @@
 # the sidecar, as for a line 1 in the ancestry, and a later acquisition
 # re-anchors.
 #
-# Usage: fm-lock.sh           acquire; exit 1 unless ownership is verified
-#        fm-lock.sh status    print holder and liveness; always exits 0.
+# The registration in state/.main-sessions/ binds one loop birth to its
+# canonical state directory. The atomic .lock-owner selects a registration
+# and binds line 1 and its birth. Readers stand down while .lock-pending
+# holds the preimage. The next serialized acquisition completes rollback
+# after an interrupted publication. .lock-format prevents legacy downgrade.
+#
+# Usage: fm-lock.sh identify PID    print the birth for attended recovery
+#        fm-lock.sh recover --loop PID --start STAMP   issue a five-minute
+#            one-use grant from an independent terminal for a legacy home
+#        fm-lock.sh           acquire; exit 1 unless ownership is verified
+#        fm-lock.sh status [--identity]    print holder and liveness; always exits 0.
 #                             A held lock is not proof the holder is consuming
 #                             wakes. Machine-readable lock fields live on
 #                             fm-inbox.sh ready, from the same inspect helper.
@@ -77,8 +63,31 @@ mkdir -p "$STATE" 2>/dev/null || {
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
+if [ "${1:-}" = --help ]; then
+  echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP]'
+  echo 'Use identify from the intended home, then recover from an independent terminal for an ambiguous legacy lock.'
+  exit 0
+fi
 if [ "${1:-}" = "status" ]; then
   fm_session_lock_inspect "$STATE"
+  if [ "${2:-}" = --identity ]; then
+    if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
+      echo 'identity: publication interrupted or in progress'
+    elif fm_main_owner_read "$STATE"; then echo "identity: registered loop $FM_MAIN_LOOP ($FM_MAIN_BIRTH)"
+    elif fm_main_migrated "$STATE"; then echo 'identity: registered owner unavailable'
+    elif [ "$FM_LOCK_INSPECT_STATE" = unreadable ]; then echo 'identity: session lock unreadable, resolve it before recovery'
+    else
+      line=
+      [ ! -e "$LOCK" ] || line=$(<"$LOCK")
+      if [ "$FM_LOCK_INSPECT_STATE" = held ] && [ "$FM_LOCK_INSPECT_PID" != "$line" ]; then
+        echo 'identity: legacy loop anchor'
+      elif [ -e "$LOCK" ]; then
+        echo 'identity: legacy, verify direct engine or use attended recovery for an ambiguous launcher'
+      elif [ "$FM_LOCK_INSPECT_STATE" = free ]; then echo 'identity: no publication'
+      else echo 'identity: legacy loop anchor unverified, resolve it before recovery'
+      fi
+    fi
+  fi
   case "$FM_LOCK_INSPECT_STATE" in
     free) echo "lock: free" ;;
     unreadable) echo "lock: unreadable" ;;
@@ -99,17 +108,6 @@ if [ "${1:-}" = "status" ]; then
   exit 0
 fi
 
-me=$(fm_session_lock_anchor_pid) || {
-  if fm_win_boundary_applies; then
-    # Here the parent link does not reach the harness at all, so "not in the
-    # ancestry" would describe the wrong problem and send the reader hunting a
-    # process tree that can never contain the answer.
-    echo "error: cannot identify this harness session on Windows: it publishes no session pid this build recognizes (see FM_WIN_HARNESS_PID_VARS in bin/fm-session-lock-lib.sh; CLAUDE_PID is taken only together with CLAUDE_CODE_SESSION_ID); operate read-only until resolved" >&2
-  else
-    echo "error: cannot locate harness process in ancestry" >&2
-  fi
-  exit 1
-}
 probe=$(mktemp "$STATE/.lock-write.XXXXXX" 2>/dev/null) || {
   echo "error: cannot write session lock; operate read-only until resolved" >&2
   exit 1
@@ -131,12 +129,9 @@ AUTOARM_LOCK="$STATE/.claude-autoarm.lock"
 AUTOARM_LOCK_HELD=0
 # The live line-1 pid a same-session confirmation is moving off, or empty.
 REANCHOR=
-# PHASE 0: committed/none. 1: sidecar mutated, line 1 not written. 2: line 1 written, not verified.
-# KIND 0: no backup. 1: restore $LOCK_SESSION_PREV. 2: sidecar was absent.
-LOCK_SESSION_PHASE=0
-LOCK_SESSION_KIND=0
-LOCK_SESSION_PREV="$STATE/.lock-session.prev"
-LOCK_LINE_PRE=
+publishing=0
+registration=
+birth=
 release_autoarm_lock() {
   if [ "$AUTOARM_LOCK_HELD" -eq 1 ]; then
     fm_lock_release "$AUTOARM_LOCK"
@@ -155,45 +150,22 @@ release_claim_lock() {
     CLAIM_LOCK_HELD=0
   fi
 }
-restore_uncommitted_lock_session() {
-  case "$LOCK_SESSION_PHASE" in
-    1)
-      case "$LOCK_SESSION_KIND" in
-        1) mv -f "$LOCK_SESSION_PREV" "$LOCK_SESSION" 2>/dev/null || true ;;
-        2) rm -f "$LOCK_SESSION" "$LOCK_SESSION_PREV" 2>/dev/null || true ;;
-      esac
-      ;;
-    2) rm -f "$LOCK_SESSION" "$LOCK_SESSION_PREV" 2>/dev/null || true ;;
-  esac
-  LOCK_SESSION_PHASE=0
-  LOCK_SESSION_KIND=0
-}
 commit_lock_session() {
-  LOCK_SESSION_PHASE=0
-  LOCK_SESSION_KIND=0
-  rm -f "$LOCK_SESSION_PREV" 2>/dev/null || true
+  if [ "${FM_MAIN_LOOP:-}" = "$me" ] && [ "${FM_MAIN_BIRTH:-}" != "$birth" ]; then
+    atomic_record "$(fm_main_record_path "$STATE" "$me")" "$registration" || owner_error 'cannot register reused PID'
+  fi
+  atomic_record "$STATE/.lock-format" v1 || owner_error 'cannot mark session format'
+  atomic_record "$STATE/.lock-owner" "$publication" || owner_error 'cannot publish the session owner'
+  finish_pending || owner_error 'cannot finish session publication'
 }
 on_lock_exit() {
-  restore_uncommitted_lock_session
-  [ -n "$LOCK_LINE_PRE" ] && rm -f "$LOCK_LINE_PRE"
+  if [ "$publishing" = 1 ]; then finish_pending || echo 'error: lock rollback incomplete' >&2; fi
   release_autoarm_lock
   release_lease_lock
   release_claim_lock
 }
 trap on_lock_exit EXIT
 trap 'exit 1' HUP INT TERM
-
-remember_lock_session() {
-  [ "$LOCK_SESSION_PHASE" -eq 0 ] || return 0
-  if [ -e "$LOCK_SESSION" ] || [ -L "$LOCK_SESSION" ]; then
-    rm -f "$LOCK_SESSION_PREV" 2>/dev/null || true
-    cp -pP "$LOCK_SESSION" "$LOCK_SESSION_PREV" 2>/dev/null || return 1
-    LOCK_SESSION_KIND=1
-  else
-    LOCK_SESSION_KIND=2
-  fi
-  LOCK_SESSION_PHASE=1
-}
 
 # Record the trusted session id beside the lock, or remove a sidecar that no
 # trusted id backs; an ancestry or CLAUDE_PID read that cannot be completed,
@@ -202,7 +174,7 @@ remember_lock_session() {
 # `anchor=<pid>` records the CLAUDE_PID the trusted id was verified against in
 # this same ancestry walk, tagged when the
 # walk lists it tagged (_fm_session_lock_anchor_in), and a third line
-# `anchor-start=<start>` its process start time (fm_pid_start_time) when that is
+# `anchor-start=<start>` its process start time (fm_process_start) when that is
 # readable (_fm_session_lock_anchor_start_in); when it is not, a start
 # time already recorded beside this same anchor is kept, across a re-key too.
 # An existing sidecar is read once, and a failed read fails the publication and
@@ -211,9 +183,8 @@ remember_lock_session() {
 # rewritten under the same recorded id keeps its modification time, which marks
 # when that session id was recorded, or the rewrite fails.
 publish_lock_session() {
-  local pids trusted='' rc anchor existing='' content start recorded tmp
+  local trusted='' rc anchor existing='' content start recorded tmp
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${CLAUDE_PID:-}" ] && [ -z "${CLAUDE_PID//[0-9]/}" ]; then
-    pids=$(fm_harness_ancestry_pids) || return 1
     rc=0
     trusted=$(fm_session_lock_trusted_session_id "$pids") || rc=$?
     [ "$rc" -ne 2 ] || return 1
@@ -231,7 +202,11 @@ publish_lock_session() {
     if [ -f "$LOCK_SESSION" ] && [ ! -L "$LOCK_SESSION" ]; then
       existing=$(_fm_session_lock_sidecar_text "$STATE") || return 1
     fi
-    if ! { start=$(fm_pid_start_time "$anchor" 2>/dev/null) && [ -n "$start" ]; }; then
+    if [ "${FM_SESSION_LOCK_ANCHOR_PID:-}" = "$anchor" ] && [ -n "${FM_SESSION_LOCK_OBSERVED_START:-}" ]; then
+      start=$FM_SESSION_LOCK_OBSERVED_START
+    elif [ "$anchor" = "$me" ] && [ -n "${birth:-}" ] && [ "${birth#win-ticks=}" = "$birth" ]; then
+      start=${birth%%@*}
+    elif ! start=$(fm_process_start "$anchor"); then
       start=
       if [ "$(_fm_session_lock_anchor_in "$existing")" = "$anchor" ]; then
         start=$(_fm_session_lock_anchor_start_in "$existing") || start=
@@ -242,7 +217,6 @@ publish_lock_session() {
       *) content="$content"$'\n'"anchor-start=$start" ;;
     esac
     [ "$existing" != "$content" ] || return 0
-    remember_lock_session || return 1
     tmp=$(mktemp "$STATE/.lock-session.XXXXXX" 2>/dev/null) || return 1
     if ! printf '%s\n' "$content" > "$tmp" 2>/dev/null; then
       rm -f "$tmp" 2>/dev/null
@@ -261,7 +235,6 @@ publish_lock_session() {
     return 0
   fi
   if [ -e "$LOCK_SESSION" ] || [ -L "$LOCK_SESSION" ]; then
-    remember_lock_session || return 1
     rm -f "$LOCK_SESSION" 2>/dev/null || return 1
   fi
   return 0
@@ -279,52 +252,29 @@ publish_lock_session_or_die() {
 # process replaces the old id. A live line 1 outside the ancestry is re-anchored
 # as the header describes: REANCHOR records it and the caller keeps both locks
 # for the guarded write below.
-# A same-session confirmation waits for the claim lock so the sidecar refresh
-# completes. After the wait, the lock is re-read and the sidecar is refreshed
-# only when this session still owns it; otherwise the claim lock is released
-# and the caller continues with the ordinary live-owner or reclaim path. The
-# prior-session-sweep-is-finishing refusal is a takeover rule and does not
-# apply here.
-confirm_own_lock() {  # <recorded-pid>
-  local recorded pids waited=0
-  if [ "$CLAIM_LOCK_HELD" -ne 1 ]; then
-    fm_lock_acquire_wait "$CLAIM_LOCK" --refuse-unreapable || exit 1
-    CLAIM_LOCK_HELD=1
-    waited=1
+# Confirm a verified owner under .lock.acquire.
+confirm_own_lock() {
+  local recorded reanchor=0
+  recorded=$old
+  if [ "${FM_SESSION_LOCK_DECISION_REASON:-}" = front-departed ]; then
+    reanchor=2
+  elif [ "$recorded" != "$me" ] && ! fm_harness_pid_listed "$recorded" "$pids"; then
+    reanchor=1
   fi
-  recorded=$(cat "$LOCK" 2>/dev/null || true)
-  if fm_session_lock_owned_by_self "$STATE"; then
-    if [ "$recorded" != "$me" ] && pids=$(fm_harness_ancestry_pids) \
-      && ! fm_harness_pid_listed "$recorded" "$pids" \
-      && fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT"; then
+  if [ "$reanchor" != 0 ]; then
+    if fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT"; then
       LEASE_LOCK_HELD=1
       REANCHOR=$recorded
       return 0
     fi
-    publish_lock_session_or_die
-    commit_lock_session
-    release_claim_lock
-    echo "lock acquired: harness pid $recorded"
-    exit 0
+    [ "$reanchor" = 1 ] || owner_error 'lease command still running'
   fi
-  if [ "$waited" -eq 1 ]; then
-    release_claim_lock
-  fi
-  return 1
-}
-
-# Exit through refuse_live_owner when this session does not own the lock and
-# a holder may be live: the decision's foreign or unknown holder, or line 1 $1
-# when it must not be reclaimed.
-refuse_if_live_holder() {  # <recorded-pid>
-  fm_session_lock_decide "$STATE"
-  case "$FM_SESSION_LOCK_DECISION" in
-    foreign|unknown) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
-  esac
-  if fm_session_lock_pid_blocks_reclaim "$1"; then
-    refuse_live_owner "$1"
-  fi
-  return 0
+  begin_publication "$recorded"
+  publish_lock_session_or_die
+  commit_lock_session
+  release_claim_lock
+  echo "lock acquired: harness pid $recorded"
+  exit 0
 }
 
 refuse_live_owner() {  # <recorded-pid>
@@ -332,6 +282,10 @@ refuse_live_owner() {  # <recorded-pid>
   case "${FM_SESSION_LOCK_DECISION:-}:${FM_SESSION_LOCK_DECISION_REASON:-}" in
     unknown:lock-unreadable)
       echo "error: session lock is unreadable; operate read-only until resolved" >&2
+      exit 1
+      ;;
+    unknown:background-loop)
+      echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
       exit 1
       ;;
     unknown:sidecar-unreadable)
@@ -346,8 +300,9 @@ refuse_live_owner() {  # <recorded-pid>
       exit 1
       ;;
   esac
-  if recorded=$(fm_session_lock_recorded_session_id "$STATE") \
-    && trusted=$(fm_session_lock_trusted_session_id) && [ "$trusted" = "$recorded" ]; then
+  recorded=${FM_SESSION_LOCK_SNAPSHOT_ID:-}
+  if [ -n "$recorded" ] \
+    && trusted=$(fm_session_lock_trusted_session_id "$pids") && [ "$trusted" = "$recorded" ]; then
     echo "error: another live process holds the lock under this same session id (pid $1, session $recorded) and this session's continuity with that holder could not be verified; operate read-only until resolved" >&2
   elif [ -n "$recorded" ]; then
     echo "error: another live firstmate session holds the lock (pid $1, session $recorded); operate read-only until resolved" >&2
@@ -357,19 +312,245 @@ refuse_live_owner() {  # <recorded-pid>
   exit 1
 }
 
-if [ -f "$LOCK" ] && [ ! -L "$LOCK" ]; then
-  old=$(cat "$LOCK" 2>/dev/null || true)
-  if fm_session_lock_owned_by_self "$STATE"; then
-    confirm_own_lock "$old"
-    old=$(cat "$LOCK" 2>/dev/null || true)
-  fi
-  [ -n "$REANCHOR" ] || refuse_if_live_holder "$old"
-fi
+# Registration and publication are serialized by .lock.acquire.
+owner_error() {
+  printf 'error: %s; operate read-only and rerun bin/fm-session-start.sh to reacquire\n' "$1" >&2
+  exit 1
+}
 
+atomic_record() {
+  local dest=$1 content=$2 temp
+  [ ! -L "$dest" ] && { [ ! -e "$dest" ] || { [ -f "$dest" ] && [ -w "$dest" ]; }; } || return 1
+  temp=$(mktemp "$STATE/.publish.XXXXXX") || return 1
+  if printf '%s\n' "$content" > "$temp" && mv -f "$temp" "$dest"; then return 0; fi
+  rm -f "$temp"
+  return 1
+}
+
+register_main() {
+  local file old='' prefix path pid
+  [ ! -L "$STATE/.main-sessions" ] && mkdir -p "$STATE/.main-sessions" || return 1
+  file=$(fm_main_record_path "$STATE" "$me")
+  home=$(cd "$STATE" && pwd -P) || return 1
+  case "$home" in *$'\t'*|*$'\n'*) return 1 ;; esac
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    [ -f "$file" ] && [ ! -L "$file" ] && IFS= read -r old < "$file" || return 1
+  fi
+  birth=$(fm_main_birth "$me" 2>/dev/null) && fm_main_birth_valid "$birth" || return 1
+  printf -v prefix 'v1\t%s\t%s\t%s\t' "$home" "$me" "$birth"
+  case "$old" in
+    "$prefix"*$'\t'*) registration="$prefix$$.$RANDOM.$RANDOM"
+       atomic_record "$file" "$registration" || return 1 ;;
+    "$prefix"?*) registration=$old ;;
+    *) registration="$prefix$$.$RANDOM.$RANDOM"
+       if [ "${FM_MAIN_LOOP:-}" != "$me" ]; then
+         atomic_record "$file" "$registration" || return 1
+       fi ;;
+  esac
+  for path in "$STATE"/.main-sessions/*; do
+    [ -f "$path" ] && [ ! -L "$path" ] && [ "$path" != "$file" ] || continue
+    pid=${path##*/}
+    pid=${pid%.background}
+    pid=${pid/#win-/win:}
+    fm_session_pid_valid "$pid" || continue
+    fm_session_lock_pid_verdict "$pid"
+    [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ] || [ "$pid" = "${FM_MAIN_LOOP:-}" ] || rm -f "$path" || return 1
+  done
+}
+
+begin_publication() {
+  local line=$1 line_birth tmp name
+  [ -n "${registration:-}" ] || owner_error 'cannot verify the main process birth'
+  if [ "$line" = "$me" ]; then line_birth=$birth
+  else
+    line_birth=$(fm_main_birth "$line") || line_birth=
+    fm_main_birth_valid "$line_birth" || owner_error 'cannot verify the front-end birth'
+  fi
+  printf -v publication '%s\t%s\t%s\t%s' "$registration" "$line" "$line_birth" "$$.$RANDOM.$RANDOM"
+  tmp=$(mktemp -d "$STATE/.preimage.XXXXXX") || owner_error 'cannot stage lock publication'
+  for name in .lock .lock-session .lock-owner .lock-format; do
+    if [ -e "$STATE/$name" ] || [ -L "$STATE/$name" ]; then
+      [ -f "$STATE/$name" ] && [ ! -L "$STATE/$name" ] || owner_error 'invalid session record'
+      cp -p "$STATE/$name" "$tmp/$name" || owner_error 'cannot preserve the session lock'
+    fi
+  done
+  name=$(fm_main_record_path "$STATE" "$me")
+  if [ -f "$name" ] && [ ! -L "$name" ]; then
+    { mkdir "$tmp/.main-sessions" && cp -p "$name" "$tmp/.main-sessions/"; } || owner_error 'cannot preserve the session registration'
+  fi
+  printf '%s\n' "$publication" > "$tmp/next" || owner_error 'cannot stage owner'
+  mv "$tmp" "$STATE/.lock-pending" || owner_error 'cannot mark lock publication'
+  publishing=1
+}
+
+finish_pending() {
+  local pending=$STATE/.lock-pending next current='' name
+  [ -d "$pending" ] && [ ! -L "$pending" ] && [ -f "$pending/next" ] && IFS= read -r next < "$pending/next" && [ -n "$next" ] || return 1
+  if [ -f "$STATE/.lock-owner" ]; then IFS= read -r current < "$STATE/.lock-owner" || return 1; fi
+  if [ "$next" != "$current" ]; then
+    for name in .lock .lock-session .lock-owner .lock-format; do
+      if [ -f "$pending/$name" ]; then
+        cmp -s "$pending/$name" "$STATE/$name" && continue
+        cp -p "$pending/$name" "$pending/restore" && mv -f "$pending/restore" "$STATE/$name" || return 1
+      else
+        rm -f "$STATE/$name" || return 1
+      fi
+    done
+    for name in "$pending"/.main-sessions/*; do
+      [ -f "$name" ] || continue
+      cmp -s "$name" "$STATE/.main-sessions/${name##*/}" && continue
+      cp -p "$name" "$pending/restore" && mv -f "$pending/restore" "$STATE/.main-sessions/${name##*/}" || return 1
+    done
+  fi
+  local completed
+  completed=$(mktemp -d "$STATE/.published.XXXXXX") || return 1
+  mv "$pending" "$completed/backup" && rm -rf "$completed" || return 1
+  publishing=0
+}
+
+# A grant names one live loop, one home and the unchanged legacy pair.
+recovery_tuple() {
+  local loop=$1 stamp=$2 line side='' front_birth
+  ! fm_main_migrated "$STATE" || return 1
+  [ -f "$LOCK" ] && [ ! -L "$LOCK" ] && IFS= read -r line < "$LOCK" && fm_session_pid_valid "$line" || return 1
+  fm_session_pid_valid "$loop" && [ "$loop" != "$line" ] && fm_harness_pid_alive "$loop" && fm_harness_pid_alive "$line" || return 1
+  [ "$(fm_main_birth "$loop")" = "$stamp" ] || return 1
+  front_birth=$(fm_main_birth "$line") || return 1
+  if [ -e "$LOCK_SESSION" ] || [ -L "$LOCK_SESSION" ]; then
+    side=$(_fm_session_lock_sidecar_text "$STATE") || return 1
+    case "$side" in
+      *$'\n'*) [ "$(_fm_session_lock_anchor_in "$side")" = "$line" ] || return 1 ;;
+    esac
+  fi
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$(cd "$STATE" && pwd -P)" "$loop" "$stamp" "$line" "$front_birth" "$side"
+}
+
+issue_grant() {
+  local tuple answer expected
+  [ "$#" = 5 ] && [ "$2" = --loop ] && [ "$4" = --start ] || owner_error 'usage: fm-lock.sh recover --loop PID --start STAMP'
+  [ -t 0 ] && [ -t 1 ] || owner_error 'recovery requires a terminal'
+  local ancestor=$$ depth
+  for ((depth=0; depth<64; depth++)); do
+    [ "$ancestor" != 1 ] || break
+    fm_proc_info "$ancestor" || owner_error 'cannot verify operator terminal ancestry'
+    if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then owner_error 'recovery requires an independent operator terminal'; fi
+    ancestor=$FM_PROC_PPID
+  done
+  [ "$ancestor" = 1 ] || owner_error 'cannot verify operator terminal ancestry'
+  tuple=$(recovery_tuple "$3" "$5") || owner_error 'cannot verify the legacy holder and selected loop'
+  expected="$(cd "$STATE" && pwd -P) $(cat "$LOCK") $3"
+  printf 'Confirm state directory, old holder and selected loop by entering "%s": ' "$expected"
+  IFS= read -r answer && [ "$answer" = "$expected" ] || owner_error 'confirmation mismatch'
+  fm_lock_acquire_wait "$CLAIM_LOCK" --refuse-unreapable || exit 1
+  CLAIM_LOCK_HELD=1
+  [ ! -e "$STATE/.lock-pending" ] && [ "$(recovery_tuple "$3" "$5")" = "$tuple" ] || owner_error 'legacy ownership changed'
+  atomic_record "$STATE/.lock-recover" "$(($(date +%s) + 300))"$'\n'"$tuple" || owner_error 'cannot publish recovery grant'
+  echo 'Recovery authorized for five minutes. Run bin/fm-session-start.sh in the selected loop.'
+}
+
+take_grant() {
+  local expiry tuple grant=$STATE/.lock-recover
+  [ -f "$grant" ] && [ ! -L "$grant" ] && IFS= read -r expiry < "$grant" || return 1
+  case "$expiry" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$expiry" -ge "$(date +%s)" ] || return 1
+  tuple=$(recovery_tuple "$me" "$birth") && [ "$tuple" = "$(tail -n +2 "$grant")" ] || return 1
+  fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT" || owner_error 'lease command still running'
+  LEASE_LOCK_HELD=1
+  REANCHOR=$old
+  rm -f "$grant" || owner_error 'cannot consume recovery grant'
+}
+
+# Any line other than the published owner, including a missing lock, is
+# validated against the registration first; a live harness on that line is
+# still refused by the decision. A surviving registered loop may repair it.
+# After the loop departs, its published front-end still holds the home against any caller
+# outside it until that incarnation departs too. Moving line 1 off a published
+# front-end takes the guarded re-anchor path.
+repair_registered_lock() {  # <refusal>
+  fm_main_owner_read "$STATE" || owner_error "$1"
+  if fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; then
+    [ "$FM_MAIN_LINE" != "$FM_MAIN_LOOP" ] && ! fm_main_departed "$FM_MAIN_LINE" "$FM_MAIN_LINE_BIRTH" || return 0
+    if ! fm_harness_pid_listed "$FM_MAIN_LINE" "$pids" || [ "$(fm_main_birth "$FM_MAIN_LINE" 2>/dev/null)" != "$FM_MAIN_LINE_BIRTH" ]; then
+      FM_SESSION_LOCK_DECISION=none FM_SESSION_LOCK_DECISION_REASON=
+      refuse_live_owner "$FM_MAIN_LINE"
+    fi
+  else
+    if [ "$me" != "$FM_MAIN_LOOP" ] || [ "$birth" != "$FM_MAIN_BIRTH" ]; then
+      fm_session_lock_anchor_state "$STATE"
+      FM_SESSION_LOCK_DECISION=unknown FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+      if [ "$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null)" = "$FM_MAIN_BIRTH" ]; then
+        FM_SESSION_LOCK_DECISION=foreign FM_SESSION_LOCK_DECISION_REASON=
+      fi
+      refuse_live_owner "$FM_MAIN_LOOP"
+    fi
+    [ "$FM_MAIN_LINE" != "$me" ] || return 0
+  fi
+  fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT" || owner_error 'lease command still running'
+  LEASE_LOCK_HELD=1
+  REANCHOR=$FM_MAIN_LINE
+}
+
+# Decide the recorded line ($old, empty when missing) against this snapshot.
+decide_prior_owner() {
+  FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE" "$pids"
+  case "$FM_SESSION_LOCK_DECISION" in
+    own) confirm_own_lock ;;
+    unknown|foreign) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
+    none)
+      if [ "$FM_SESSION_LOCK_DECISION_REASON" = departed-loop ]; then
+        begin_publication "$old"
+        publish_lock_session_or_die
+        commit_lock_session
+        echo "lock acquired: harness pid $old"
+        exit 0
+      fi
+      if ! fm_main_line_damaged "$STATE" "$old" && [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] &&
+        fm_session_lock_pid_blocks_reclaim "$old"; then
+        refuse_live_owner "$old"
+      fi ;;
+  esac
+}
+
+case "${1:-}" in
+  recover) issue_grant "$@"; exit 0 ;;
+  identify)
+    if [ "$#" != 2 ] || ! fm_session_pid_valid "$2" || ! fm_harness_pid_alive "$2"; then
+      owner_error 'expected a live harness PID'
+    fi
+    fm_main_birth "$2" || owner_error 'cannot read process birth'
+    exit 0 ;;
+  '') ;;
+  *) echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP]' >&2; exit 2 ;;
+esac
+no_engine() {
+  if fm_win_boundary_applies; then
+    echo "error: cannot identify this harness session on Windows: it publishes no session pid this build recognizes (see FM_WIN_HARNESS_PID_VARS in bin/fm-session-lock-lib.sh; CLAUDE_PID is taken only together with CLAUDE_CODE_SESSION_ID); operate read-only until resolved" >&2
+  elif [ -n "$1" ]; then
+    echo "error: this session cannot prove which model loop it is, because CLAUDE_PID does not name its innermost harness process, so it cannot prove it owns this home; restart it as an ordinary foreground session; operate read-only until restarted" >&2
+  else
+    echo "error: cannot locate harness process in ancestry" >&2
+  fi
+  exit 1
+}
+fm_harness_ancestry_snapshot || no_engine ''
+pids=$FM_ANCESTRY_PIDS
+background=0
+fm_main_background_seen "$STATE" "$pids" || background=$?
+if [ "$background" = 3 ]; then
+  FM_SESSION_LOCK_DECISION_REASON='ancestry-incomplete'
+  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until resolved" >&2
+  exit 1
+elif [ "$background" != 1 ]; then
+  FM_SESSION_LOCK_DECISION_REASON='background-loop'
+  [ "$background" = 0 ] || echo "error: cannot record this session as a background loop in $STATE/.main-sessions" >&2
+  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
+  exit 1
+fi
+me=$(fm_session_loop_in "$pids") || no_engine "$pids"
 if [ "$CLAIM_LOCK_HELD" -ne 1 ]; then
   if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
     sweep_pid=$(sed -n 's/^pid=//p' "$STATE/.startup-network.status" 2>/dev/null | tail -1)
-    if [ -n "${FM_LOCK_HELD_PID:-}" ] && [ "$FM_LOCK_HELD_PID" = "$sweep_pid" ]; then
+    if [ -n "${FM_LOCK_HELD_PID:-}" ] && [ "$FM_LOCK_HELD_PID" = "$sweep_pid" ] && ! fm_session_lock_owned_by_self "$STATE" "$pids"; then
       echo "error: the prior session's bounded startup sweep is finishing; operate read-only until it releases the fleet lock" >&2
       exit 1
     fi
@@ -378,7 +559,18 @@ if [ "$CLAIM_LOCK_HELD" -ne 1 ]; then
   CLAIM_LOCK_HELD=1
 fi
 
-if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
+  finish_pending || owner_error 'incomplete session publication'
+fi
+fm_main_owner_read "$STATE" || :
+register_main || registration=
+old=
+if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
+  if fm_main_migrated "$STATE"; then
+    repair_registered_lock 'missing lock with another surviving owner'
+  fi
+  decide_prior_owner
+else
   if [ ! -f "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: session lock is not a regular file; operate read-only until resolved" >&2
     exit 1
@@ -387,49 +579,17 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: session lock is unreadable; operate read-only until resolved" >&2
     exit 1
   }
-  # A re-anchor decided above has held the claim lock since, so line 1 is the
-  # pid it recorded and needs no second verdict.
-  if [ -z "$REANCHOR" ]; then
-    fm_session_lock_owned_by_self "$STATE" && confirm_own_lock "$old"
-    old=$(cat "$LOCK" 2>/dev/null || true)
-    [ -n "$REANCHOR" ] || refuse_if_live_holder "$old"
+  if fm_main_migrated "$STATE" && { ! fm_main_owner_read "$STATE" || [ "$old" != "$FM_MAIN_LINE" ]; }; then
+    repair_registered_lock 'lock line other than the published owner'
+  fi
+  if [ -z "$registration" ] || ! take_grant; then
+    decide_prior_owner
   fi
 fi
-# The sidecar goes first: a fresh pid beside a previous session's id would let
-# that session's resume own this lock. If the sidecar changes before line 1 is
-# written, a failure restores the previous sidecar. If line 1 is written but
-# not yet verified, a failure removes the sidecar and leaves the lock
-# ancestry-only. After line 1 verifies as this session's anchor, a later
-# signal leaves the published pair in place, except on the re-anchor path:
-# there a HUP, INT, or TERM during the lease move or the bounded
-# .claude-autoarm.lock wait, before commit_lock_session, still runs
-# restore_uncommitted_lock_session with phase 2 and removes the sidecar.
+# Publish the sidecar, PID and owner under the pending marker.
+begin_publication "$me"
 publish_lock_session_or_die
-if [ -f "$LOCK" ]; then
-  LOCK_LINE_PRE=$(mktemp "$STATE/.lock.pre.XXXXXX") || {
-    echo "error: cannot write session lock; operate read-only until resolved" >&2
-    exit 1
-  }
-  if ! cp "$LOCK" "$LOCK_LINE_PRE" 2>/dev/null; then
-    echo "error: cannot write session lock; operate read-only until resolved" >&2
-    exit 1
-  fi
-fi
-LOCK_SESSION_PHASE=2
-if ! { printf '%s\n' "$me" > "$LOCK"; } 2>/dev/null; then
-  lock_unchanged=0
-  if [ -n "$LOCK_LINE_PRE" ] && cmp -s "$LOCK_LINE_PRE" "$LOCK"; then
-    lock_unchanged=1
-  elif [ -z "$LOCK_LINE_PRE" ] && [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
-    lock_unchanged=1
-  fi
-  if [ "$lock_unchanged" -eq 1 ]; then
-    if [ "$LOCK_SESSION_KIND" -ne 0 ]; then
-      LOCK_SESSION_PHASE=1
-    else
-      LOCK_SESSION_PHASE=0
-    fi
-  fi
+if ! atomic_record "$LOCK" "$me" 2>/dev/null; then
   echo "error: cannot write session lock; operate read-only until resolved" >&2
   exit 1
 fi
@@ -441,6 +601,7 @@ if [ ! -f "$LOCK" ] || [ -L "$LOCK" ] || [ "$written" != "$me" ]; then
   echo "error: session lock ownership verification failed; operate read-only until resolved" >&2
   exit 1
 fi
+commit_lock_session
 if [ -n "$REANCHOR" ] && ! fm_lease_rekey_holder "$REANCHOR" "$me"; then
   echo "warning: a task lease recorded against pid $REANCHOR could not be moved to pid $me, so it reads as stale" >&2
 fi
@@ -453,7 +614,6 @@ if [ -n "$REANCHOR" ] && fm_autoarm_ledger_read "$STATE" && [ "$FM_AUTOARM_SESSI
   fi
   release_autoarm_lock
 fi
-commit_lock_session
 release_lease_lock
 release_claim_lock
 echo "lock acquired: harness pid $me"

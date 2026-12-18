@@ -69,6 +69,10 @@ done
 printf '%s\n' "$$" > "$FM_HOME/state/frontend-pid"
 CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" > "$FM_HOME/state/frontend-lock.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/frontend-lock.rc"
+[ ! -e "$FM_HOME/state/.lock-session" ] || cp "$FM_HOME/state/.lock-session" "$FM_HOME/state/frontend-sidecar"
+cat "$FM_HOME/state/.lock" "$FM_HOME/state/.lock-owner" > "$FM_HOME/state/frontend-records" 2>/dev/null
+# The background chain inherits the front-end's CLAUDE_PID.
+export CLAUDE_PID=$$
 "$FM_FIXTURE_CLAUDE" "$FM_HOME/daemon.sh" &
 disown
 while [ ! -e "$FM_HOME/state/stop-frontend" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -92,6 +96,16 @@ exit 0
 SH
   cat > "$dir/spare.sh" <<'SH'
 #!/usr/bin/env bash
+# Session start of the background loop: first with the inherited front-end
+# pid, then no pid, then its own pid.
+for start in inherited none self; do
+  case "$start" in
+    self) CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" ;;
+    inherited) CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" ;;
+    none) env -u CLAUDE_PID CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" ;;
+  esac > "$FM_HOME/state/start-$start.out" 2>&1
+  printf '%s\n' "$?" > "$FM_HOME/state/start-$start.rc"
+done
 printf '%s\n' "$$" > "$FM_HOME/state/spare-pid"
 n=1
 while [ ! -e "$FM_HOME/state/stop-spare" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -179,16 +193,16 @@ expect_phase_owned() {  # <dir> <n> <expected-arms> <expected-lock-pid> <label> 
 
 # Not the owner: no arm, the guard's foreign-owner diagnostic naming the live
 # owner, and the lock refusal naming both the owner pid and its recorded id.
-expect_phase_foreign() {  # <dir> <n> <expected-arms> <owner-pid> <label>
-  local dir=$1 n=$2 arms=$3 owner=$4 label=$5
+expect_phase_foreign() {  # <dir> <n> <expected-arms> <owner-pid> <label> [<lock-refusal>]
+  local dir=$1 n=$2 arms=$3 owner=$4 label=$5 refusal=${6:-}
   expect_code 0 "$(phase_value "$dir" "$n" hook.rc)" "$label: the Stop auto-arm did not stand down"
   [ "$(arm_count "$dir")" = "$arms" ] || fail "$label: a non-owner armed: $(arm_count "$dir") arm(s), expected $arms"
   expect_code 0 "$(phase_value "$dir" "$n" guard.rc)" "$label: a non-owner Stop did not end safely"
   grep -q "OWNED BY ANOTHER LIVE SESSION: this read-only session.*lock owner pid $owner)" "$dir/state/phase-$n/guard.out" \
     || fail "$label: the guard did not report the live owner $owner: $(cat "$dir/state/phase-$n/guard.out")"
   expect_code 1 "$(phase_value "$dir" "$n" lock.rc)" "$label: fm-lock.sh accepted a lock this session does not own"
-  grep -q "another live firstmate session holds the lock (pid $owner, session S1)" "$dir/state/phase-$n/lock.out" \
-    || fail "$label: the refusal did not name the owner pid and recorded session: $(cat "$dir/state/phase-$n/lock.out")"
+  grep -qF "${refusal:-another live firstmate session holds the lock (pid $owner, session S1)}" "$dir/state/phase-$n/lock.out" \
+    || fail "$label: the refusal did not give the expected diagnostic: $(cat "$dir/state/phase-$n/lock.out")"
   [ "$(phase_value "$dir" "$n" lock-after)" = "$owner" ] || fail "$label: a non-owner rewrote the lock"
 }
 
@@ -210,8 +224,27 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   expect_code 0 "$(tr -d '[:space:]' < "$dir/state/frontend-lock.rc")" "the front-end could not acquire the lock: $(cat "$dir/state/frontend-lock.out")"
   [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$frontend" ] \
     || fail "the front-end's lock names $(cat "$dir/state/.lock"), expected its own pid $frontend"
-  [ ! -e "$dir/state/.lock-session" ] \
-    || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/.lock-session")"
+  [ ! -e "$dir/state/frontend-sidecar" ] \
+    || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/frontend-sidecar")"
+
+  # The front-end acquired first, so its background loop cannot prove it owns
+  # the home: every session start is refused with the foreground-restart
+  # diagnostic, and no record changes.
+  local start
+  for start in self inherited none; do
+    [ "$(tr -d '[:space:]' < "$dir/state/start-$start.rc")" != 0 ] \
+      || fail "the background loop was granted $start: $(cat "$dir/state/start-$start.out")"
+    grep -qF "restart it as an ordinary foreground session" "$dir/state/start-$start.out" \
+      || fail "the $start refusal does not tell the session to restart in the foreground: $(cat "$dir/state/start-$start.out")"
+  done
+  [ "$(cat "$dir/state/.lock" "$dir/state/.lock-owner")" = "$(cat "$dir/state/frontend-records")" ] \
+    || fail "a refused background start changed the lock or owner records"
+  [ ! -e "$dir/state/.lock-session" ] || fail "a refused background loop wrote a sidecar"
+
+  # Model a pre-upgrade home with its distinct, previously recorded loop for
+  # the legacy continuity phases below.
+  rm -rf "$dir/state/.lock-owner" "$dir/state/.lock-format" "$dir/state/.main-sessions"
+  printf 'S1\nanchor=%s\nanchor-start=%s\n' "$spare" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$spare")" > "$dir/state/.lock-session"
 
   # Phase 1: the healthy contiguous chain, the session's own id. Line 1 stays on
   # the front-end, an ancestor, and the sidecar records the id with the spare,
@@ -233,6 +266,8 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   [ "$(ps -o ppid= -p "$ptyhost" 2>/dev/null | tr -d ' ')" = 1 ] || fail "the pty-host was not reparented to init after the daemon ended"
   kill -0 "$frontend" 2>/dev/null || fail "the front-end died with the daemon, so the recycled case cannot be exercised"
 
+  # Exercise legacy continuity before registration under the new format.
+  rm -f "$dir/state/.lock-owner" "$dir/state/.lock-format"
   # Phases 2-4: before the spare proves anything, a different id, the right id
   # from a CLAUDE_PID outside the run, and no id at all are each a non-owner
   # over the broken chain.
@@ -242,10 +277,12 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   fi
   grep -qx "$spare" "$dir/state/phase-2/ancestry" || fail "the hook's ancestry lost its own spare"
   expect_phase_foreign "$dir" 2 2 "$frontend" "recycled chain, different session"
+  # Without CLAUDE_PID naming its innermost process the run has no distinct model
+  # loop, so acquisition refuses before choosing any pid.
   fire_phase "$dir" 3 "export CLAUDE_CODE_SESSION_ID=S1; export CLAUDE_PID=$frontend"
-  expect_phase_foreign "$dir" 3 2 "$frontend" "recycled chain, untrusted id"
+  expect_phase_foreign "$dir" 3 2 "$frontend" "recycled chain, untrusted id" "restart it as an ordinary foreground session"
   fire_phase "$dir" 4 ''
-  expect_phase_foreign "$dir" 4 2 "$frontend" "recycled chain, no id"
+  expect_phase_foreign "$dir" 4 2 "$frontend" "recycled chain, no id" "restart it as an ordinary foreground session"
 
   # Phase 5: the same session id over the broken chain - the reported drift. The
   # recorded anchor is the spare itself, so the confirmation re-anchors line 1

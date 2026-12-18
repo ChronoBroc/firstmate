@@ -107,6 +107,10 @@ for role in "$@"; do
 done
 while [ ! -e "$FM_HOME/state/stop-front" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
   && [ "$SECONDS" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do
+  if [ -e "$FM_HOME/state/hold-front" ]; then
+    exec -a "$FM_FIXTURE_CLAUDE" perl -e 'my $end = time + $ARGV[2] - $ARGV[3]; select(undef, undef, undef, 0.05) until -e $ARGV[0] || !kill(0, $ARGV[1]) || time >= $end' \
+      "$FM_HOME/state/stop-front" "$FM_TEST_SUITE_PID" "$FM_TEST_STUB_MAX_BLOCK_SECONDS" "$SECONDS"
+  fi
   sleep 0.05
 done
 exit 0
@@ -241,8 +245,8 @@ test_e2e_live_twin_of_a_session_never_takes_the_lock() {
     status_out=$(FM_HOME="$dir" "$ROOT/bin/fm-lock.sh" status)
     chmod 644 "$dir/state/.lock-session"
     printf '%s\n' "$orig" > "$dir/state/.lock"
-    [ "$status_out" = "lock: unknown (pid $dead_line1; the session sidecar beside the lock cannot be read, so whether its recorded holder is still running cannot be verified)" ] \
-      || fail "a dead line 1 beside an unreadable sidecar was reported as '$status_out'"
+    [ "$status_out" = "lock: held by live harness pid $orig" ] \
+      || fail "a dead line 1 beside an unreadable sidecar and the live registered original was reported as '$status_out'"
     expect_code 1 "$(twin_value "$dir" orig 2 lock.rc)" "an unreadable sidecar was read as no anchor: $(cat "$dir/state/orig-2/lock.out")"
     grep -qF "whether the lock holder is still running could not be verified (lock pid $orig): the session sidecar beside the lock cannot be read" "$dir/state/orig-2/lock.out" \
       || fail "the unreadable-sidecar refusal claims more than was verified: $(cat "$dir/state/orig-2/lock.out")"
@@ -266,22 +270,22 @@ test_e2e_live_twin_of_a_session_never_takes_the_lock() {
     fail "the anchor-only upgrade under the same session id changed the sidecar's modification time"
   fi
 
-  # A confirmation whose own start time cannot be read keeps the start time
-  # already recorded beside this same anchor.
-  cp "$dir/state/.lock-session" "$dir/sidecar-before-nostart"
-  fire_twin "$dir" orig 4 nostart
-  expect_code 0 "$(twin_value "$dir" orig 4 lock.rc)" "the original lost its lock when its start time was unreadable: $(cat "$dir/state/orig-4/lock.out")"
-  cmp -s "$dir/sidecar-before-nostart" "$dir/state/.lock-session" \
-    || fail "an unreadable start time erased the recorded anchor proof: $(cat "$dir/state/.lock-session")"
-
-  # A /clear re-key of that same process while its start time is unreadable
-  # records the new id and keeps the anchor and its recorded start time.
-  fire_twin "$dir" orig 5 nostart-rekey
-  expect_code 0 "$(twin_value "$dir" orig 5 lock.rc)" "the original lost its lock on a re-key with an unreadable start time: $(cat "$dir/state/orig-5/lock.out")"
-  [ "$(sed -n 1p "$dir/state/.lock-session")" = S2 ] || fail "the re-key did not record the new id: $(cat "$dir/state/.lock-session")"
-  [ "$(sed -n '2,3p' "$dir/state/.lock-session")" = "$(sed -n '2,3p' "$dir/sidecar-before-nostart")" ] \
-    || fail "a re-key with an unreadable start time erased the recorded anchor proof: $(cat "$dir/state/.lock-session")"
-  grep -q '^anchor-start=.' "$dir/state/.lock-session" || fail "the re-keyed sidecar records no anchor start time: $(cat "$dir/state/.lock-session")"
+  # A confirmation that cannot observe its own birth during this acquisition
+  # is refused read-only: a recorded start time or registration is a prior
+  # publication, not proof that this process is the registered incarnation.
+  # The re-key case is refused the same way and every record stays as it was.
+  local n nostart
+  for nostart in nostart nostart-rekey; do
+    cp "$dir/state/.lock-session" "$dir/sidecar-before-nostart"
+    cp "$dir/state/.lock-owner" "$dir/owner-before-nostart"
+    n=$([ "$nostart" = nostart ] && echo 4 || echo 5)
+    fire_twin "$dir" orig "$n" "$nostart"
+    expect_code 1 "$(twin_value "$dir" orig "$n" lock.rc)" "$nostart: the original confirmed without observing its birth: $(cat "$dir/state/orig-$n/lock.out")"
+    grep -qF "operate read-only" "$dir/state/orig-$n/lock.out" || fail "$nostart: the refusal gave no read-only diagnostic: $(cat "$dir/state/orig-$n/lock.out")"
+    [ "$(twin_value "$dir" orig "$n" lock-after)" = "$orig" ] || fail "$nostart: the refusal rewrote line 1"
+    cmp -s "$dir/sidecar-before-nostart" "$dir/state/.lock-session" || fail "$nostart: the refusal changed the sidecar: $(cat "$dir/state/.lock-session")"
+    cmp -s "$dir/owner-before-nostart" "$dir/state/.lock-owner" || fail "$nostart: the refusal changed the owner record"
+  done
 
   # A genuinely dead holder is still reclaimed by a later process of the same
   # session.
@@ -301,7 +305,7 @@ test_e2e_live_twin_of_a_session_never_takes_the_lock() {
   anchored_sidecar "$dir/state/.lock-session" S2 "$late" \
     || fail "the reclaim did not record the new anchor: $(cat "$dir/state/.lock-session")"
   : > "$dir/state/stop-late"
-  pass "session-lock e2e: a live twin of a session never takes its lock, beside an anchored, an id-only, an exited-anchor, or a reused-anchor sidecar, the anchor-only upgrade keeps the sidecar time, an unreadable start time keeps the recorded proof, and a dead holder is still reclaimed"
+  pass "session-lock e2e: a live twin of a session never takes its lock, beside an anchored, an id-only, an exited-anchor, or a reused-anchor sidecar, the anchor-only upgrade keeps the sidecar time, an unobservable birth refuses without changing records, and a dead holder is still reclaimed"
 }
 
 
@@ -328,6 +332,7 @@ test_e2e_sibling_model_loops_under_a_shared_front_end() {
   [ "$(ps -o ppid= -p "$dup" | tr -d ' ')" = "$front" ] || fail "the duplicate model loop is not a child of the front-end"
 
   printf '%s\n' "$front" > "$dir/state/.lock"
+  printf 'S1\nanchor=%s\nanchor-start=%s\n' "$orig" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$orig")" > "$dir/state/.lock-session"
   fire_twin "$dir" sib-orig 1
   expect_code 0 "$(twin_value "$dir" sib-orig 1 lock.rc)" "the original loop could not confirm the front-end's lock: $(cat "$dir/state/sib-orig-1/lock.out")"
   [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$front" ] || fail "the original loop moved line 1 off its own front-end"
@@ -360,21 +365,34 @@ test_e2e_sibling_model_loops_under_a_shared_front_end() {
   cmp -s "$dir/sidecar-before-dup" "$dir/state/.lock-session" \
     || fail "the unverified duplicate changed the sidecar: $(cat "$dir/state/.lock-session")"
 
-  : > "$dir/state/stop-sib-orig"
+  # The front-end stops reaping and the original loop exits: until the
+  # front-end reaps it, the original is a zombie that still answers kill -0.
+  : > "$dir/state/hold-front"
   local i=0
-  while [ "$i" -lt 200 ] && kill -0 "$orig" 2>/dev/null; do
+  while [ "$i" -lt 200 ] && ! ps -o args= -p "$front" 2>/dev/null | grep -q 'select(undef'; do
     sleep 0.05
     i=$((i + 1))
   done
-  kill -0 "$orig" 2>/dev/null && fail "the original loop did not exit"
+  ps -o args= -p "$front" 2>/dev/null | grep -q 'select(undef' || fail "the front-end did not stop reaping"
+  : > "$dir/state/stop-sib-orig"
+  i=0
+  while [ "$i" -lt 200 ] && ! ps -o stat= -p "$orig" 2>/dev/null | grep -q Z; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  ps -o stat= -p "$orig" 2>/dev/null | grep -q Z || fail "the original loop did not become an unreaped zombie"
+  kill -0 "$orig" 2>/dev/null || fail "the unreaped original no longer answers kill -0"
   fire_twin "$dir" sib-dup 3
-  expect_code 0 "$(twin_value "$dir" sib-dup 3 lock.rc)" "the surviving loop could not own its front-end's lock after the original loop exited: $(cat "$dir/state/sib-dup-3/lock.out")"
+  expect_code 0 "$(twin_value "$dir" sib-dup 3 lock.rc)" "the surviving loop could not own its front-end's lock while the original loop was an unreaped zombie: $(cat "$dir/state/sib-dup-3/lock.out")"
   [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$front" ] || fail "the surviving loop moved line 1 off the front-end"
+  [ "$(tr -d '[:space:]' < "$dir/state/front-pid")" = "$front" ] || fail "the shared front-end pid changed"
+  kill -0 "$front" 2>/dev/null || fail "the shared front-end did not survive"
   anchored_sidecar "$dir/state/.lock-session" S1 "$dup" \
     || fail "the surviving loop did not record itself as the anchor: $(cat "$dir/state/.lock-session")"
+  ps -o stat= -p "$orig" 2>/dev/null | grep -q Z || fail "the original was reaped before the sibling's acquisition was checked"
   : > "$dir/state/stop-sib-dup"
   : > "$dir/state/stop-front"
-  pass "session-lock e2e: a duplicate model loop under a shared front-end is refused while the original loop lives, and the surviving loop owns the lock once it has exited"
+  pass "session-lock e2e: a duplicate model loop under a shared front-end is refused while the original loop lives, and the surviving loop owns the lock through the surviving front-end while the original is still an unreaped zombie"
 }
 
 
@@ -458,3 +476,5 @@ test_e2e_legacy_shared_front_end_refuses_the_first_claimant() {
 test_e2e_live_twin_of_a_session_never_takes_the_lock
 test_e2e_sibling_model_loops_under_a_shared_front_end
 test_e2e_legacy_shared_front_end_refuses_the_first_claimant
+
+python3 "$ROOT/tests/session-owner.py" "$TMP_ROOT" claude || fail "session ownership controls failed"
