@@ -77,14 +77,14 @@ if [ "${1:-}" = "status" ]; then
     elif fm_main_migrated "$STATE"; then echo 'identity: registered owner unavailable'
     elif [ "$FM_LOCK_INSPECT_STATE" = unreadable ]; then echo 'identity: session lock unreadable, resolve it before recovery'
     else
-      fm_session_lock_anchor_state "$STATE"
       line=
       [ ! -e "$LOCK" ] || line=$(<"$LOCK")
-      if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$line" ]; then
+      if [ "$FM_LOCK_INSPECT_STATE" = held ] && [ "$FM_LOCK_INSPECT_PID" != "$line" ]; then
         echo 'identity: legacy loop anchor'
       elif [ -e "$LOCK" ]; then
         echo 'identity: legacy, verify direct engine or use attended recovery for an ambiguous launcher'
-      else echo 'identity: no publication'
+      elif [ "$FM_LOCK_INSPECT_STATE" = free ]; then echo 'identity: no publication'
+      else echo 'identity: legacy loop anchor unverified, resolve it before recovery'
       fi
     fi
   fi

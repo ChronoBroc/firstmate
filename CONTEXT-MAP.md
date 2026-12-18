@@ -27,6 +27,13 @@ Rules that hold across these modules:
 - A registration that never became the published owner carries no authority:
   it neither owns the home nor classifies a descendant as a background loop.
 
+## Session ownership tests
+
+| Module | Owns | Depends on | Sourced or run by |
+|---|---|---|---|
+| `tests/session-owner.py` | Process-level ownership controls against the real `bin/fm-lock.sh` and libraries, and the fixture helpers (`make_home`, `loop`, `run`, `check`, `birth`, `start`, `malformed_births`) | `bin/fm-lock.sh`, `bin/fm-session-lock-lib.sh` | `tests/fm-session-lock-twin.test.sh` |
+| `tests/session_owner_background.py` | Background-loop classification controls: a reparented loop first seen with each pid form stays a non-owner, and a foreground session still acquires | The helpers of the module above, passed in | `tests/session-owner.py` only |
+
 ## Busy-state adapter tests
 
 | Module | Owns | Depends on | Sourced or run by |
