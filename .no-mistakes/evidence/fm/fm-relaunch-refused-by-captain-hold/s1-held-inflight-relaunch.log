@@ -1,0 +1,81 @@
+## pane before
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Sonnet 5.5  context 9%
+  ⏵⏵ auto mode on (shift+tab to cycle)
+## busy_gen before: busy_gen=g1797627960.30789.26716
+## pane_pid before: claude
+$ FM_HOME=$L bin/fm-captain-hold.sh hold labb2eac500d3c4-worker --reason "captain decision pending"
+labb2eac500d3c4-worker
+rc=0
+## backlog after hold
+# Backlog
+
+## In flight
+- [ ] labb2eac500d3c4-worker - lab gated worker (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:06:59Z
+## Queued
+## Done
+$ FM_HOME=$L bin/fm-control.sh labb2eac500d3c4-worker relaunch --note "continue: still paused on the gate"
+error: task labb2eac500d3c4-worker's endpoint firstmate:fm-labb2eac500d3c4-worker reads 'missing', but the window is still present on the tmux server the task was created on, which is not the server this process addresses; exit will not claim an agent stopped at an address it cannot trust, nor send lifecycle input to one
+error: relaunch of labb2eac500d3c4-worker failed while stopping the old agent and its state is 'missing', so it was not proven stopped; its original instructions were restored and the durable record was retained for recovery
+An agent process is still working in its worktree /private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes: pid 39298 (claude).
+rc=1
+## busy_gen after: busy_gen=g1797627960.30789.26716
+## backlog after relaunch
+# Backlog
+
+## In flight
+- [ ] labb2eac500d3c4-worker - lab gated worker (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:06:59Z
+## Queued
+## Done
+backlog byte-identical to pre-relaunch (hold preserved)
+
+## (first attempt above ran from a shell outside the lab tmux server: setup issue, endpoint unaddressable; nothing changed). Retrying from a window on the lab tmux server:
+## worker pane pid before: 26325 claude ; agent pids: 26404 
+$ FM_HOME=$L bin/fm-control.sh labb2eac500d3c4-worker relaunch --note "continue: still paused on the gate"
+relaunched labb2eac500d3c4-worker harness=claude from=claude model=sonnet effort=low backend=tmux endpoint=firstmate:fm-labb2eac500d3c4-worker worktree=/private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes
+rc=0
+## busy_gen after: busy_gen=g1797628070.72742.16076
+## agent pids after: 26404 
+## backlog after relaunch
+# Backlog
+
+## In flight
+- [ ] labb2eac500d3c4-worker - lab gated worker (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:06:59Z
+## Queued
+## Done
+backlog byte-identical to pre-relaunch (hold preserved, row still In flight)
+## process tree under worker pane after relaunch
+  PID  PPID STARTED                      COMMAND
+26404 26325 Fri Dec 18 15:05:57 2026     treehouse get
+26325 18161 Fri Dec 18 15:05:57 2026     -zsh
+26404 26325 Fri Dec 18 15:05:57 2026     treehouse
+## worker pane after relaunch
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 with low effort · Claude Ultra
+ ▝▝   ▝▝   /private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes
+❯ : Firstmate operational input waiting: read '/private/tmp/fmlab.Jt8CKX/home/state/operational-inbox/1797628073-c84bfec76c2235f1.msg' and handle its contents as Firstmate operational input.
+  Read 1 file, ran 1 shell command
+⏺ I'm still paused: the gate file /private/tmp/fmlab.Jt8CKX/home/data/labb2eac500d3c4-worker/gate doesn't exist, so I haven't implemented count_notes() or changed anything in the project.
+  I'm in the task worktree on fm/labb2eac500d3c4-worker, which is clean, and the instruction inbox is empty. The last status line already records the pause on the gate, so I didn't add another. I'm ending my turn and
+  will continue when a resume message arrives and the gate file exists.
+✻ Churned for 7s · done 3:08 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Sonnet 5.5  context 9%
+  ⏵⏵ auto mode on (shift+tab to cycle)

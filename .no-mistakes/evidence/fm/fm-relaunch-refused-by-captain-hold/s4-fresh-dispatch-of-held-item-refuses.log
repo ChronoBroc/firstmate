@@ -1,0 +1,20 @@
+## fixture: a new queued task, captain-held, with a scaffolded brief
+labheldfresh
+rc=0
+- [ ] labheldfresh - held fresh task (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:09:29Z
+## windows before: lab fm-labb2eac500d3c4-worker main 
+$ FM_HOME=$L bin/fm-spawn.sh labheldfresh $L/projects/notes --mode local-only --yolo on --harness claude
+error: /private/tmp/fmlab.Jt8CKX/home/data/labheldfresh/brief.md still contains {TASK} or {FIRSTMATE_SPEC}; fill ## Captain's intent and ## Firstmate spec before spawn
+rc=1
+## windows after: lab fm-labb2eac500d3c4-worker main 
+ls: state/labheldfresh.meta: No such file or directory
+
+## (brief placeholders filled; retry)
+$ FM_HOME=$L bin/fm-spawn.sh labheldfresh $L/projects/notes --mode local-only --yolo on --harness claude
+error: this home's backlog item labheldfresh is not dispatchable in state queued yes no; refusing before creating its endpoint or local copy
+rc=1
+## windows after: lab fm-labb2eac500d3c4-worker main 
+ls: state/labheldfresh.meta: No such file or directory
+- [ ] labheldfresh - held fresh task (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:09:29Z

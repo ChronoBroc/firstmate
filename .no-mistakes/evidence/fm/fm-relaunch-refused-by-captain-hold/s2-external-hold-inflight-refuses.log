@@ -1,0 +1,61 @@
+$ tasks-axi unhold + tasks-axi hold --kind external on the in-flight item
+ok: unhold labb2eac500d3c4-worker -> cleared
+task:
+  id: labb2eac500d3c4-worker
+  title: lab gated worker
+  state: in_flight
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: notes
+  priority: "-"
+  created: 2026-12-18
+  closed: "-"
+  deps: none
+  links: none
+  body: "Captain hold set: 2026-12-18T21:06:59Z"
+help[1]:
+  - Run `tasks-axi ready --file=/private/tmp/fmlab.Jt8CKX/home/data/backlog.md` to see dispatchable work
+ok: hold labb2eac500d3c4-worker -> held (external)
+task:
+  id: labb2eac500d3c4-worker
+  title: lab gated worker
+  state: in_flight
+  blocked: no
+  blocked_by: none
+  held: yes
+  hold_reason: waiting on vendor
+  hold_kind: external
+  hold_until: "-"
+  kind: ship
+  repo: notes
+  priority: "-"
+  created: 2026-12-18
+  closed: "-"
+  deps: none
+  links: none
+  body: "Captain hold set: 2026-12-18T21:06:59Z"
+help[2]:
+  - Run `tasks-axi unhold labb2eac500d3c4-worker --file=/private/tmp/fmlab.Jt8CKX/home/data/backlog.md` to resume dispatch
+  - Run `tasks-axi ready --include-held --file=/private/tmp/fmlab.Jt8CKX/home/data/backlog.md` to review paused work
+rc=0
+# Backlog
+
+## In flight
+- [ ] labb2eac500d3c4-worker - lab gated worker (repo: notes) (kind: ship) (since 2026-12-18) (hold: waiting on vendor) (hold-kind: external)
+  Captain hold set: 2026-12-18T21:06:59Z
+## Queued
+## Done
+## busy_gen before: busy_gen=g1797628070.72742.16076
+$ FM_HOME=$L bin/fm-control.sh labb2eac500d3c4-worker relaunch --note "continue"
+error: backlog item labb2eac500d3c4-worker is not dispatchable in state in_flight yes no; refusing before stopping the agent
+An agent process is still working in its worktree /private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes: pid 79395 (claude).
+rc=1
+## busy_gen after: busy_gen=g1797628070.72742.16076
+## pane command after: claude
+worker pane unchanged (no /exit typed, agent not stopped)
+backlog unchanged

@@ -1,0 +1,6 @@
+stopped: lab tmux server and lab processes
+removed: task temp /tmp/fm-labb2eac500d3c4-worker+cc7d1565241505d7cb4f06c1875f8ed14ffd63942f36c53447ba20948482d378
+removed: task temp /tmp/fm-labb2eac500d3c4-worker
+removed: 7 Claude project entries under /private/tmp/fmlab.Jt8CKX
+removed: /private/tmp/fmlab.Jt8CKX
+rc=0

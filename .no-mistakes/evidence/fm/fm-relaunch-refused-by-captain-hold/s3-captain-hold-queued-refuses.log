@@ -1,0 +1,17 @@
+## fixture: clear external hold, move the row to Queued (drifted), then captain-hold it
+labb2eac500d3c4-worker
+rc=0
+# Backlog
+
+## In flight
+## Queued
+- [ ] labb2eac500d3c4-worker - lab gated worker (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:09:08Z
+## Done
+$ FM_HOME=$L bin/fm-control.sh labb2eac500d3c4-worker relaunch --note "continue"
+error: backlog item labb2eac500d3c4-worker is not dispatchable in state queued yes no; refusing before stopping the agent
+An agent process is still working in its worktree /private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes: pid 79395 (claude).
+rc=1
+## pane command after: claude
+worker pane unchanged (agent not stopped)
+backlog unchanged

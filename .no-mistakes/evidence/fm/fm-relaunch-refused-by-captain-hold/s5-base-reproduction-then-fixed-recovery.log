@@ -1,0 +1,46 @@
+## BEFORE FIX: base commit 0f59e1d6 scripts (git archive into /tmp/fmbase.AazxAq) against the same lab, captain hold on In-flight item
+- [ ] labb2eac500d3c4-worker - lab gated worker (repo: notes) (kind: ship) (since 2026-12-18) (hold: fm-hold-v1:Y2FwdGFpbiBkZWNpc2lvbiBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-18T21:09:56Z
+## pane command before: claude
+$ FM_HOME=$L /tmp/fmbase.AazxAq/bin/fm-control.sh labb2eac500d3c4-worker relaunch --note continue
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: this home's backlog item labb2eac500d3c4-worker is not dispatchable in state in_flight yes no; refusing before creating its endpoint or local copy
+error: the replacement agent for labb2eac500d3c4-worker could not be launched on claude
+error: labb2eac500d3c4-worker's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes
+rc=1
+## pane command after base relaunch: zsh
+broc-macmini@Brocs-Mac-mini notes % cd -- '/private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes'
+broc-macmini@Brocs-Mac-mini notes % export GOTMPDIR=/tmp/fm-labb2eac500d3c4-worker/gotmp
+broc-macmini@Brocs-Mac-mini notes % export COMPACT_ADVISER_DISABLE=1
+broc-macmini@Brocs-Mac-mini notes % export FM_TASK_ID=labb2eac500d3c4-worker
+broc-macmini@Brocs-Mac-mini notes % . '/tmp/fm-labb2eac500d3c4-worker+cc7d1565241505d7cb4f06c1875f8ed14ffd63942f36c53447ba20948482d378/launch.s1797628071.64196.12522.sh'
+Resume this session with:
+claude --resume 6e05624d-c3ce-4f5a-a1e2-4101674f4b0a
+broc-macmini@Brocs-Mac-mini notes %
+
+## AFTER FIX: target 32a0330f scripts (lab home tree), hold still in place, worker stopped
+$ FM_HOME=$L $L/bin/fm-control.sh labb2eac500d3c4-worker relaunch --note continue
+relaunched labb2eac500d3c4-worker harness=claude from=claude model=sonnet effort=low backend=tmux endpoint=firstmate:fm-labb2eac500d3c4-worker worktree=/private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes
+rc=0
+## pane command after fixed relaunch: claude
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 with low effort · Claude Ultra
+ ▝▝   ▝▝   /private/tmp/fmlab.Jt8CKX/treehouse/.treehouse/notes-ad6e0b/1/notes
+❯ : Firstmate operational input waiting: read '/private/tmp/fmlab.Jt8CKX/home/state/operational-inbox/1797628246-165b0d1059e65590.msg' and handle its contents as Firstmate operational input.
+  Read 1 file, ran 2 shell commands
+⏺ I'm still paused because the gate file /private/tmp/fmlab.Jt8CKX/home/data/labb2eac500d3c4-worker/gate doesn't exist. I haven't implemented or committed anything.
+  I checked that I'm in the task worktree on branch fm/labb2eac500d3c4-worker with no uncommitted changes, and the instruction inbox is empty. I added a new paused line to the status file and I'm ending my turn. Once the
+  gate file exists, send a message to resume.
+✻ Cogitated for 9s · done 3:11 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Sonnet 5.5  context 9%
+  ⏵⏵ auto mode on (shift+tab to cycle)
+backlog unchanged: still In flight with captain hold
