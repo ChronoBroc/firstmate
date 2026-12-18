@@ -52,8 +52,8 @@ META="$STATE/$ID.meta"
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 "$FM_ROOT/bin/fm-guard.sh" || true
 # Role partition: landing local-only work is MAIN-owned; the Pi supervision
-# branch reports readiness and never lands (contract: bin/fm-lease-lib.sh;
-# no-op in homes without a branch actor). This action is deliberately NOT
+# branch reports readiness and never lands (contract: bin/fm-lease-lib.sh).
+# This action is deliberately NOT
 # relocated under the away-posture record: unlike the PR merge it has no
 # record-side grant gate of its own, so a parked main keeps it held for the
 # captain's return. This precedes reading the task record, because the wrong

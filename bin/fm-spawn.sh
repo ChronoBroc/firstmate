@@ -2382,7 +2382,7 @@ fi
 # Role partition: spawning NEW work is MAIN-owned while attended. A relaunch of
 # an existing task is legitimate branch recovery (fm-control drives it through
 # this same entrypoint), so only a fresh spawn refuses the branch actor
-# (contract: bin/fm-lease-lib.sh; no-op in homes without a branch actor). While
+# (contract: bin/fm-lease-lib.sh). While
 # the away-posture record exists main is parked and a fresh spawn of queued
 # work relocates to the branch, under the record's spend cap below - the same
 # cap main meets in that posture. Queued means a dispatchable backlog item:
