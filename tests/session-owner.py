@@ -407,33 +407,55 @@ def exercise():
                 check(rc == 1 and lock.read_text() == before and seen == "lock: unreadable\n",
                       f"a malformed live {which} birth {bad!r} does not prove departure"
                       f" ({'damaged' if damaged else 'intact'} lock): {seen!r}")
-        # Line 1 names another live harness that exits right after the first
-        # probe, so the line turns damaged between acquisition's checks. The
-        # live registered owner still holds the home against another loop.
-        reset()
-        register(a.pid, a_birth, a.pid, a_birth)
-        named = int(subprocess.check_output(
-            ["bash", "-c", '"$1" -c "sleep 60; :" >/dev/null 2>&1 & echo $!', "_", str(home / "claude")],
-            text=True).strip())
-        try:
-            lock.write_text(f"{named}\n")
-            records = (lock.read_bytes(), owner.read_bytes())
-            kshim = home / "kshim"
-            kshim.mkdir(exist_ok=True)
-            (kshim / "ps").write_text(
-                '#!/bin/bash\nout=$("$REAL_PS" "$@"); rc=$?\n'
-                'if [[ " $* " == *" args= "* && " $* " == *" -p $KILL_PID "* ]] && mkdir "$FM_HOME/killed" 2>/dev/null; then\n'
-                '  kill "$KILL_PID"; while kill -0 "$KILL_PID" 2>/dev/null; do sleep 0.05; done\nfi\n'
-                'printf "%s\\n" "$out"; exit $rc\n')
-            (kshim / "ps").chmod(0o755)
-            rc, out = run(b, f'REAL_PS=$(command -v ps) PATH="$FM_HOME/kshim:$PATH" KILL_PID={named} ' + cmd)
-            check((home / "killed").exists() and rc == 1 and (lock.read_bytes(), owner.read_bytes()) == records,
-                  f"a line that turns damaged mid-acquisition does not bypass the live registered owner: {out!r}")
-        finally:
-            try:
-                os.kill(named, 9)
-            except ProcessLookupError:
-                pass
+        # Line 1 names another live harness that exits right after one of its
+        # identity probes, so the line turns damaged between checks. Neither
+        # acquisition nor inspection may then bypass the live registered loop,
+        # or, once that loop departed, its surviving front-end.
+        kshim = home / "kshim"
+        kshim.mkdir(exist_ok=True)
+        (kshim / "ps").write_text(
+            '#!/bin/bash\nout=$("$REAL_PS" "$@"); rc=$?\n'
+            'if [[ " $* " == *" args= "* && " $* " == *" -p $KILL_PID "* ]]; then echo >> "$FM_HOME/probes"; fi\n'
+            'if [ "$(wc -l < "$FM_HOME/probes" 2>/dev/null)" -eq "$KILL_AFTER" ] && mkdir "$FM_HOME/killed" 2>/dev/null; then\n'
+            '  kill "$KILL_PID"\n'
+            '  for _ in $(seq 100); do\n'
+            '    kill -0 "$KILL_PID" 2>/dev/null || break\n'
+            '    [[ $("$REAL_PS" -o stat= -p "$KILL_PID") == Z* ]] && break\n'
+            '    sleep 0.05\n'
+            '  done\n'
+            'fi\nprintf "%s\\n" "$out"; exit $rc\n')
+        (kshim / "ps").chmod(0o755)
+        departed = subprocess.Popen(["true"])
+        departed.wait()
+        for which, loop_pid, loop_birth in (("live loop", a.pid, a_birth),
+                                            ("surviving front-end", departed.pid, earlier(a_birth))):
+            for probe, after in [(p, k) for p in ("status", "acquire") for k in range(1, 6)]:
+                reset()
+                register(loop_pid, loop_birth, a.pid, a_birth)
+                named = subprocess.Popen([str(home / "claude"), "-c", "sleep 60; :"], stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True)
+                try:
+                    lock.write_text(f"{named.pid}\n")
+                    records = (lock.read_bytes(), owner.read_bytes())
+                    shutil.rmtree(home / "killed", ignore_errors=True)
+                    (home / "probes").unlink(missing_ok=True)
+                    shimmed = (f'REAL_PS=$(command -v ps) PATH="$FM_HOME/kshim:$PATH" KILL_PID={named.pid} '
+                               f'KILL_AFTER={after} ')
+                    if probe == "status":
+                        _, seen = run(b, shimmed + status)
+                        check(seen == f"lock: held by live harness pid {a.pid}\n",
+                              f"inspection of a line that turns damaged after probe {after} keeps the {which}: {seen!r}")
+                    else:
+                        rc, out = run(b, shimmed + cmd)
+                        check(rc == 1 and (lock.read_bytes(), owner.read_bytes()) == records,
+                              f"a line that turns damaged after probe {after} of acquisition"
+                              f" does not bypass the {which}: {out!r}")
+                finally:
+                    try:
+                        os.killpg(named.pid, 9)
+                    except ProcessLookupError:
+                        pass
+                    named.wait()
         # The identity report trusts inspection's unreadable verdict instead
         # of reopening a lock that is not a regular file, and names an
         # interrupted publication even when its marker is a dangling link.
@@ -456,6 +478,13 @@ def exercise():
             expected = ("identity: publication interrupted or in progress\n" if kind == "pending"
                         else "identity: session lock unreadable, resolve it before recovery\n") + "lock: unreadable\n"
             check(seen == expected, f"identity status reports a {kind} lock record as unreadable: {seen!r}")
+        # A missing legacy lock beside a live recorded anchor is that loop's
+        # publication, not an absent one.
+        reset()
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={a_start}\n")
+        seen = run(b, '"$B/fm-lock.sh" status --identity')[1]
+        check(seen == f"identity: legacy loop anchor\nlock: held by live harness pid {a.pid}\n",
+              f"identity status names the live anchor of a missing legacy lock: {seen!r}")
         reset()
         # A damaged line naming another process born with the front-end's
         # recorded birth is not the front-end.

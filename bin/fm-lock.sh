@@ -76,14 +76,16 @@ if [ "${1:-}" = "status" ]; then
     elif fm_main_owner_read "$STATE"; then echo "identity: registered loop $FM_MAIN_LOOP ($FM_MAIN_BIRTH)"
     elif fm_main_migrated "$STATE"; then echo 'identity: registered owner unavailable'
     elif [ "$FM_LOCK_INSPECT_STATE" = unreadable ]; then echo 'identity: session lock unreadable, resolve it before recovery'
-    elif [ -e "$LOCK" ]; then
+    else
       fm_session_lock_anchor_state "$STATE"
-      if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$(<"$LOCK")" ]; then
+      line=
+      [ ! -e "$LOCK" ] || line=$(<"$LOCK")
+      if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$line" ]; then
         echo 'identity: legacy loop anchor'
-      else
+      elif [ -e "$LOCK" ]; then
         echo 'identity: legacy, verify direct engine or use attended recovery for an ambiguous launcher'
+      else echo 'identity: no publication'
       fi
-    else echo 'identity: no publication'
     fi
   fi
   case "$FM_LOCK_INSPECT_STATE" in
@@ -127,7 +129,6 @@ AUTOARM_LOCK="$STATE/.claude-autoarm.lock"
 AUTOARM_LOCK_HELD=0
 # The live line-1 pid a same-session confirmation is moving off, or empty.
 REANCHOR=
-REPAIRED=0
 publishing=0
 registration=
 birth=
@@ -459,12 +460,13 @@ take_grant() {
   rm -f "$grant" || owner_error 'cannot consume recovery grant'
 }
 
-# A surviving registered loop may repair a missing or damaged lock. After the
-# loop departs, its published front-end still holds the home against any caller
+# Any line other than the published owner, including a missing lock, is
+# validated against the registration first; a live harness on that line is
+# still refused by the decision. A surviving registered loop may repair it.
+# After the loop departs, its published front-end still holds the home against any caller
 # outside it until that incarnation departs too. Moving line 1 off a published
 # front-end takes the guarded re-anchor path.
 repair_registered_lock() {  # <refusal>
-  REPAIRED=1
   fm_main_owner_read "$STATE" || owner_error "$1"
   if fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; then
     [ "$FM_MAIN_LINE" != "$FM_MAIN_LOOP" ] && ! fm_main_departed "$FM_MAIN_LINE" "$FM_MAIN_LINE_BIRTH" || return 0
@@ -502,11 +504,8 @@ decide_prior_owner() {
         echo "lock acquired: harness pid $old"
         exit 0
       fi
-      if fm_main_line_damaged "$STATE" "$old"; then
-        if [ "$REPAIRED" = 0 ] && fm_main_migrated "$STATE"; then
-          repair_registered_lock 'damaged lock with surviving owner'
-        fi
-      elif [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && fm_session_lock_pid_blocks_reclaim "$old"; then
+      if ! fm_main_line_damaged "$STATE" "$old" && [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] &&
+        fm_session_lock_pid_blocks_reclaim "$old"; then
         refuse_live_owner "$old"
       fi ;;
   esac
@@ -580,8 +579,8 @@ else
     echo "error: session lock is unreadable; operate read-only until resolved" >&2
     exit 1
   }
-  if fm_main_migrated "$STATE" && fm_main_line_damaged "$STATE" "$old"; then
-    repair_registered_lock 'damaged lock with surviving owner'
+  if fm_main_migrated "$STATE" && { ! fm_main_owner_read "$STATE" || [ "$old" != "$FM_MAIN_LINE" ]; }; then
+    repair_registered_lock 'lock line other than the published owner'
   fi
   if [ -z "$registration" ] || ! take_grant; then
     decide_prior_owner

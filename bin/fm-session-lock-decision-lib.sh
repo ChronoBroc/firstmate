@@ -514,11 +514,11 @@ FM_LOCK_INSPECT_STATE=unknown
 FM_LOCK_INSPECT_PID=
 FM_LOCK_INSPECT_LIVE_HARNESS=unknown
 FM_LOCK_INSPECT_DETAIL=
-# A migrated home whose line 1 is the published line, or is damaged, is held
-# while its registered loop is the registered incarnation. After that loop
-# departs it is held by a distinct published front-end that is still its
-# registered incarnation, and is otherwise stale here; a stale result then
-# still yields to a live or unverifiable sidecar anchor in
+# A migrated home is held while its registered loop is the registered
+# incarnation, whatever line 1 names. After that loop departs it is held by a
+# distinct published front-end that is still its registered incarnation, and
+# is otherwise stale here; a stale result then still yields to another
+# process line 1 names and to a live or unverifiable sidecar anchor in
 # fm_session_lock_inspect. A loop or front-end whose birth or harness identity
 # cannot be established is unknown.
 # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
@@ -594,10 +594,18 @@ fm_session_lock_inspect() {  # <state>
     # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
     FM_LOCK_INSPECT_PID=$pid
   fi
-  if fm_main_migrated "$state" && { [ "$pid" = "$FM_MAIN_LINE" ] || fm_main_line_damaged "$state" "$pid"; }; then
+  if fm_main_migrated "$state"; then
     _fm_session_lock_inspect_registered "$pid"
     [ "$FM_LOCK_INSPECT_STATE" = stale ] || return 0
-  elif fm_session_pid_valid "$pid"; then
+    case "$pid" in *[1-9]*) ;; *) pid= ;; esac
+    if [ "$pid" = "$FM_MAIN_LINE" ] || [ "$pid" = "$FM_MAIN_LOOP" ] || ! fm_session_pid_valid "$pid"; then
+      pid=
+    else
+      # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+      FM_LOCK_INSPECT_STATE=unknown FM_LOCK_INSPECT_LIVE_HARNESS=unknown
+    fi
+  fi
+  if fm_session_pid_valid "$pid"; then
     # One verdict for every identity form. A tagged Windows pid is resolved by
     # this same call through the Windows table, so the match below is the single
     # place "live verified harness" is decided.
