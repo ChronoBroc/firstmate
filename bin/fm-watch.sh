@@ -4356,6 +4356,7 @@ while :; do
     # below runs in this same sweep (bin/fm-pr-check.sh owns the scan).
     pr_register_reason=
     if [ -e "$CONFIG/pr-register-scan" ]; then
+      FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$STATE" \
       FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" run_check_capture "$SCRIPT_DIR/fm-pr-check.sh" scan || exit 1
       # The scan queued each notice itself, before marking it as sent; only a
       # scan cut at the check bound, the line run_check_capture writes, is queued here.

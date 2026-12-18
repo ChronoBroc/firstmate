@@ -32,7 +32,8 @@
 #
 # The default actor is $FM_SUPERVISION_ACTOR (else main); when --actor is
 # supplied for a mutation, it must name that calling actor. Exit codes: 0 ok,
-# 1 check-miss, 2 usage, 6 refused (other actor holds or actor mismatch).
+# 1 check-miss, 2 usage, 6 refused (other actor holds or actor mismatch),
+# 7 read-only (rerun session start to reacquire ownership).
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,10 +42,12 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+
+case "${1:-}" in
+  claim|release|release-actor|sweep) fm_main_write_require "lease $1" ;;
+esac
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
-
-mkdir -p "$STATE"
 LEASE_COMMAND_LOCK="$STATE/.fm-lease-command.lock"
 fm_lock_acquire_wait "$LEASE_COMMAND_LOCK"
 trap 'fm_lock_release "$LEASE_COMMAND_LOCK"' EXIT
@@ -55,6 +58,9 @@ usage() {
 }
 
 CMD=${1:-}
+case "$CMD" in
+  claim|release|release-actor|sweep) fm_main_write_require "lease $CMD" ;;
+esac
 shift 2>/dev/null || true
 
 case "$CMD" in
@@ -149,6 +155,10 @@ case "$CMD" in
       HOLDER_PID=$LOCK_PID
     fi
     [ -n "$HOLDER_PID" ] || HOLDER_PID=$$
+    if [ -n "${FM_WRITE_CALLER:-}" ]; then
+      fm_main_write_require "lease claim"
+      HOLDER_PID=$FM_WRITE_LINE
+    fi
     TMP=$(mktemp "$STATE/.fm-lease-tmp.XXXXXX")
     printf '%s\t%s\t%s\n' "$ACTOR" "$HOLDER_PID" "$(date +%s)" > "$TMP"
     if [ -e "$LEASE" ]; then

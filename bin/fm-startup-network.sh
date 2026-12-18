@@ -245,8 +245,12 @@ cmd_start() {  # <locked> <harvest-pid>
   # the worker: re-reading the lock later would only prove that SOME session
   # holds it, which is exactly the case this guard exists to reject.
   lock_pid=$(cat "$STATE/.lock" 2>/dev/null || true)
-  if [ "$locked" = 1 ] && ! fm_session_lock_owned_by_self "$STATE"; then
-    return 1
+  local origin=''
+  if [ "$locked" = 1 ]; then
+    fm_session_lock_owned_by_self "$STATE" || return 1
+    if fm_main_migrated "$STATE"; then
+      origin=${FM_MAIN_TOKEN:?}
+    fi
   fi
 
   take_lock "$PUBLISH_LOCK" "$(delivery_budget)" || return 1
@@ -295,7 +299,7 @@ EOF
   local monitor_was_on=0
   case $- in *m*) monitor_was_on=1 ;; esac
   set -m 2>/dev/null || true
-  nohup "$SCRIPT_DIR/fm-startup-network.sh" run --locked "$locked" --lock-pid "$lock_pid" \
+  FM_STARTUP_ORIGIN=$origin nohup "$SCRIPT_DIR/fm-startup-network.sh" run --locked "$locked" --lock-pid "$lock_pid" \
     --generation "$generation" \
     >/dev/null 2>&1 </dev/null &
   worker_pid=$!
@@ -342,7 +346,9 @@ lock_unchanged() {  # <expected-pid>
   fm_session_pid_valid "$expected" || return 1
   [ -f "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ] || return 1
   current=$(cat "$STATE/.lock" 2>/dev/null) || return 1
-  [ "$current" = "$expected" ]
+  [ "$current" = "$expected" ] || return 1
+  [ -n "${FM_STARTUP_ORIGIN:-}" ] || return 0
+  fm_session_lock_origin_owned "$STATE" "$FM_STARTUP_ORIGIN"
 }
 
 # Bootstrap owns the meaning of its output protocol: silence is success,

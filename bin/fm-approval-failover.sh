@@ -40,10 +40,11 @@ CONFIG=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
-# shellcheck source=bin/fm-wake-lib.sh
-. "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+fm_main_write_require "managed approval failover"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
 fm_task_id_creation_valid "$ID" || { echo 'error: invalid task id' >&2; exit 2; }
 TMP=
 trap 'rm -f "$TMP"; fm_lease_guard_release' EXIT

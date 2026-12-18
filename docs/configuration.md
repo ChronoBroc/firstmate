@@ -146,6 +146,21 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - Ordinary dead-direct-report recovery is owned by `stuck-crewmate-recovery`, while persistent-secondmate recovery is owned by `secondmate-provisioning`.
 
+### Fleet write admission
+
+A main session must prove it owns the target home's lock before changing task leases, steering or controlling workers, spawning or relaunching, promoting scouts, registering or scanning PRs, landing, tearing down, applying approval failover or claiming and acknowledging wakes.
+A task lease, a holder PID hint and a matching chat ID cannot substitute for this check.
+A missing lock, a dead holder or inconclusive process evidence leaves the session read-only.
+Exit 7 requests reacquisition through session start. Exit 6 still indicates a task lease or role conflict.
+Lease inspection and pending-wake queries remain available.
+A request already submitted to a remote service may finish after lock loss. Check the result before retrying.
+
+Worker task context and the supervision branch retain their own rules.
+Watcher scans and daemon drains carry their service process and target home.
+Deferred startup work carries the registered loop's identity and rechecks it before locked work.
+A secondmate acts against its own home's lock.
+Standalone operator shells remain available when a complete process walk finds no harness.
+
 ### Session lock recovery
 
 Run `bin/fm-lock.sh status --identity` in the affected home to inspect the registered loop or identify a legacy lock.

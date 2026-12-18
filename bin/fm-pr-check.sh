@@ -94,6 +94,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+# shellcheck source=bin/fm-lease-lib.sh
+. "$SCRIPT_DIR/fm-lease-lib.sh"
+fm_main_write_require pr-check
 DEGRADED_WATCH_ENABLED=0
 [ ! -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/pr-degraded-watch" ] || DEGRADED_WATCH_ENABLED=1
 
@@ -171,6 +174,7 @@ pr_check_scan() {
     left=$((start + budget - now))
     [ "$left" -gt 0 ] || break
     [ "$attempted" = 0 ] || [ "$now" -lt "$refresh_deadline" ] || break
+    fm_main_write_require pr-check
     attempted=1
     refused="$STATE/$id.pr-register-refused"
     timed_out="$STATE/$id.pr-register-timed-out"
@@ -180,6 +184,11 @@ pr_check_scan() {
     err=$( (fm_exec_timed "$left" 2 env FM_PR_CHECK_SCAN=1 FM_PR_CHECK_SCAN_REPLACES="$replaces" \
       FM_DOD_REFRESH_DEADLINE="$refresh_deadline" \
       bash "$SCRIPT_DIR/fm-pr-check.sh" "$id" "$url") 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" = 7 ]; then
+      printf '%s\n' "$err" >&2
+      exit 7
+    fi
+    fm_main_write_require pr-check
     if [ "$rc" -eq 0 ]; then
       rm -f -- "$refused" "$timed_out"
       continue
@@ -342,6 +351,11 @@ pr_check_adopt() {
   fm_lock_set_role "$set_lock" task-spawn || { fm_lock_release "$set_lock" || true; return 1; }
   meta_lock=$(fm_meta_lock_path "$META") || { fm_lock_release "$set_lock" || true; return 1; }
   fm_lock_acquire_wait "$meta_lock" || { fm_lock_release "$set_lock" || true; return 1; }
+  fm_main_write_allowed pr-check || {
+    fm_lock_release "$meta_lock" || true
+    fm_lock_release "$set_lock" || true
+    exit 7
+  }
   tmp=$(umask 077; mktemp "$STATE/.$ID.meta.adopt.XXXXXX") || rc=1
   if [ "$rc" -eq 0 ]; then
     if [ -e "$META" ] || [ -L "$META" ]; then
@@ -598,6 +612,8 @@ fi
 META_LOCK=$(fm_meta_lock_path "$META") || exit 1
 fm_lock_acquire_wait "$META_LOCK"
 META_LOCK_HELD=1
+
+fm_main_write_require pr-check
 [ -f "$META" ] && [ ! -L "$META" ] && [ "$(fm_pr_file_link_count "$META")" = 1 ] \
   || { echo "error: task metadata is unavailable" >&2; exit 1; }
 # A scan gathers its candidates before it registers them, so the supervisor may
@@ -672,6 +688,7 @@ if [ "${FM_PR_CHECK_MERGE:-}" != 1 ] && { [ "$DEGRADED_WATCH_ENABLED" = 1 ] || {
     mv -- "$artifact" "$BASELINE_BACKUP/$(basename "$artifact")" || baseline_failure
   done
 fi
+fm_main_write_require pr-check
 mv -f -- "$META_TMP" "$META" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
 META_TMP=
 fm_pr_private_file_valid "$META" 600 "$STATE_DEVICE" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
@@ -687,6 +704,8 @@ fi
 PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
 fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
 PR_POLL_PUBLISH_LOCK_HELD=1
+
+fm_main_write_require pr-check
 if [ -n "${BASELINE_BACKUP:-}" ]; then
   for artifact in "$STATE/$ID.check.sh" "$STATE/$ID.pr-poll" "$STATE/$ID.pr-poll-registration"; do
     [ -e "$artifact" ] || [ -L "$artifact" ] || continue
