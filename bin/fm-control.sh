@@ -1504,6 +1504,7 @@ do_relaunch() {
   [ "$TARGET_MODEL" = default ] || spawn_args+=(--model "$TARGET_MODEL")
   [ "$TARGET_EFFORT" = default ] || spawn_args+=(--effort "$TARGET_EFFORT")
   [ -z "$TARGET_ACCOUNT" ] || spawn_args+=(--account "$TARGET_ACCOUNT")
+  fm_main_write_require control
   if FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" FM_STATE_OVERRIDE="$STATE_OVERRIDE_INPUT" \
       "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null; then
     release_task_set_lock

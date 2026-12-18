@@ -3882,7 +3882,42 @@ test_recovery_ack_failure_is_reported
 test_interruption_before_and_after_raw_commit
 test_wake_queue_prune_task
 test_drain_rotates_orphaned_scratch
+test_secondmate_liveness_tick_relaunches_beneath_a_displaced_harness() {
+  local dir owner pid out rc=0
+  dir=$(make_secondmate_liveness_case liveness-displaced)
+  mkdir -p "$dir/owner" "$dir/displaced"
+  ln -sf "$(command -v bash)" "$dir/owner/claude"
+  ln -sf "$(command -v bash)" "$dir/displaced/claude"
+  # shellcheck disable=SC2016  # Expanded by the owner harness.
+  env FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" \
+    "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; while :; do /bin/sleep 1; done' \
+    _ "$ROOT/bin/fm-lock.sh" "$dir/owned" &
+  owner=$!
+  for _ in $(seq 1 100); do [ -s "$dir/owned" ] && break; sleep 0.1; done
+  [ -s "$dir/owned" ] || fail "the owner harness did not take the session lock"
+
+  # shellcheck disable=SC2016  # Expanded by the displaced harness.
+  out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" \
+    TMUX='' FM_BACKEND=tmux FM_TMUX_CALL_LOG="$dir/tmux.log" \
+    "$dir/displaced/claude" -c '"$1" sm1 --secondmate; echo "rc=$?"' _ "$ROOT/bin/fm-spawn.sh" 2>&1) || rc=$?
+  assert_contains "$out" "rc=7" "the displaced harness's own secondmate spawn must be refused"
+  ! grep -q new-window "$dir/tmux.log" 2>/dev/null \
+    || fail "a refused secondmate spawn reached the backend: $(cat "$dir/tmux.log")"
+
+  # shellcheck disable=SC2016  # Expanded by the displaced harness.
+  run_liveness_leg "$dir" displaced FM_FAKE_TMUX_CURRENT_COMMAND=zsh \
+    "$dir/displaced/claude" -c '"$1"; :' _; pid=$LIVENESS_PID
+  wait_for_exit "$pid" 300 || fail "the watcher did not exit on its auto-relaunch wake"
+  kill "$owner" 2>/dev/null || true
+  wait "$owner" 2>/dev/null || true
+  grep -F 'check: secondmate sm1 auto-relaunched' "$dir/watch-displaced.out" >/dev/null \
+    || fail "the watcher beneath a displaced harness did not relaunch its secondmate: $(cat "$dir/watch-displaced.out" "$dir/watch-displaced.err")"
+  assert_contains "$(cat "$dir/tmux.log")" "new-window" "the secondmate was not launched by its fresh spawn"
+  pass "watch liveness: the watcher's own fresh secondmate spawn keeps its provenance beneath a harness that lost the lock"
+}
+
 test_secondmate_liveness_tick_relaunches_dead_endpoint_once
+test_secondmate_liveness_tick_relaunches_beneath_a_displaced_harness
 test_secondmate_liveness_tick_relaunches_missing_endpoint
 test_secondmate_liveness_tick_relaunches_every_dead_mate_before_waking
 test_secondmate_liveness_tick_leaves_alive_and_inconclusive_untouched

@@ -156,9 +156,10 @@ Lease inspection and pending-wake queries remain available.
 A request already submitted to a remote service may finish after lock loss. Check the result before retrying.
 
 Worker task context and the supervision branch retain their own rules.
-Watcher scans, its secondmate recovery, idle stop and reconcile delivery, and daemon drains carry their service process and target home.
+Watcher scans, its secondmate recovery, idle stop and reconcile delivery, and daemon drains carry their service process and target home. The grant holds only while that process is bash running this installation's own `bin/fm-watch.sh` or `bin/fm-supervise-daemon.sh` by absolute path.
+A command started by an admitted main session refuses, rather than counting as a standalone shell, once it loses that session's ancestry.
 Lifecycle control and teardown recheck ownership before each delivery or destructive step that follows a wait, and remote secondmate relaunch checks it before transport and before republishing the route.
-Deferred startup work carries the registered loop's identity and rechecks it before locked work.
+Deferred startup work and a steer's detached relaunch of a stopped worker carry the registered loop's identity and recheck it before acting.
 A secondmate acts against its own home's lock.
 Standalone operator shells remain available when a complete process walk finds no harness.
 

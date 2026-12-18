@@ -143,7 +143,7 @@ fm_main_write_allowed() {  # <action>
     fi
   fi
   if [ -n "$pids" ] && [ "$FM_ANCESTRY_COMPLETE" = 1 ]; then
-    FM_WRITE_CALLER=1
+    export FM_WRITE_CALLER=1
     if [ -n "$FM_ANCESTRY_PIDS" ]; then
       fm_session_lock_decide "$STATE" "$pids"
     fi
@@ -179,17 +179,22 @@ fm_main_write_allowed() {  # <action>
 # A service grant is limited to its own child command and home. A scan flag
 # or drain audience by itself has no bearing on ownership.
 fm_main_write_service() {
-  local pid=$$ script depth
+  local pid=$$ script depth path
   [ -n "${FM_FLEET_SERVICE_STATE:-}" ] && [ "$FM_FLEET_SERVICE_STATE" -ef "$STATE" ] || return 1
   case "$1" in
-    pr-check|spawn|control|send|'lifecycle control (fm-control)'|'steer (fm-send)') script=fm-watch.sh ;;
+    pr-check|spawn|control|send|'lifecycle control (fm-control)'|'steer (fm-send)'|'new-task spawn (fm-spawn)') script=fm-watch.sh ;;
     wake-drain) script=fm-supervise-daemon.sh ;;
     *) return 1 ;;
   esac
   for ((depth=0; depth<16; depth++)); do
     fm_proc_info "$pid" || return 1
     if [ "$pid" = "$FM_FLEET_SERVICE_PID" ]; then
-      case " $FM_PROC_ARGS " in *"/$script "*) return 0 ;; *) return 1 ;; esac
+      case "${FM_PROC_ARGS%% *}" in bash|*/bash) ;; *) return 1 ;; esac
+      path=${FM_PROC_ARGS#* }
+      path=${path%% *}
+      case "$path" in /*) ;; *) return 1 ;; esac
+      [ "$path" -ef "$FM_LEASE_LIB_DIR/$script" ]
+      return
     fi
     fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && return 1
     pid=$FM_PROC_PPID

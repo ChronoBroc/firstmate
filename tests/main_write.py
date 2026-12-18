@@ -23,9 +23,6 @@ def invoke(proc, command, expected=0, prefix=""):
     output = ""
     for row in proc.stdout:
         if row.startswith("EXIT="):
-            if expected is None:
-                assert int(row[5:]) != 7, (command, row, output)
-                return output
             assert int(row[5:]) == expected, (command, row, output)
             if expected == 7:
                 assert "read-only" in output and "reacquire" in output, output
@@ -85,22 +82,22 @@ try:
     invoke(b, "lease sweep", 7)
     (home / "saved").rename(registry)
     print("# unreadable process, missing registration and wrong home refuse")
-    for service, cmd in [("fm-watch.sh", "pr-check scan"), ("fm-supervise-daemon.sh", "wake-drain")]:
-        wrapper = home / service
-        wrapper.write_text('export FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$FM_HOME/state"\n'
-                           '"$@"\nexit $?\n')
-        invoke(a, cmd, prefix='bash "$FM_HOME/' + service + '"')
-    print("# watcher and daemon provenance survives a harness ancestor")
-    for cmd in ["spawn --relaunch demo", "control demo interrupt", "send demo message"]:
-        out = invoke(a, cmd, None, 'bash "$FM_HOME/fm-watch.sh"')
-        assert "read-only" not in out, (cmd, out)
-        invoke(a, cmd, 7, 'bash "$FM_HOME/fm-supervise-daemon.sh"')
-    print("# watcher recovery, idle stop and reconcile keep their provenance; the daemon's does not extend")
+    grant = 'export FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$FM_HOME/state"; "$@"; exit $?'
+    for service, commands in [("fm-watch.sh", ["pr-check scan", "spawn --relaunch demo", "spawn demo --secondmate",
+                                                "control demo interrupt", "send demo message"]),
+                              ("fm-supervise-daemon.sh", ["wake-drain"])]:
+        (home / service).write_text(grant + "\n")
+        before = snapshot()
+        for cmd in commands:
+            invoke(a, cmd, 7, 'bash "$FM_HOME/' + service + '"')
+            invoke(a, cmd, 7, "bash -c " + shlex.quote(grant) + " " + shlex.quote(str(bin_dir / service)))
+        assert snapshot() == before
+    print("# a script sharing a service's name, or naming its path as an argument, grants nothing")
     ssh = home / "ssh"
     ssh.write_text('#!/bin/sh\ntouch "$FM_HOME/ssh-called"\nexit 0\n')
     ssh.chmod(0o700)
     (state / "remote.meta").write_text("kind=secondmate\nremote_host=elsewhere\nharness=claude\n")
-    for prefix in ["", 'bash "$FM_HOME/fm-watch.sh"']:
+    for prefix in ["", "bash -c " + shlex.quote(grant) + " " + shlex.quote(str(bin_dir / "fm-watch.sh"))]:
         invoke(a, "remote-secondmate-relaunch remote codex default default", 7,
                "FM_SSH_BIN=$FM_HOME/ssh " + prefix)
     assert not (home / "ssh-called").exists()

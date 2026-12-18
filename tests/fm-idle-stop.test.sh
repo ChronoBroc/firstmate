@@ -546,7 +546,7 @@ test_exit_only_if_idle_refuses_busy() {
 # --- 8. the watcher's own sweep keeps its provenance under a displaced harness -
 
 test_watcher_sweep_beneath_a_displaced_harness() {
-  local dir owner out
+  local dir owner out pid i ack
   dir=$(new_case 'displaced')
   add_task "$dir" t1 scout "done [at=$(date +%s)]: report written"
   config "$dir" 'done_after=0'
@@ -565,9 +565,21 @@ test_watcher_sweep_beneath_a_displaced_harness() {
   [ ! -s "$dir/fake/literal" ] \
     || fail "a displaced harness's own sweep typed into the worker: $(cat "$dir/fake/literal") ($out)"
   assert_absent "$dir/home/state/t1.session-stopped"
-  # shellcheck disable=SC2016  # Expanded by the watcher shell.
-  run_env "$dir" "$dir/displaced/claude" -c \
-    'bash -c ". \"\$1\"; idle_stop_tick; wait \"\$IDLE_STOP_PID\"" _ "$1"; :' _ "$WATCH" >/dev/null
+  for _ in 1 2 3; do
+    # shellcheck disable=SC2016  # Expanded by the displaced harness.
+    run_env "$dir" env FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+      FM_PAUSE_RESURFACE_SECS=999999 FM_IDLE_STOP_INTERVAL=0 "$dir/displaced/claude" -c '"$1"; :' _ "$WATCH" >> "$dir/watch.out" &
+    pid=$!
+    printf '%s\n' "$pid" >> "$TREE_PIDS"
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ ! -s "$dir/fake/literal" ] && [ "$i" -lt 200 ]; do /bin/sleep 0.1; i=$((i + 1)); done
+    while kill -0 "$pid" 2>/dev/null && [ -s "$dir/fake/literal" ] && [ ! -e "$dir/home/state/t1.session-stopped" ] && [ "$i" -lt 200 ]; do /bin/sleep 0.1; i=$((i + 1)); done
+    kill_tree "$pid"
+    wait "$pid" 2>/dev/null || true
+    [ ! -s "$dir/fake/literal" ] || break
+    ack=$(run_env "$dir" "$ROOT/bin/fm-wake-drain.sh" | sed -n 's/^WAKE_ACK_REQUIRED: //p' | tail -n 1)
+    [ -z "$ack" ] || run_env "$dir" bash -c "$ack" >/dev/null
+  done
   assert_equals "/exit" "$(cat "$dir/fake/literal")" "the watcher's sweep must stop the idle worker"
   assert_present "$dir/home/state/t1.session-stopped"
   kill_tree "$owner"
