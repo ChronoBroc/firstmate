@@ -154,6 +154,23 @@ check_sm_lifecycle_writer() {
   }
 }
 
+# <label> <sm> <state> <id> <harness> <command...>: the session the child-home
+# lock names is still refused, for evidence the caller has made unusable.
+check_sm_owner_refused() {
+  local label=$1 sm=$2 state=$3 id=$4 harness=$5 before
+  shift 5
+  before=$(sm_lifecycle_records "$state" "$id")
+  sm_lifecycle_run "$sm" "$harness" owner "$@"
+  [ "$(sm_lifecycle_records "$state" "$id")" = "$before" ] \
+    || fail "$label: a session that cannot prove it owns the child home changed the parent's busy records"
+}
+
+# A fresh spawn exposes the generated wiring before it publishes the parent's
+# task metadata, so the writer must bind the child home from the hook itself.
+sm_unpublish_meta() { # <state> <id>
+  mv "$1/$2.meta" "$1/$2.meta.unpublished" || fail "cannot hide $2's metadata"
+}
+
 test_secondmate_lifecycle_writers_require_child_ownership() {
   local case_dir sm state id out plugin ext version
   export -f run_claude_hook drive_oc_plugin drive_pi_ext
@@ -165,12 +182,16 @@ test_secondmate_lifecycle_writers_require_child_ownership() {
   check_sm_lifecycle_writer "claude PreToolUse" "$sm" "$state" "$id" claude "busy claude-hook" run_claude_hook "$out" PreToolUse
   check_sm_lifecycle_writer "claude StopFailure" "$sm" "$state" "$id" claude "idle claude-hook" run_claude_hook "$out" StopFailure
   check_sm_lifecycle_writer "claude SessionEnd" "$sm" "$state" "$id" claude "idle claude-hook" run_claude_hook "$out" SessionEnd
+  chmod a-x "$sm/state"
+  check_sm_owner_refused "claude unsearchable child state" "$sm" "$state" "$id" claude run_claude_hook "$out" UserPromptSubmit
+  chmod u+x "$sm/state"
 
   for version in 1.4.0 2.0.21; do
     case_dir="$TMP_ROOT/sm-own-oc-$version" id="sm-own-oc-${version%%.*}" sm="$case_dir/sm" state="$case_dir/primary/state"
     out=$(SECONDMATE_HARNESS_VERSION=$version spawn_secondmate_harness "$case_dir" "$id" opencode) \
       || fail "opencode $version secondmate spawn failed: $out"
     plugin="$sm/.opencode/plugins/fm-busy-state.js"
+    sm_unpublish_meta "$state" "$id"
     if [ "$version" = 1.4.0 ]; then
       check_sm_lifecycle_writer "opencode $version busy" "$sm" "$state" "$id" opencode "busy opencode-plugin" drive_oc_plugin "$plugin" "$(oc_status ses_main busy)"
       check_sm_lifecycle_writer "opencode $version idle" "$sm" "$state" "$id" opencode "idle opencode-plugin" drive_oc_plugin "$plugin" "$(oc_status ses_main busy)" "$(oc_idle ses_main)"
@@ -185,6 +206,7 @@ test_secondmate_lifecycle_writers_require_child_ownership() {
     out=$(FM_STREAM_SILENT_MAX_SECS=300 SECONDMATE_HARNESS_VERSION=1.2.0 spawn_secondmate_harness "$case_dir" "$id" "$harness") \
       || fail "$harness secondmate spawn failed: $out"
     ext="$state/$id.pi-ext.ts"
+    sm_unpublish_meta "$state" "$id"
     check_sm_lifecycle_writer "$harness agent_start" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" agent-start
     check_sm_lifecycle_writer "$harness stream open" "$sm" "$state" "$id" pi "busy pi-ext" drive_pi_ext "$ext" context
     [ -e "$state/$id.model-stream" ] || fail "$harness: the owner's context did not open stream evidence"
@@ -196,7 +218,15 @@ test_secondmate_lifecycle_writers_require_child_ownership() {
   case_dir="$TMP_ROOT/sm-own-omp" id=sm-own-omp sm="$case_dir/sm" state="$case_dir/primary/state"
   out=$(spawn_secondmate_harness "$case_dir" "$id" omp) || fail "omp secondmate spawn failed: $out"
   ext="$state/$id.omp-ext.ts"
+  sm_unpublish_meta "$state" "$id"
+  printf '%s' "$id" > "$sm/.fm-secondmate-home"
   check_sm_lifecycle_writer "omp agent_start" "$sm" "$state" "$id" omp "busy omp-ext" drive_pi_ext "$ext" agent-start
+  printf '%s\nother\n' "$id" > "$sm/.fm-secondmate-home"
+  check_sm_owner_refused "omp marker naming more than this mate" "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-end
+  printf '%s\n' "$id" > "$sm/.fm-secondmate-home"
+  chmod a-x "$sm/state"
+  check_sm_owner_refused "omp unsearchable child state" "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-end
+  chmod u+x "$sm/state"
   check_sm_lifecycle_writer "omp agent_end" "$sm" "$state" "$id" omp "idle omp-ext" drive_pi_ext "$ext" agent-end
   pass "every generated secondmate lifecycle writer is refused for a non-owning session and applied for the owner"
 }

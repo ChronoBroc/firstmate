@@ -43,6 +43,7 @@
 #       is already retired, so any orphan record is removed idempotently.
 #
 #   stream <state-dir> <id> <open|progress|close> --gen G --request N
+#          [--session-home DIR]
 #       Mutate the optional Pi stream contract owned by fm-busy-lib.sh.
 #       Open requires a strictly newer request; open and progress both require
 #       a busy pi-ext record, and progress and close must name the recorded
@@ -60,7 +61,7 @@ usage:
   fm-busy-event.sh arm <state-dir> <id> [--state busy|idle|unknown] [--source S] [--event E]
   fm-busy-event.sh apply <state-dir> <id> <busy|idle|unknown> (--gen G | --current-gen) --source S --event E [--turn-ended] [--session-home DIR]
   fm-busy-event.sh progress <state-dir> <id> --gen G [--session-home DIR]
-  fm-busy-event.sh stream <state-dir> <id> <open|progress|close> --gen G --request N
+  fm-busy-event.sh stream <state-dir> <id> <open|progress|close> --gen G --request N [--session-home DIR]
   fm-busy-event.sh retire <state-dir> <id> (--gen G | --current-gen)
 See the header comment for the full contract.
 EOF
@@ -253,16 +254,17 @@ hook_owns_session() {
     [ "$kind" = secondmate ] || return 0
     child=$wt
   fi
-  [ -n "$child" ] && [ -f "$child/.fm-secondmate-home" ] && [ ! -L "$child/.fm-secondmate-home" ] || return 1
-  IFS= read -r marker < "$child/.fm-secondmate-home" && [ "$marker" = "$ID" ] || return 1
+  [ -n "$child" ] || return 1
+  # shellcheck source=bin/fm-agent-process-lib.sh
+  . "$SCRIPT_DIR/fm-agent-process-lib.sh" || return 1
+  marker=$(fm_agent_process_home_marker "$child") && [ "$marker" = "$ID" ] || return 1
   [ -z "$wt" ] || [ "$child" -ef "$wt" ] || return 1
+  [ -d "$child/state" ] && [ ! -L "$child/state" ] && [ -x "$child/state" ] || return 1
   if [ ! -e "$child/state/.lock" ] && [ ! -L "$child/state/.lock" ] &&
     [ ! -e "$child/state/.lock-format" ] && [ ! -e "$child/state/.main-sessions" ] &&
     [ ! -e "$child/state/.lock-session" ] && [ ! -e "$child/state/.lock-owner" ]; then
     return 0
   fi
-  # shellcheck source=/dev/null
-  . "$SCRIPT_DIR/fm-session-lock-lib.sh" || return 1
   fm_session_lock_owned_by_self "$child/state"
 }
 hook_owns_session || { lock_release; exit 1; }

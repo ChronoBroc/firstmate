@@ -153,7 +153,7 @@ record_parent_stop_state() {
     verdict=busy
     event=stop-blocked
   fi
-  "$writer" apply "$state" "$id" "$verdict" --gen "$gen" --source claude-hook --event "$event" >/dev/null 2>&1 || true
+  "$writer" apply "$state" "$id" "$verdict" --gen "$gen" --source claude-hook --event "$event" --session-home "$FM_ROOT" >/dev/null 2>&1 || true
 }
 trap record_parent_stop_state EXIT
 

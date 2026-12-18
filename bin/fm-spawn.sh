@@ -6811,6 +6811,10 @@ BUSY_GEN=
     fi
     ;;
   esac
+  busy_home_args=
+  if [ "$KIND" = secondmate ]; then
+    busy_home_args="\"--session-home\", \"$(json_escape "$WT")\", "
+  fi
   case "$WIRING_HARNESS" in
   claude*)
     # Semantic busy-state hooks (bin/fm-busy-lib.sh): UserPromptSubmit opens
@@ -7031,7 +7035,7 @@ const notifyTurnEnd = $busy_notify_turnend;
 const busyEvent = (state, event) =>
   new Promise((resolve) => {
     execFile("$FM_ROOT/bin/fm-busy-event.sh", [
-      "apply", "$STATE_REAL", "$ID", state,
+      "apply", "$STATE_REAL", "$ID", state, ${busy_home_args}
       "--gen", "$BUSY_GEN", "--source", "opencode-plugin", "--event", event,
     ], () => resolve());
   });
@@ -7138,7 +7142,7 @@ const notifyTurnEnd = $busy_notify_turnend;
 const busyEvent = (state, event) =>
   new Promise((resolve) => {
     execFile("$FM_ROOT/bin/fm-busy-event.sh", [
-      "apply", "$STATE_REAL", "$ID", state,
+      "apply", "$STATE_REAL", "$ID", state, ${busy_home_args}
       "--gen", "$BUSY_GEN", "--source", "opencode-plugin", "--event", event,
     ], () => resolve());
   });
@@ -7218,7 +7222,7 @@ const statusFile = $(perl -MJSON::PP -MEncode=decode_utf8 -e 'print encode_json(
 const busyEvent = (state: string, event: string) =>
   new Promise<void>((resolve) => {
     execFile("$FM_ROOT/bin/fm-busy-event.sh", [
-      "apply", "$STATE_REAL", "$ID", state,
+      "apply", "$STATE_REAL", "$ID", state, ${busy_home_args}
       "--gen", "$BUSY_GEN", "--source", "pi-ext", "--event", event,
     ], () => resolve());
   });
@@ -7234,7 +7238,7 @@ export default function (pi: any) {
       execFile("bash", [
         "-c", '. "\$1"; shift; fm_exec_timed 5 1 "\$@"', "fm-stream-observation",
         "$FM_ROOT/bin/fm-timeout-lib.sh", "$FM_ROOT/bin/fm-busy-event.sh",
-        "stream", "$STATE_REAL", "$ID", operation,
+        "stream", "$STATE_REAL", "$ID", operation, ${busy_home_args}
         "--gen", "$BUSY_GEN", "--request", String(current),
       ], (error) => {
         if (error) console.error("Firstmate model-stream observation write failed; inspect worker instrumentation.");
@@ -7310,7 +7314,7 @@ export default function (pi: any) {
     if (now - lastProgress < 1000) return;
     lastProgress = now;
     execFile("$FM_ROOT/bin/fm-busy-event.sh", [
-      "progress", "$STATE_REAL", "$ID", "--gen", "$BUSY_GEN",
+      "progress", "$STATE_REAL", "$ID", ${busy_home_args}"--gen", "$BUSY_GEN",
     ]);
   });
 }
@@ -7340,7 +7344,7 @@ const notifyTurnEnd = $busy_notify_turnend;
 const busyEvent = (state: string, event: string) =>
   new Promise<void>((resolve) => {
     execFile("$FM_ROOT/bin/fm-busy-event.sh", [
-      "apply", "$STATE_REAL", "$ID", state,
+      "apply", "$STATE_REAL", "$ID", state, ${busy_home_args}
       "--gen", "$BUSY_GEN", "--source", "omp-ext", "--event", event,
     ], () => resolve());
   });
