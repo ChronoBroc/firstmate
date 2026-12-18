@@ -256,6 +256,7 @@ FM_SESSION_LOCK_DECISION_REASON=
 FM_SESSION_LOCK_FOREIGN_OWNER_PID=
 fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
   _fm_session_lock_decide "$@"
+  case $FM_SESSION_LOCK_FOREIGN_OWNER_PID in *[1-9]*) ;; *) FM_SESSION_LOCK_FOREIGN_OWNER_PID= ;; esac
   fm_session_pid_valid "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" || FM_SESSION_LOCK_FOREIGN_OWNER_PID=
   return 0
 }

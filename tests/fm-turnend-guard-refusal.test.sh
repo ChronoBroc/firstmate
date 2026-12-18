@@ -287,7 +287,7 @@ test_hook_claude_malformed_lock_refusal_stays_json() {
   claude="$TMP_ROOT/refusal-harness/claude"
   mkdir -p "${claude%/*}"
   ln -sf /bin/bash "$claude"
-  for lock in '12"3' $'12\n"x' 'not-a-pid'; do
+  for lock in '12"3' $'12\n"x' 'not-a-pid' 0 00; do
     n=$((n + 1))
     dir=$(make_primary_dir "$TMP_ROOT/malformed-$n")
     home=$(cd "$dir" && pwd)
