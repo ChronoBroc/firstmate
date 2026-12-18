@@ -1242,7 +1242,8 @@ secondmate_liveness_tick() {
           else
             err="relaunch park marker could not be written; endpoint left $FM_SM_LIVE_STATE"
           fi
-        elif fm_secondmate_liveness_relaunch "$meta" "$id" "$SECONDMATE_LIVENESS_TIMEOUT"; then
+        elif FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$STATE" \
+          fm_secondmate_liveness_relaunch "$meta" "$id" "$SECONDMATE_LIVENESS_TIMEOUT"; then
           reason="check: secondmate $id auto-relaunched after $FM_SM_LIVE_CAUSE ($FM_SM_LIVE_WHERE)"
           notify_key="secondmate-relaunch-$id-$now"
         elif [ "$FM_SM_LIVE_STATUS" = skipped ]; then
@@ -3771,6 +3772,7 @@ idle_stop_tick() {
   fi
   [ "$(age_of "$STATE/.last-idle-stop")" -ge "$IDLE_STOP_INTERVAL" ] || return 0
   touch "$STATE/.last-idle-stop"
+  FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$STATE" \
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
     "$SCRIPT_DIR/fm-idle-stop.sh" sweep </dev/null >/dev/null 2>&1 &
   IDLE_STOP_PID=$!
@@ -3788,6 +3790,7 @@ idle_stop_session_stopped() {  # <task>
 idle_stop_revive_detached() {  # <task>
   ! fm_idle_stop_notice_holds "$STATE" "$1" || return 0
   triage_log "idle-stop: relaunching $1 for its waiting steer"
+  FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$STATE" \
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
     nohup "$SCRIPT_DIR/fm-idle-stop.sh" revive "$1" </dev/null >/dev/null 2>&1 &
 }
@@ -3944,6 +3947,7 @@ reconcile_requests_detached() {
     fi
     RECONCILE_REQUEST_PID=
   fi
+  FM_FLEET_SERVICE_PID=$$ FM_FLEET_SERVICE_STATE="$STATE" \
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     "$SCRIPT_DIR/fm-secondmate-reconcile.sh" process-requests </dev/null >/dev/null 2>&1 &
   RECONCILE_REQUEST_PID=$!

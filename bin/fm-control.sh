@@ -611,6 +611,11 @@ wait_rendered() {  # <ere> <timeout>
   done
 }
 
+send_key() {  # <key>
+  fm_main_write_require control
+  fm_backend_send_key "$BACKEND" "$T" "$1" "$LABEL"
+}
+
 # dismiss_interrupt_hazard <key> <ere>: after the presses, close a surface a
 # mistimed press opened (Devin's revert picker) with one more key, before
 # anything else can be typed into it. Sets INTERRUPT_HAZARD.
@@ -619,7 +624,7 @@ dismiss_interrupt_hazard() {  # <key> <ere>
   gap=$(fm_control_interrupt_press_gap "$HARNESS")
   sleep "$gap"
   rendered_matches "$hazard" || return 0
-  fm_backend_send_key "$BACKEND" "$T" "$key" "$LABEL" \
+  send_key "$key" \
     || die "task $ID shows the $HARNESS revert picker after its interrupt, and the $key that closes it was not delivered; nothing else was typed. Close it with $key, never Enter, before any other action"
   sleep "$gap"
   ! rendered_matches "$hazard" \
@@ -656,7 +661,7 @@ send_interrupt_keys() {
   INTERRUPT_ARMED=yes
   INTERRUPT_HAZARD=none
   while [ "$i" -lt "$repeat" ]; do
-    fm_backend_send_key "$BACKEND" "$T" "$key" "$LABEL" \
+    send_key "$key" \
       || die "interrupt key $key was not delivered to task $ID on $BACKEND"
     i=$((i + 1))
     [ "$i" -lt "$repeat" ] || break
@@ -667,7 +672,7 @@ send_interrupt_keys() {
     fi
   done
   [ -z "$hazard" ] || dismiss_interrupt_hazard "$key" "$hazard"
-  [ -z "$clear" ] || fm_backend_send_key "$BACKEND" "$T" "$clear" "$LABEL" \
+  [ -z "$clear" ] || send_key "$clear" \
     || die "interrupt key $key reached task $ID, but $clear did not, so its composer still holds the cancelled prompt; clear it before the next lifecycle action"
 }
 
@@ -727,6 +732,7 @@ deliver_interrupt() {
     # hooks would have written lands with the cancel: the settled turn is the
     # typed proof this incarnation is no longer busy, unless a queued prompt
     # has reopened it (fm_polytoken_interrupt_task).
+    fm_main_write_require control
     cancel=$(fm_polytoken_interrupt_task "$SCRIPT_DIR" "$STATE" "$ID" "$port" "$token" "$SETTLE_WAIT") \
       || die "task $ID's polytoken turn cancel was not acknowledged on port $port within ${SETTLE_WAIT}s; the interrupt status is unknown, so no further control action is safe here"
     INTERRUPT_ARMED=yes
@@ -741,6 +747,7 @@ deliver_interrupt() {
   fi
   # T3 Code has no keys: its native interrupt confirms the run's end itself.
   if [ "$BACKEND" = t3code ]; then
+    fm_main_write_require control
     cancel=$(fm_backend_t3code_native_interrupt "$T") \
       || die "interrupt was not delivered to task $ID on $BACKEND"
     printf '%s' "${cancel:-unconfirmed}"
@@ -965,16 +972,17 @@ do_exit() {
   # more Ctrl-C follows if the agent is still alive.
   case "$cmd" in
     C-c)
-      fm_backend_send_key "$BACKEND" "$T" C-u "$LABEL" \
+      send_key C-u \
         || die "the exit key could not be sent to task $ID on $BACKEND"
-      fm_backend_send_key "$BACKEND" "$T" C-c "$LABEL" \
+      send_key C-c \
         || die "the exit key could not be sent to task $ID on $BACKEND"
       if ! wait_agent_state "$SETTLE_WAIT" dead >/dev/null; then
-        fm_backend_send_key "$BACKEND" "$T" C-c "$LABEL" \
+        send_key C-c \
           || die "the exit key could not be sent to task $ID on $BACKEND"
       fi
       ;;
     *)
+      fm_main_write_require control
       verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL") \
         || die "the exit command could not be sent to task $ID on $BACKEND"
       [ "$verdict" != send-failed ] \
@@ -1428,7 +1436,7 @@ do_relaunch() {
   # marked home - for every live-agent check of the relaunch; empty when the
   # record cannot name it, which leaves those checks undecided.
   LIVE_DIR=$(fm_agent_process_task_dir "$META" "$ID" 2>/dev/null) || LIVE_DIR=
-  local exit_result state note_line view_gap
+  local exit_result state note_line view_gap spawn_rc
   local -a spawn_args
 
   require_state_verified_backend relaunch
@@ -1518,8 +1526,10 @@ do_relaunch() {
       die "the replacement agent for $ID was launched, but task $ID's republished record no longer passes endpoint validation (the refusal above names the row), so this transaction cannot say which endpoint to confirm it on; reconcile $META before any further control action"
     fi
   else
+    spawn_rc=$?
     [ "$(fm_meta_get "$META" control_relaunch_tx)" != "$RELAUNCH_TX" ] \
       || RELAUNCH_META_PUBLISHED=1
+    [ "$spawn_rc" != 7 ] || exit 7
     die "the replacement agent for $ID could not be launched on $TARGET_HARNESS"
   fi
 

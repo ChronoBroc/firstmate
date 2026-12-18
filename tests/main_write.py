@@ -23,6 +23,9 @@ def invoke(proc, command, expected=0, prefix=""):
     output = ""
     for row in proc.stdout:
         if row.startswith("EXIT="):
+            if expected is None:
+                assert int(row[5:]) != 7, (command, row, output)
+                return output
             assert int(row[5:]) == expected, (command, row, output)
             if expected == 7:
                 assert "read-only" in output and "reacquire" in output, output
@@ -34,7 +37,7 @@ def invoke(proc, command, expected=0, prefix=""):
 def session():
     p = subprocess.Popen([home / "claude", "--noprofile", "--norc"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, env=env)
+                         stderr=subprocess.STDOUT, text=True, env=env, cwd=home)
     sessions.append(p)
     return p
 
@@ -88,6 +91,22 @@ try:
                            '"$@"\nexit $?\n')
         invoke(a, cmd, prefix='bash "$FM_HOME/' + service + '"')
     print("# watcher and daemon provenance survives a harness ancestor")
+    for cmd in ["spawn --relaunch demo", "control demo interrupt", "send demo message"]:
+        out = invoke(a, cmd, None, 'bash "$FM_HOME/fm-watch.sh"')
+        assert "read-only" not in out, (cmd, out)
+        invoke(a, cmd, 7, 'bash "$FM_HOME/fm-supervise-daemon.sh"')
+    print("# watcher recovery, idle stop and reconcile keep their provenance; the daemon's does not extend")
+    ssh = home / "ssh"
+    ssh.write_text('#!/bin/sh\ntouch "$FM_HOME/ssh-called"\nexit 0\n')
+    ssh.chmod(0o700)
+    (state / "remote.meta").write_text("kind=secondmate\nremote_host=elsewhere\nharness=claude\n")
+    for prefix in ["", 'bash "$FM_HOME/fm-watch.sh"']:
+        invoke(a, "remote-secondmate-relaunch remote codex default default", 7,
+               "FM_SSH_BIN=$FM_HOME/ssh " + prefix)
+    assert not (home / "ssh-called").exists()
+    assert (state / "remote.meta").read_text() == "kind=secondmate\nremote_host=elsewhere\nharness=claude\n"
+    (state / "remote.meta").unlink()
+    print("# a displaced primary cannot relaunch a remote secondmate")
     (state / ".lease-stale").write_text("main\t999999999\t1\n")
     before = snapshot()
     for command in [

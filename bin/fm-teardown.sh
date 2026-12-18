@@ -3953,6 +3953,7 @@ if [ "$KIND" = secondmate ]; then
   fm_lock_acquire_wait "$LOCAL_REGISTRY_LOCK" || exit 1
   LOCAL_HANDOFF_LOCK="$STATE/.backlog-handoff-$ID.lock"
   fm_lock_acquire_wait "$LOCAL_HANDOFF_LOCK" || exit 1
+  fm_main_write_require teardown
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
   handoff_wake_retire_stage_recover "$HOME_PATH" || exit 1
   handoff_wake_retire_validate || exit 1
@@ -3988,6 +3989,7 @@ if [ "$KIND" = secondmate ]; then
 fi
 
 if [ "$KIND" = secondmate ] && [ "$FORCE" = "--force" ]; then
+  fm_main_write_require teardown
   cleanup_firstmate_home_children "$HOME_PATH" || exit $?
 fi
 
@@ -4222,6 +4224,7 @@ fi
 # the locked, focus-preserving close. Herdr therefore closes its exact pane here,
 # before anything ends processes in the copy, and that close needs the pane's
 # processes running, so they resume first.
+fm_main_write_require teardown
 [ "$BACKEND" != herdr ] || thaw_task_processes --closing
 HERDR_PRESENTATION_JOURNAL="$STATE/$ID.herdr-presentation"
 # teardown_herdr_journal_orphaned: true when the task's own journal names
@@ -4489,6 +4492,7 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
   fm_treehouse_slot_owner_release "$WT" "$ID"
 fi
 
+fm_main_write_require teardown
 if [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then
   ( unset FM_ROOT_OVERRIDE; FM_HOME="$HOME_PATH" FM_ROOT="$HOME_PATH" STATE="$HOME_PATH/state" \
     fm_backend_kill "$BACKEND" "$T" "" "fm-$ID" ) \

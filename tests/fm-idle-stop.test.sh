@@ -85,7 +85,9 @@ case "${1:-}" in
       esac
     done
     printf 'fakepane\n'; exit 0 ;;
-  capture-pane) printf '╭────╮\n│ >  │\n╰────╯\n'; exit 0 ;;
+  capture-pane)
+    [ -z "${FM_FAKE_DROP_LOCK:-}" ] || rm -f "$FM_FAKE_DROP_LOCK"
+    printf '╭────╮\n│ >  │\n╰────╯\n'; exit 0 ;;
   list-windows) cat "$D/windows" 2>/dev/null; exit 0 ;;
 esac
 exit 0
@@ -541,6 +543,54 @@ test_exit_only_if_idle_refuses_busy() {
   pass "fm-control exit --only-if-idle defers a busy agent with nothing sent"
 }
 
+# --- 8. the watcher's own sweep keeps its provenance under a displaced harness -
+
+test_watcher_sweep_beneath_a_displaced_harness() {
+  local dir owner out
+  dir=$(new_case 'displaced')
+  add_task "$dir" t1 scout "done [at=$(date +%s)]: report written"
+  config "$dir" 'done_after=0'
+  start_tree "$dir" idle
+  mkdir -p "$dir/owner" "$dir/displaced"
+  ln -sf "$(command -v bash)" "$dir/owner/claude"
+  ln -sf "$(command -v bash)" "$dir/displaced/claude"
+  # shellcheck disable=SC2016  # Expanded by the owner harness.
+  run_env "$dir" "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; while :; do /bin/sleep 1; done' \
+    _ "$ROOT/bin/fm-lock.sh" "$dir/owned" >/dev/null &
+  owner=$!
+  printf '%s\n' "$owner" >> "$TREE_PIDS"
+  wait_for "$dir/owned" owned || fail "the owner harness did not take the session lock"
+  # shellcheck disable=SC2016  # Expanded by the displaced harness.
+  out=$(run_env "$dir" "$dir/displaced/claude" -c '"$1" sweep; :' _ "$SWEEP")
+  [ ! -s "$dir/fake/literal" ] \
+    || fail "a displaced harness's own sweep typed into the worker: $(cat "$dir/fake/literal") ($out)"
+  assert_absent "$dir/home/state/t1.session-stopped"
+  # shellcheck disable=SC2016  # Expanded by the watcher shell.
+  run_env "$dir" "$dir/displaced/claude" -c \
+    'bash -c ". \"\$1\"; idle_stop_tick; wait \"\$IDLE_STOP_PID\"" _ "$1"; :' _ "$WATCH" >/dev/null
+  assert_equals "/exit" "$(cat "$dir/fake/literal")" "the watcher's sweep must stop the idle worker"
+  assert_present "$dir/home/state/t1.session-stopped"
+  kill_tree "$owner"
+  pass "idle stop: the watcher's sweep keeps its provenance beneath a harness that lost the lock; that harness's own sweep is refused"
+}
+
+test_exit_rechecks_ownership_before_typing() {
+  local dir out
+  dir=$(new_case 'lost-owner')
+  add_task "$dir" t1 scout "done [at=$(date +%s)]: report written"
+  start_tree "$dir" idle
+  mkdir -p "$dir/owner"
+  ln -sf "$(command -v bash)" "$dir/owner/claude"
+  # shellcheck disable=SC2016  # Expanded by the owner harness.
+  out=$(FM_FAKE_DROP_LOCK="$dir/home/state/.lock" run_env "$dir" "$dir/owner/claude" -c \
+    '"$1" >/dev/null 2>&1 || exit 1; "$2" t1 exit; echo "rc=$?"' _ "$ROOT/bin/fm-lock.sh" "$CONTROL")
+  assert_contains "$out" "rc=7" "losing the lock mid-exit must refuse as read-only"
+  assert_contains "$out" "reacquire" "the refusal names the recovery"
+  [ ! -s "$dir/fake/literal" ] && [ ! -s "$dir/fake/keys" ] \
+    || fail "fm-control typed after its session lost the lock: $(cat "$dir/fake/literal" "$dir/fake/keys")"
+  pass "fm-control exit rechecks ownership after its reads and types nothing once the lock is gone"
+}
+
 test_done_worker_is_stopped_and_window_kept
 test_opt_in_done_after_and_done_off
 test_running_command_busy_and_unread_steer_stay_up
@@ -557,3 +607,5 @@ test_stale_path_skips_a_stopped_worker
 test_stopped_paused_worker_keeps_its_due_recheck
 test_exit_only_if_idle_refuses_after_a_delivery
 test_exit_only_if_idle_refuses_busy
+test_watcher_sweep_beneath_a_displaced_harness
+test_exit_rechecks_ownership_before_typing

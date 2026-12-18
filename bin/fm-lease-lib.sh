@@ -180,9 +180,9 @@ fm_main_write_allowed() {  # <action>
 # or drain audience by itself has no bearing on ownership.
 fm_main_write_service() {
   local pid=$$ script depth
-  [ "${FM_FLEET_SERVICE_STATE:-}" = "$STATE" ] || return 1
+  [ -n "${FM_FLEET_SERVICE_STATE:-}" ] && [ "$FM_FLEET_SERVICE_STATE" -ef "$STATE" ] || return 1
   case "$1" in
-    pr-check) script=fm-watch.sh ;;
+    pr-check|spawn|control|send|'lifecycle control (fm-control)'|'steer (fm-send)') script=fm-watch.sh ;;
     wake-drain) script=fm-supervise-daemon.sh ;;
     *) return 1 ;;
   esac
