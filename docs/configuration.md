@@ -1905,7 +1905,7 @@ ordinary
 ```
 
 A final newline is optional; a blank line, a relative path, a repeated entry, or a control character refuses.
-The list is opt-in: without it, every launch, including the single pin above, behaves exactly as before, and `--account` refuses.
+The list is opt-in: without it, every launch, including the single pin above, behaves as the section above describes, and `--account` refuses.
 A home keeps either the list or `config/claude-account`, never both; with both present, every Claude launch refuses.
 
 While the list is present, every Claude ship or scout spawn must name one declared entry with `--account <entry>`.
