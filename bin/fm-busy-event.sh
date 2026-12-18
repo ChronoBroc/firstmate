@@ -242,7 +242,7 @@ fi
 lock_acquire || { umask "$old_umask"; exit 1; }
 # A secondmate hook writes its parent record under the child's session identity.
 hook_owns_session() {
-  local child=$SESSION_HOME key value kind='' wt='' marker
+  local child=$SESSION_HOME key value kind='' wt='' marker name
   case "$CMD:$SOURCE" in retire:*|apply:fm-spawn|apply:fm-interrupt|apply:fm-recovery) return 0 ;; esac
   [ "$USE_CURRENT_GEN" = 0 ] || return 0
   if [ -f "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
@@ -260,12 +260,13 @@ hook_owns_session() {
   marker=$(fm_agent_process_home_marker "$child") && [ "$marker" = "$ID" ] || return 1
   [ -z "$wt" ] || [ "$child" -ef "$wt" ] || return 1
   [ -d "$child/state" ] && [ ! -L "$child/state" ] && [ -x "$child/state" ] || return 1
-  if [ ! -e "$child/state/.lock" ] && [ ! -L "$child/state/.lock" ] &&
-    [ ! -e "$child/state/.lock-format" ] && [ ! -e "$child/state/.main-sessions" ] &&
-    [ ! -e "$child/state/.lock-session" ] && [ ! -e "$child/state/.lock-owner" ]; then
-    return 0
-  fi
-  fm_session_lock_owned_by_self "$child/state"
+  for name in .lock .lock-format .lock-session .lock-owner .lock-pending .main-sessions; do
+    if [ -e "$child/state/$name" ] || [ -L "$child/state/$name" ]; then
+      fm_session_lock_owned_by_self "$child/state"
+      return
+    fi
+  done
+  return 0
 }
 hook_owns_session || { lock_release; exit 1; }
 CURRENT=$(fm_busy_current_gen "$STATE" "$ID") || {

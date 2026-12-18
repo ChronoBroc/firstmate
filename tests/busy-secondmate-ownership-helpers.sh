@@ -20,7 +20,7 @@ sm_lifecycle_holder_stop() {
   wait "$SM_LIFECYCLE_HOLDER" 2>/dev/null
 }
 
-sm_lifecycle_run() { # <sm> <harness> <owner|refused> <command...>
+sm_lifecycle_run() { # <sm> <harness> <owner|refused|unlocked> <command...>
   local sm=$1 fake="$TMP_ROOT/fake-harness/$2" role=$3 status
   shift 3
   mkdir -p "$TMP_ROOT/fake-harness"
@@ -31,10 +31,10 @@ sm_lifecycle_run() { # <sm> <harness> <owner|refused> <command...>
   fi
   # shellcheck disable=SC2016 # Expanded by the fake harness shell.
   env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID FM_TEST_LOCK="$sm/state/.lock" FM_TEST_ROLE="$role" "$fake" -c \
-    '[ "$FM_TEST_ROLE" = refused ] || printf "%s\n" "$$" > "$FM_TEST_LOCK"; "$@"; status=$?; exit "$status"' \
+    '[ "$FM_TEST_ROLE" != owner ] || printf "%s\n" "$$" > "$FM_TEST_LOCK"; "$@"; status=$?; exit "$status"' \
     "$fake" "$@" >/dev/null 2>&1
   status=$?
-  [ "$role" = owner ] || sm_lifecycle_holder_stop
+  [ "$role" != refused ] || sm_lifecycle_holder_stop
   return "$status"
 }
 
@@ -154,15 +154,48 @@ check_sm_lifecycle_writer() {
   }
 }
 
-# <label> <sm> <state> <id> <harness> <command...>: the session the child-home
-# lock names is still refused, for evidence the caller has made unusable.
+# <label> <owner|unlocked> <sm> <state> <id> <harness> <command...>: the
+# session is still refused, for evidence the caller has made unusable.
 check_sm_owner_refused() {
-  local label=$1 sm=$2 state=$3 id=$4 harness=$5 before
-  shift 5
+  local label=$1 role=$2 sm=$3 state=$4 id=$5 harness=$6 before
+  shift 6
   before=$(sm_lifecycle_records "$state" "$id")
-  sm_lifecycle_run "$sm" "$harness" owner "$@"
+  sm_lifecycle_run "$sm" "$harness" "$role" "$@"
   [ "$(sm_lifecycle_records "$state" "$id")" = "$before" ] \
     || fail "$label: a session that cannot prove it owns the child home changed the parent's busy records"
+}
+
+# Remove search permission from the child state directory; false, with the
+# permission restored, when this identity can still search it.
+sm_deny_state_search() { # <sm>
+  chmod a-x "$1/state"
+  if ( cd "$1/state" ) 2>/dev/null; then
+    chmod u+x "$1/state"
+    printf 'skip - search permission is not enforced for this identity\n'
+    return 1
+  fi
+}
+
+# Partial ownership evidence in a child home that no session has locked is
+# refused like an unverified owner. Only a home with none of it is fresh.
+check_sm_incomplete_evidence() { # <sm> <state> <id> <harness> <command...>
+  local sm=$1 state=$2 id=$3 harness=$4 name before
+  shift 4
+  for name in .lock .lock-format .lock-session .lock-owner .lock-pending .main-sessions; do
+    rm -rf "$sm/state/$name"
+  done
+  mkdir "$sm/state/.lock-pending"
+  check_sm_owner_refused "$harness interrupted publication" unlocked "$sm" "$state" "$id" "$harness" "$@"
+  rmdir "$sm/state/.lock-pending"
+  for name in .lock-session .lock-format .lock-owner .main-sessions; do
+    ln -s "$sm/state/missing$name" "$sm/state/$name"
+    check_sm_owner_refused "$harness dangling $name" unlocked "$sm" "$state" "$id" "$harness" "$@"
+    rm -f "$sm/state/$name"
+  done
+  before=$(sm_lifecycle_records "$state" "$id")
+  sm_lifecycle_run "$sm" "$harness" unlocked "$@"
+  [ "$(sm_lifecycle_records "$state" "$id")" != "$before" ] \
+    || fail "$harness: an event from a genuinely fresh child home did not reach the parent's busy records"
 }
 
 # A fresh spawn exposes the generated wiring before it publishes the parent's
@@ -182,9 +215,10 @@ test_secondmate_lifecycle_writers_require_child_ownership() {
   check_sm_lifecycle_writer "claude PreToolUse" "$sm" "$state" "$id" claude "busy claude-hook" run_claude_hook "$out" PreToolUse
   check_sm_lifecycle_writer "claude StopFailure" "$sm" "$state" "$id" claude "idle claude-hook" run_claude_hook "$out" StopFailure
   check_sm_lifecycle_writer "claude SessionEnd" "$sm" "$state" "$id" claude "idle claude-hook" run_claude_hook "$out" SessionEnd
-  chmod a-x "$sm/state"
-  check_sm_owner_refused "claude unsearchable child state" "$sm" "$state" "$id" claude run_claude_hook "$out" UserPromptSubmit
-  chmod u+x "$sm/state"
+  if sm_deny_state_search "$sm"; then
+    check_sm_owner_refused "claude unsearchable child state" owner "$sm" "$state" "$id" claude run_claude_hook "$out" UserPromptSubmit
+    chmod u+x "$sm/state"
+  fi
 
   for version in 1.4.0 2.0.21; do
     case_dir="$TMP_ROOT/sm-own-oc-$version" id="sm-own-oc-${version%%.*}" sm="$case_dir/sm" state="$case_dir/primary/state"
@@ -222,11 +256,13 @@ test_secondmate_lifecycle_writers_require_child_ownership() {
   printf '%s' "$id" > "$sm/.fm-secondmate-home"
   check_sm_lifecycle_writer "omp agent_start" "$sm" "$state" "$id" omp "busy omp-ext" drive_pi_ext "$ext" agent-start
   printf '%s\nother\n' "$id" > "$sm/.fm-secondmate-home"
-  check_sm_owner_refused "omp marker naming more than this mate" "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-end
+  check_sm_owner_refused "omp marker naming more than this mate" owner "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-end
   printf '%s\n' "$id" > "$sm/.fm-secondmate-home"
-  chmod a-x "$sm/state"
-  check_sm_owner_refused "omp unsearchable child state" "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-end
-  chmod u+x "$sm/state"
+  if sm_deny_state_search "$sm"; then
+    check_sm_owner_refused "omp unsearchable child state" owner "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-end
+    chmod u+x "$sm/state"
+  fi
+  check_sm_incomplete_evidence "$sm" "$state" "$id" omp drive_pi_ext "$ext" agent-start
   check_sm_lifecycle_writer "omp agent_end" "$sm" "$state" "$id" omp "idle omp-ext" drive_pi_ext "$ext" agent-end
   pass "every generated secondmate lifecycle writer is refused for a non-owning session and applied for the owner"
 }
