@@ -555,7 +555,7 @@ test_watcher_sweep_beneath_a_displaced_harness() {
   ln -sf "$(command -v bash)" "$dir/owner/claude"
   ln -sf "$(command -v bash)" "$dir/displaced/claude"
   # shellcheck disable=SC2016  # Expanded by the owner harness.
-  run_env "$dir" "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; while :; do /bin/sleep 1; done' \
+  run_env "$dir" "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; i=0; while kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null && [ "$i" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do /bin/sleep 1; i=$((i + 1)); done' \
     _ "$ROOT/bin/fm-lock.sh" "$dir/owned" >/dev/null &
   owner=$!
   printf '%s\n' "$owner" >> "$TREE_PIDS"

@@ -89,8 +89,11 @@ printf 'saved config/%s=%s; approvals use a model reviewer\n' "$SETTING" "$FALLB
 fm_lease_guard_release
 # Cancel the pending approval/refused turn so guarded relaunch can exit the
 # composer without accepting the blocked command or typing into its dialog.
-if ! "$SCRIPT_DIR/fm-control.sh" "$ID" interrupt; then
+interrupt_rc=0
+"$SCRIPT_DIR/fm-control.sh" "$ID" interrupt || interrupt_rc=$?
+if [ "$interrupt_rc" != 0 ]; then
   echo 'error: fallback saved, but worker recovery failed; preserve work and reconcile through fm-control' >&2
+  [ "$interrupt_rc" != 7 ] || exit 7
   exit 1
 fi
 relaunch_rc=0
@@ -105,6 +108,7 @@ case "$relaunch_rc" in
     ;;
   *)
     echo 'error: fallback saved, but worker recovery failed; preserve work and reconcile through fm-control' >&2
+    [ "$relaunch_rc" != 7 ] || exit 7
     exit 1
     ;;
 esac

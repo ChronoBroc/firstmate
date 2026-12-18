@@ -3890,7 +3890,7 @@ test_secondmate_liveness_tick_relaunches_beneath_a_displaced_harness() {
   ln -sf "$(command -v bash)" "$dir/displaced/claude"
   # shellcheck disable=SC2016  # Expanded by the owner harness.
   env FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" \
-    "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; while :; do /bin/sleep 1; done' \
+    "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; i=0; while kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null && [ "$i" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do /bin/sleep 1; i=$((i + 1)); done' \
     _ "$ROOT/bin/fm-lock.sh" "$dir/owned" &
   owner=$!
   for _ in $(seq 1 100); do [ -s "$dir/owned" ] && break; sleep 0.1; done
