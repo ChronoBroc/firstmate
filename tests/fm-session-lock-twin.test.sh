@@ -266,22 +266,22 @@ test_e2e_live_twin_of_a_session_never_takes_the_lock() {
     fail "the anchor-only upgrade under the same session id changed the sidecar's modification time"
   fi
 
-  # A confirmation whose own start time cannot be read keeps the start time
-  # already recorded beside this same anchor.
-  cp "$dir/state/.lock-session" "$dir/sidecar-before-nostart"
-  fire_twin "$dir" orig 4 nostart
-  expect_code 0 "$(twin_value "$dir" orig 4 lock.rc)" "the original lost its lock when its start time was unreadable: $(cat "$dir/state/orig-4/lock.out")"
-  cmp -s "$dir/sidecar-before-nostart" "$dir/state/.lock-session" \
-    || fail "an unreadable start time erased the recorded anchor proof: $(cat "$dir/state/.lock-session")"
-
-  # A /clear re-key of that same process while its start time is unreadable
-  # records the new id and keeps the anchor and its recorded start time.
-  fire_twin "$dir" orig 5 nostart-rekey
-  expect_code 0 "$(twin_value "$dir" orig 5 lock.rc)" "the original lost its lock on a re-key with an unreadable start time: $(cat "$dir/state/orig-5/lock.out")"
-  [ "$(sed -n 1p "$dir/state/.lock-session")" = S2 ] || fail "the re-key did not record the new id: $(cat "$dir/state/.lock-session")"
-  [ "$(sed -n '2,3p' "$dir/state/.lock-session")" = "$(sed -n '2,3p' "$dir/sidecar-before-nostart")" ] \
-    || fail "a re-key with an unreadable start time erased the recorded anchor proof: $(cat "$dir/state/.lock-session")"
-  grep -q '^anchor-start=.' "$dir/state/.lock-session" || fail "the re-keyed sidecar records no anchor start time: $(cat "$dir/state/.lock-session")"
+  # A confirmation that cannot observe its own birth during this acquisition
+  # is refused read-only: a recorded start time or registration is a prior
+  # publication, not proof that this process is the registered incarnation.
+  # The re-key case is refused the same way and every record stays as it was.
+  local n nostart
+  for nostart in nostart nostart-rekey; do
+    cp "$dir/state/.lock-session" "$dir/sidecar-before-nostart"
+    cp "$dir/state/.lock-owner" "$dir/owner-before-nostart"
+    n=$([ "$nostart" = nostart ] && echo 4 || echo 5)
+    fire_twin "$dir" orig "$n" "$nostart"
+    expect_code 1 "$(twin_value "$dir" orig "$n" lock.rc)" "$nostart: the original confirmed without observing its birth: $(cat "$dir/state/orig-$n/lock.out")"
+    grep -qF "operate read-only" "$dir/state/orig-$n/lock.out" || fail "$nostart: the refusal gave no read-only diagnostic: $(cat "$dir/state/orig-$n/lock.out")"
+    [ "$(twin_value "$dir" orig "$n" lock-after)" = "$orig" ] || fail "$nostart: the refusal rewrote line 1"
+    cmp -s "$dir/sidecar-before-nostart" "$dir/state/.lock-session" || fail "$nostart: the refusal changed the sidecar: $(cat "$dir/state/.lock-session")"
+    cmp -s "$dir/owner-before-nostart" "$dir/state/.lock-owner" || fail "$nostart: the refusal changed the owner record"
+  done
 
   # A genuinely dead holder is still reclaimed by a later process of the same
   # session.
@@ -301,7 +301,7 @@ test_e2e_live_twin_of_a_session_never_takes_the_lock() {
   anchored_sidecar "$dir/state/.lock-session" S2 "$late" \
     || fail "the reclaim did not record the new anchor: $(cat "$dir/state/.lock-session")"
   : > "$dir/state/stop-late"
-  pass "session-lock e2e: a live twin of a session never takes its lock, beside an anchored, an id-only, an exited-anchor, or a reused-anchor sidecar, the anchor-only upgrade keeps the sidecar time, an unreadable start time keeps the recorded proof, and a dead holder is still reclaimed"
+  pass "session-lock e2e: a live twin of a session never takes its lock, beside an anchored, an id-only, an exited-anchor, or a reused-anchor sidecar, the anchor-only upgrade keeps the sidecar time, an unobservable birth refuses without changing records, and a dead holder is still reclaimed"
 }
 
 

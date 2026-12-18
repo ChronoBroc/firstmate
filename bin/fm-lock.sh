@@ -126,6 +126,7 @@ AUTOARM_LOCK_HELD=0
 REANCHOR=
 publishing=0
 registration=
+birth=
 release_autoarm_lock() {
   if [ "$AUTOARM_LOCK_HELD" -eq 1 ]; then
     fm_lock_release "$AUTOARM_LOCK"
@@ -249,14 +250,21 @@ publish_lock_session_or_die() {
 # for the guarded write below.
 # Confirm a verified owner under .lock.acquire.
 confirm_own_lock() {
-  local recorded pids
+  local recorded pids reanchor=0
   recorded=$old
-  if [ "$recorded" != "$me" ] && pids=$(fm_harness_ancestry_pids) \
-    && ! fm_harness_pid_listed "$recorded" "$pids" \
-    && fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT"; then
-    LEASE_LOCK_HELD=1
-    REANCHOR=$recorded
-    return 0
+  if [ "${FM_SESSION_LOCK_DECISION_REASON:-}" = front-departed ]; then
+    reanchor=2
+  elif [ "$recorded" != "$me" ] && pids=$(fm_harness_ancestry_pids) \
+    && ! fm_harness_pid_listed "$recorded" "$pids"; then
+    reanchor=1
+  fi
+  if [ "$reanchor" != 0 ]; then
+    if fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT"; then
+      LEASE_LOCK_HELD=1
+      REANCHOR=$recorded
+      return 0
+    fi
+    [ "$reanchor" = 1 ] || owner_error 'lease command still running'
   fi
   begin_publication "$recorded"
   publish_lock_session_or_die
@@ -321,10 +329,7 @@ register_main() {
   if [ -e "$file" ] || [ -L "$file" ]; then
     [ -f "$file" ] && [ ! -L "$file" ] && IFS= read -r old < "$file" || return 1
   fi
-  if ! birth=$(fm_main_birth "$me" 2>/dev/null); then
-    fm_main_owner_read "$STATE" && [ "$FM_MAIN_LOOP" = "$me" ] || return 1
-    birth=$FM_MAIN_BIRTH
-  fi
+  birth=$(fm_main_birth "$me" 2>/dev/null) || return 1
   printf -v prefix 'v1\t%s\t%s\t%s\t' "$home" "$me" "$birth"
   case "$old" in
     "$prefix"?*) registration=$old ;;
@@ -357,6 +362,10 @@ begin_publication() {
       cp -p "$STATE/$name" "$tmp/$name" || owner_error 'cannot preserve the session lock'
     fi
   done
+  name=$(fm_main_record_path "$STATE" "$me")
+  if [ -f "$name" ] && [ ! -L "$name" ]; then
+    { mkdir "$tmp/.main-sessions" && cp -p "$name" "$tmp/.main-sessions/"; } || owner_error 'cannot preserve the session registration'
+  fi
   printf '%s\n' "$publication" > "$tmp/next" || owner_error 'cannot stage owner'
   mv "$tmp" "$STATE/.lock-pending" || owner_error 'cannot mark lock publication'
   publishing=1
@@ -374,6 +383,11 @@ finish_pending() {
       else
         rm -f "$STATE/$name" || return 1
       fi
+    done
+    for name in "$pending"/.main-sessions/*; do
+      [ -f "$name" ] || continue
+      cmp -s "$name" "$STATE/.main-sessions/${name##*/}" && continue
+      cp -p "$name" "$pending/restore" && mv -f "$pending/restore" "$STATE/.main-sessions/${name##*/}" || return 1
     done
   fi
   local completed
@@ -447,9 +461,6 @@ case "${1:-}" in
 esac
 me=$(fm_session_lock_anchor_pid) || {
   if fm_win_boundary_applies; then
-    # Here the parent link does not reach the harness at all, so "not in the
-    # ancestry" would describe the wrong problem and send the reader hunting a
-    # process tree that can never contain the answer.
     echo "error: cannot identify this harness session on Windows: it publishes no session pid this build recognizes (see FM_WIN_HARNESS_PID_VARS in bin/fm-session-lock-lib.sh; CLAUDE_PID is taken only together with CLAUDE_CODE_SESSION_ID); operate read-only until resolved" >&2
   else
     echo "error: cannot locate harness process in ancestry" >&2
@@ -476,10 +487,8 @@ register_main || registration=
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
   if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
     fm_main_owner_read "$STATE" || owner_error 'missing lock with unverified owner'
-    fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
-    if [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ]; then
-      [ "$me" = "$FM_MAIN_LOOP" ] && [ "$birth" = "$FM_MAIN_BIRTH" ] || owner_error 'missing lock with another surviving owner'
-    fi
+    fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH" || { [ "$me" = "$FM_MAIN_LOOP" ] && [ "$birth" = "$FM_MAIN_BIRTH" ]; } \
+      || owner_error 'missing lock with another surviving owner'
   elif [ -e "$LOCK_SESSION" ]; then
     fm_session_lock_anchor_state "$STATE"
     [ "$FM_SESSION_LOCK_ANCHOR_STATE" = gone ] || [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$me" ] || owner_error 'missing lock with surviving sidecar'
@@ -496,13 +505,13 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   }
   if ! fm_session_pid_valid "$old" && [ -e "$STATE/.lock-format" ]; then
     fm_main_owner_read "$STATE" || owner_error 'unverified owner of damaged lock'
-    fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
-    [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ] || owner_error 'damaged lock with surviving owner'
+    fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH" || { [ "$me" = "$FM_MAIN_LOOP" ] && [ "$birth" = "$FM_MAIN_BIRTH" ]; } \
+      || owner_error 'damaged lock with surviving owner'
   fi
   if [ -n "$registration" ] && take_grant; then
     :
   else
-    FM_LOCK_CONFIRMING=$STATE fm_session_lock_decide "$STATE"
+    FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE"
     case "$FM_SESSION_LOCK_DECISION" in
       own) confirm_own_lock ;;
       unknown|foreign) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
@@ -514,7 +523,9 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
           echo "lock acquired: harness pid $old"
           exit 0
         fi
-        if fm_session_lock_pid_blocks_reclaim "$old"; then refuse_live_owner "$old"; fi ;;
+        if [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && fm_session_lock_pid_blocks_reclaim "$old"; then
+          refuse_live_owner "$old"
+        fi ;;
     esac
   fi
 fi
@@ -533,6 +544,7 @@ if [ ! -f "$LOCK" ] || [ -L "$LOCK" ] || [ "$written" != "$me" ]; then
   echo "error: session lock ownership verification failed; operate read-only until resolved" >&2
   exit 1
 fi
+commit_lock_session
 if [ -n "$REANCHOR" ] && ! fm_lease_rekey_holder "$REANCHOR" "$me"; then
   echo "warning: a task lease recorded against pid $REANCHOR could not be moved to pid $me, so it reads as stale" >&2
 fi
@@ -545,7 +557,6 @@ if [ -n "$REANCHOR" ] && fm_autoarm_ledger_read "$STATE" && [ "$FM_AUTOARM_SESSI
   fi
   release_autoarm_lock
 fi
-commit_lock_session
 release_lease_lock
 release_claim_lock
 echo "lock acquired: harness pid $me"

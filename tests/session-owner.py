@@ -25,6 +25,37 @@ def start(pid):
         text=True, env=env).strip()
 
 
+def birth(pid):
+    return subprocess.check_output(
+        ["bash", "-c", '. "$B/fm-session-lock-lib.sh"; fm_main_birth "$1"', "_", str(pid)],
+        text=True, env=env).strip()
+
+
+def earlier(stamp):
+    # A birth of the same form that a different incarnation of the pid had.
+    if stamp.startswith("proc-starttime="):
+        return "proc-starttime=1@" + stamp.split("@", 1)[1]
+    return "Mon Jan  1 00:00:00 2024"
+
+
+def reset():
+    for path in state.glob(".*"):
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
+def register(loop_pid, stamp, line, line_stamp):
+    # The v1 owner record format that fm-lock.sh publishes and status reads.
+    reg = f"v1\t{state.resolve()}\t{loop_pid}\t{stamp}\ttoken"
+    (state / ".main-sessions").mkdir(exist_ok=True)
+    (state / ".main-sessions" / str(loop_pid)).write_text(reg + "\n")
+    (state / ".lock-owner").write_text(f"{reg}\t{line}\t{line_stamp}\tgen\n")
+    (state / ".lock-format").write_text("v1\n")
+    (state / ".lock").write_text(f"{line}\n")
+
+
 def loop():
     p = subprocess.Popen([home / "claude", "--norc", "--noprofile"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -88,11 +119,10 @@ def exercise():
             rc, out = run(a, cmd)
             assert rc == 0, out
             check(previous.read() == "999999999\n", "atomic PID publication")
-        for path in state.glob(".*"):
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
+        reset()
+        refused = [run(p, "env -u CLAUDE_PID " + cmd)[0] for p in (a, b)]
+        check(refused == [1, 1] and not lock.exists() and not owner.exists(),
+              "shared launcher without a listed loop acquires nothing")
         for name, text in (("absent", ""), ("launcher", f"S1\nanchor={front}\nanchor-start={start(front)}\n")):
             lock.write_text(f"{front}\n")
             if text:
@@ -133,11 +163,7 @@ def exercise():
         side.write_text(f"S1\nanchor={a.pid}\nanchor-start={fake}\n")
         rc, out = run(a, 'REAL_PS=$(command -v ps) PATH="$FM_HOME:$PATH" FM_PROC_ROOT_OVERRIDE=/nonexistent ' + cmd)
         check(rc == 0 and fake not in side.read_text() and (home / "stamp").exists(), "disproved birth never republished")
-        for path in state.glob(".*"):
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink()
+        reset()
         lock.write_text(f"{front}\n")
         side.write_text("S1\n")
         check(run(b, cmd)[0] == 1, "ambiguous legacy refusal")
@@ -149,6 +175,42 @@ def exercise():
             check(run(b, cmd)[0] == 1 and run(a, cmd)[0] == 0, "missing lock preserves owner")
             check(run(a, "export CLAUDE_CODE_SESSION_ID=S2; " + cmd)[0] == 0, "clear")
             check(run(b, call)[0] == 1 and run(a, call)[0] == 0, "registered progress after clear")
+        a_birth = birth(a.pid)
+        sleeper = subprocess.Popen(["sleep", "120"])
+        try:
+            reset()
+            register(sleeper.pid, earlier(birth(sleeper.pid)), sleeper.pid, earlier(birth(sleeper.pid)))
+            rc, out = run(b, cmd)
+            check(rc == 0 and lock.read_text() == f"{b.pid}\n", "registered pid reused by a non-harness")
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+        for name, text in (("live", f"{a.pid}\n"), ("missing", None), ("damaged", "garbage\n")):
+            reset()
+            register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
+            if text is None:
+                lock.unlink()
+            else:
+                lock.write_text(text)
+            rc, out = run(b, cmd)
+            check(rc == 0 and lock.read_text() == f"{b.pid}\n", f"registered pid reused by a harness, {name} lock")
+        reset()
+        register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
+        record = state / ".main-sessions" / str(a.pid)
+        before = record.read_bytes()
+        owner.chmod(0o444)
+        rc, _ = run(a, cmd)
+        owner.chmod(0o644)
+        _, ident = run(a, '"$B/fm-lock.sh" status --identity')
+        check(rc == 1 and record.read_bytes() == before and f"identity: registered loop {a.pid} " in ident,
+              "failed publication restores the registration")
+        reset()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        register(a.pid, a_birth, gone.pid, earlier(a_birth))
+        rc, out = run(a, cmd)
+        check(rc == 0 and lock.read_text() == f"{a.pid}\n" and run(b, cmd)[0] == 1,
+              "surviving loop reanchors off a departed front-end")
         a.stdin.close()
         assert os.read(a.stdout.fileno(), 1) == b""
         assert "Z" in subprocess.check_output(["ps", "-p", str(a.pid), "-o", "stat="], text=True)

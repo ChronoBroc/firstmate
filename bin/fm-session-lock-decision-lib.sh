@@ -198,47 +198,73 @@ fm_main_owner_read() {
   [ "$reg" = "$expected" ]
 }
 
+# True when observed birth $1 is positive evidence that a different process
+# now holds a pid registered with birth $2: both are of the same form and differ.
+_fm_main_birth_differs() {  # <observed> <registered>
+  [ -n "$1" ] && [ "$1" != "$2" ] || return 1
+  case "$1:$2" in
+    proc-starttime=*:proc-starttime=*|win-ticks=*:win-ticks=*) ;;
+    proc-starttime=*:*|*:proc-starttime=*|win-ticks=*:*|*:win-ticks=*) return 1 ;;
+  esac
+}
+
+# True when the process registered as pid $1 with birth $2 has positively
+# departed: nothing holds the pid, or its readable birth differs.
+fm_main_departed() {  # <pid> <registered-birth>
+  local birth
+  fm_session_lock_pid_verdict "$1"
+  [ "$FM_SESSION_LOCK_PID_VERDICT" != dead ] || return 0
+  birth=$(fm_main_birth "$1" 2>/dev/null) || return 1
+  _fm_main_birth_differs "$birth" "$2"
+}
+
 # A loop may survive a change of front-end or session id. Only the exact
-# process, including its birth, can confirm its publication.
+# process, including its birth, can confirm its publication. A failed birth
+# probe is replaced only by the birth fm-lock.sh observed for the same loop
+# during the current acquisition (FM_LOCK_LOOP and FM_LOCK_LOOP_BIRTH).
 fm_main_decide() {
-  local state=$1 line=$2 pids=$3 caller birth gen
+  local state=$1 line=$2 pids=$3 caller birth='' departed=0 front='' gen
   FM_SESSION_LOCK_DECISION=unknown
   FM_SESSION_LOCK_DECISION_REASON=owner-unverified
   fm_main_owner_read "$state" || return 0
   gen=$FM_MAIN_GENERATION
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=$FM_MAIN_LOOP
   fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
-  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ]; then
+  case "$FM_SESSION_LOCK_PID_VERDICT" in
+    dead) departed=1 ;;
+    readable)
+      if [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$FM_MAIN_LOOP" ] && [ -n "$FM_SESSION_LOCK_OBSERVED_START" ] &&
+        [ "${FM_SESSION_LOCK_OBSERVED_START#proc-starttime=}" = "$FM_SESSION_LOCK_OBSERVED_START" ]; then
+        birth=$FM_SESSION_LOCK_OBSERVED_START
+      elif ! birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null); then
+        FM_SESSION_LOCK_DECISION_REASON="anchor-unverified"
+        [ "${FM_LOCK_CONFIRMING:-}" = "$state" ] && [ "${FM_LOCK_LOOP:-}" = "$FM_MAIN_LOOP" ] &&
+          [ -n "${FM_LOCK_LOOP_BIRTH:-}" ] || return 0
+        birth=$FM_LOCK_LOOP_BIRTH
+      fi
+      if [ "$birth" != "$FM_MAIN_BIRTH" ]; then
+        _fm_main_birth_differs "$birth" "$FM_MAIN_BIRTH" || return 0
+        departed=1
+      fi
+      ;;
+    *) return 0 ;;
+  esac
+  if [ "$departed" = 1 ]; then
+    FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+    [ "$line" != "$FM_MAIN_LOOP" ] || FM_SESSION_LOCK_DECISION_REASON=owner-departed
     if [ "$line" = "$FM_MAIN_LINE" ] && [ "$line" != "$FM_MAIN_LOOP" ] &&
       fm_harness_pid_listed "$line" "$pids" && [ "$(fm_main_birth "$line")" = "$FM_MAIN_LINE_BIRTH" ]; then
-      FM_SESSION_LOCK_DECISION_REASON=departed-loop
+      FM_SESSION_LOCK_DECISION_REASON='departed-loop'
     fi
     FM_SESSION_LOCK_DECISION=none
     return 0
   fi
-  [ "$FM_SESSION_LOCK_PID_VERDICT" = readable ] || return 0
+  FM_SESSION_LOCK_DECISION_REASON=owner-unverified
   fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 0
   if [ "$pids" = "$FM_MAIN_LOOP" ]; then
     caller=$pids
   else
     caller=$(fm_session_loop_in "$pids") || return 0
-  fi
-  if [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$FM_MAIN_LOOP" ] && [ -n "$FM_SESSION_LOCK_OBSERVED_START" ] &&
-    [ "${FM_SESSION_LOCK_OBSERVED_START#proc-starttime=}" = "$FM_SESSION_LOCK_OBSERVED_START" ]; then
-    birth=$FM_SESSION_LOCK_OBSERVED_START
-  elif ! birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null); then
-    FM_SESSION_LOCK_DECISION_REASON="anchor-unverified"
-    [ "$caller" = "$FM_MAIN_LOOP" ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$caller" ] &&
-      [ "${FM_LOCK_CONFIRMING:-}" = "$state" ] || return 0
-    birth=$FM_MAIN_BIRTH
-  fi
-  if [ "$birth" != "$FM_MAIN_BIRTH" ]; then
-    case "$birth:$FM_MAIN_BIRTH" in
-      proc-starttime=*:proc-starttime=*|win-ticks=*:win-ticks=*) ;;
-      proc-starttime=*:*|*:proc-starttime=*|win-ticks=*:*|*:win-ticks=*) return 0 ;;
-    esac
-    FM_SESSION_LOCK_DECISION=none
-    return 0
   fi
   if [ "$caller" != "$FM_MAIN_LOOP" ]; then
     FM_SESSION_LOCK_DECISION=foreign
@@ -251,14 +277,16 @@ fm_main_decide() {
     fi
     return 0
   fi
-  if [ "$line" != "$caller" ]; then
-    [ "$(fm_main_birth "$line" 2>/dev/null)" = "$FM_MAIN_LINE_BIRTH" ] || return 0
+  if [ "$line" != "$caller" ] && [ "$(fm_main_birth "$line" 2>/dev/null)" != "$FM_MAIN_LINE_BIRTH" ]; then
+    [ "${FM_LOCK_CONFIRMING:-}" = "$state" ] && fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH" || return 0
+    front=departed
   fi
   case "$FM_SESSION_LOCK_ANCHOR_STATE" in
     alive|unknown) [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$caller" ] || return 0 ;;
     gone|unreadable) return 0 ;;
   esac
   fm_main_owner_read "$state" && [ "$gen" = "$FM_MAIN_GENERATION" ] && [ ! -e "$state/.lock-pending" ] || return 0
+  [ "$front" != departed ] || FM_SESSION_LOCK_DECISION_REASON='front-departed'
   FM_SESSION_LOCK_DECISION=own
 }
 
@@ -269,7 +297,8 @@ fm_session_loop_in() {
     fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && [ "$FM_HARNESS_IS_CLAUDE" = 1 ] || return 1
     printf '%s\n' "$CLAUDE_PID"
   else
-    _fm_harness_outermost_pid "$pids"
+    case "$pids" in ''|*$'\n'*) return 1 ;; esac
+    printf '%s\n' "$pids"
   fi
 }
 

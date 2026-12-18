@@ -487,18 +487,21 @@ test_anchor_pid_is_the_model_loop_process_only_for_a_trusted_id() {
   got=$(FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=710 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
     || fail "no anchor pid was resolved for a trusted id"
   [ "$got" = 710 ] || fail "a trusted id anchored '$got', expected the model-loop process 710"
-  got=$(lib_eval "$fakebin" 'fm_session_lock_anchor_pid') || fail "no anchor pid was resolved without an id"
-  [ "$got" = 720 ] || fail "without an id the anchor was '$got', expected the outermost pid 720"
-  got=$(FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=700 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
-    || fail "no anchor pid was resolved for an untrusted id"
-  [ "$got" = 720 ] || fail "an untrusted id anchored '$got', expected the outermost pid 720"
-  got=$(FM_TEST_DAEMON_PRESENT=1 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
-    || fail "no anchor pid was resolved for the healthy chain"
-  [ "$got" = 700 ] || fail "the healthy chain without an id anchored '$got', expected the outermost pid 700"
+  # A multi-process Claude run with no listed CLAUDE_PID names no distinct
+  # loop, and the outermost launcher is never chosen in its place.
+  if got=$(lib_eval "$fakebin" 'fm_session_lock_anchor_pid'); then
+    fail "without an id the ambiguous run anchored '$got' instead of refusing"
+  fi
+  if got=$(FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=700 lib_eval "$fakebin" 'fm_session_lock_anchor_pid'); then
+    fail "an unlisted CLAUDE_PID anchored '$got' instead of refusing"
+  fi
+  if got=$(FM_TEST_DAEMON_PRESENT=1 lib_eval "$fakebin" 'fm_session_lock_anchor_pid'); then
+    fail "the healthy chain without an id anchored '$got' instead of refusing"
+  fi
   got=$(FM_TEST_DAEMON_PRESENT=1 FM_TEST_SESSION_ID=S1 FM_TEST_CLAUDE_PID=710 lib_eval "$fakebin" 'fm_session_lock_anchor_pid') \
     || fail "no anchor pid was resolved for the healthy chain with a trusted id"
   [ "$got" = 710 ] || fail "the healthy chain with a trusted id anchored '$got', expected 710 rather than the front-end"
-  pass "session-lock: a trusted id anchors the lock on the model-loop process, anything else on the outermost pid"
+  pass "session-lock: a listed CLAUDE_PID anchors the lock on the model-loop process, and an ambiguous run anchors nothing"
 }
 
 # --- Cygwin / Git-for-Windows layer ------------------------------------------
