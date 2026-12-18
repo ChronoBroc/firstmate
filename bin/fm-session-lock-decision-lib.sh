@@ -283,6 +283,13 @@ fm_main_background_seen() {  # <state> <pids>
   return 1
 }
 
+# True when line $2 of home $1 names no holder: it is not a pid, or the home is
+# registered and the line is neither its published line nor a live holder.
+fm_main_line_damaged() {  # <state> <line>
+  fm_session_pid_valid "$2" || return 0
+  fm_main_owner_read "$1" && [ "$2" != "$FM_MAIN_LINE" ] && ! fm_session_lock_pid_blocks_reclaim "$2"
+}
+
 # True while pid $1 is still the published front-end incarnation.
 _fm_main_line_current() {  # <pid>
   fm_session_lock_pid_verdict "$1"
@@ -437,7 +444,7 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
     FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
     return 0
   fi
-  if ! fm_session_pid_valid "$lock_pid"; then
+  if fm_main_line_damaged "$state" "$lock_pid"; then
     loop=
     [ "$walked" != 1 ] || loop=$(fm_session_loop_in "$pids") || loop=
     _fm_session_lock_hold_for_anchor "$loop"
@@ -652,17 +659,23 @@ _fm_session_lock_inspect_registered() {  # <line-pid>
   local birth
   FM_LOCK_INSPECT_STATE=unknown
   FM_LOCK_INSPECT_LIVE_HARNESS=unknown
+  if fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; then
+    if [ "$FM_MAIN_LINE" = "$FM_MAIN_LOOP" ] || fm_main_departed "$FM_MAIN_LINE" "$FM_MAIN_LINE_BIRTH"; then
+      FM_LOCK_INSPECT_STATE=stale
+      FM_LOCK_INSPECT_LIVE_HARNESS=false
+    elif _fm_main_line_current "$FM_MAIN_LINE" && [ "$FM_SESSION_LOCK_PID_VERDICT" = readable ] &&
+      fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
+      FM_LOCK_INSPECT_STATE=held
+      FM_LOCK_INSPECT_LIVE_HARNESS=true
+      FM_LOCK_INSPECT_PID=$FM_MAIN_LINE
+    else
+      FM_LOCK_INSPECT_PID=$FM_MAIN_LINE
+      FM_LOCK_INSPECT_DETAIL='anchor-unverified'
+    fi
+    return 0
+  fi
   fm_session_lock_pid_verdict "$FM_MAIN_LOOP"
-  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ]; then
-    FM_LOCK_INSPECT_STATE=stale
-    FM_LOCK_INSPECT_LIVE_HARNESS=false
-    return 0
-  fi
-  if birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null) && _fm_main_birth_differs "$birth" "$FM_MAIN_BIRTH"; then
-    FM_LOCK_INSPECT_STATE=stale
-    FM_LOCK_INSPECT_LIVE_HARNESS=false
-    return 0
-  fi
+  birth=$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null) || birth=
   if [ "$birth" != "$FM_MAIN_BIRTH" ] || [ "$FM_SESSION_LOCK_PID_VERDICT" != readable ] ||
     ! fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
     FM_LOCK_INSPECT_PID=$FM_MAIN_LOOP
@@ -691,13 +704,16 @@ fm_session_lock_inspect() {  # <state>
     FM_LOCK_INSPECT_STATE=unreadable
     return 0
   fi
-  if [ -e "$state/.lock-format" ] && { [ ! -f "$lock" ] || ! fm_main_owner_read "$state"; }; then
+  if [ -e "$state/.lock-format" ] && ! fm_main_owner_read "$state"; then
     FM_LOCK_INSPECT_STATE=unreadable
     return 0
   fi
+  pid=
   if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
-    FM_LOCK_INSPECT_STATE=free
-    FM_LOCK_INSPECT_LIVE_HARNESS=false
+    if [ ! -e "$state/.lock-format" ]; then
+      FM_LOCK_INSPECT_STATE=free
+      FM_LOCK_INSPECT_LIVE_HARNESS=false
+    fi
   else
     if [ ! -f "$lock" ] || [ -L "$lock" ]; then
       FM_LOCK_INSPECT_STATE=unreadable
@@ -710,39 +726,38 @@ fm_session_lock_inspect() {  # <state>
     pid=${pid%%$'\n'*}
     # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
     FM_LOCK_INSPECT_PID=$pid
-    if fm_session_pid_valid "$pid"; then
-      if [ -e "$state/.lock-format" ] && [ "$pid" = "$FM_MAIN_LINE" ]; then
-        _fm_session_lock_inspect_registered "$pid"
-        return 0
-      fi
-      # One verdict for every identity form. A tagged Windows pid is resolved by
-      # this same call through the Windows table, so the match below is the single
-      # place "live verified harness" is decided.
-      fm_session_lock_pid_verdict "$pid"
-      case "$FM_SESSION_LOCK_PID_VERDICT" in
-        dead)
+  fi
+  if [ -e "$state/.lock-format" ] && { [ "$pid" = "$FM_MAIN_LINE" ] || fm_main_line_damaged "$state" "$pid"; }; then
+    _fm_session_lock_inspect_registered "$pid"
+    [ "$FM_LOCK_INSPECT_STATE" = stale ] || return 0
+  elif fm_session_pid_valid "$pid"; then
+    # One verdict for every identity form. A tagged Windows pid is resolved by
+    # this same call through the Windows table, so the match below is the single
+    # place "live verified harness" is decided.
+    fm_session_lock_pid_verdict "$pid"
+    case "$FM_SESSION_LOCK_PID_VERDICT" in
+      dead)
+        # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+        FM_LOCK_INSPECT_STATE=stale
+        # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
+        FM_LOCK_INSPECT_LIVE_HARNESS=false
+        ;;
+      readable)
+        if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
           # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-          FM_LOCK_INSPECT_STATE=stale
+          FM_LOCK_INSPECT_STATE=held
           # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-          FM_LOCK_INSPECT_LIVE_HARNESS=false
-          ;;
-        readable)
-          if fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS"; then
-            # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-            FM_LOCK_INSPECT_STATE=held
-            # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
-            FM_LOCK_INSPECT_LIVE_HARNESS=true
-          else
-            # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
-            FM_LOCK_INSPECT_LIVE_HARNESS=false
-          fi
-          ;;
-        unreadable)
+          FM_LOCK_INSPECT_LIVE_HARNESS=true
+        else
           # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
-          FM_LOCK_INSPECT_DETAIL='holder-unverified'
-          ;;
-      esac
-    fi
+          FM_LOCK_INSPECT_LIVE_HARNESS=false
+        fi
+        ;;
+      unreadable)
+        # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
+        FM_LOCK_INSPECT_DETAIL='holder-unverified'
+        ;;
+    esac
   fi
   [ "$FM_LOCK_INSPECT_STATE" != held ] || return 0
   fm_session_lock_anchor_state "$state"

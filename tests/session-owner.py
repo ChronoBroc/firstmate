@@ -313,7 +313,12 @@ def exercise():
         rc, out = run(b, cmd)
         check(stale.startswith("lock: stale") and rc == 0 and lock.read_text() == f"{b.pid}\n",
               "a reused departed front-end pid does not block reclaim")
-        for name, text in (("intact", f"{a.pid}\n"), ("missing", None), ("damaged", "garbage\n")):
+        other = subprocess.Popen(["true"])
+        other.wait()
+        status = '"$B/fm-lock.sh" status'
+        shapes = (("intact", f"{a.pid}\n"), ("missing", None), ("damaged", "garbage\n"), ("zero", "0\n"),
+                  ("double zero", "00\n"), ("dead loop", f"{gone.pid}\n"), ("dead", f"{other.pid}\n"))
+        for name, text in shapes:
             for front_birth, held in ((a_birth, True), (earlier(a_birth), False)):
                 reset()
                 register(gone.pid, earlier(a_birth), a.pid, front_birth)
@@ -322,13 +327,15 @@ def exercise():
                 else:
                     lock.write_text(text)
                 records = owner.read_bytes()
+                seen = run(b, status)[1]
                 rc, out = run(b, cmd)
                 if held:
                     check(rc == 1 and (lock.read_text() if lock.exists() else None) == text
-                          and owner.read_bytes() == records and f"pid {a.pid}" in out,
+                          and owner.read_bytes() == records and f"pid {a.pid}" in out
+                          and seen == f"lock: held by live harness pid {a.pid}\n",
                           f"a surviving recorded front-end still blocks reclaim, {name} lock")
                 else:
-                    check(rc == 0 and lock.read_text() == f"{b.pid}\n",
+                    check(rc == 0 and lock.read_text() == f"{b.pid}\n" and seen.startswith("lock: stale"),
                           f"a departed recorded front-end allows reclaim, {name} lock")
             reset()
             register(gone.pid, earlier(a_birth), gone.pid, earlier(a_birth))
@@ -337,9 +344,27 @@ def exercise():
                 lock.unlink()
             else:
                 lock.write_text(text)
+            seen = run(b, status)[1]
             rc, out = run(b, cmd)
-            check(rc == 1 and (lock.read_text() if lock.exists() else None) == text and f"pid {a.pid}" in out,
+            check(rc == 1 and (lock.read_text() if lock.exists() else None) == text and f"pid {a.pid}" in out
+                  and seen == f"lock: held by live harness pid {a.pid}\n",
                   f"a conflicting live sidecar anchor blocks reclaim, {name} lock")
+            if name == "intact":
+                continue
+            # The surviving original keeps the home and repairs the line.
+            reset()
+            register(a.pid, a_birth, front, birth(front))
+            side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+            if text is None:
+                lock.unlink()
+            else:
+                lock.write_text(text)
+            seen = run(b, status)[1]
+            rc_b, _ = run(b, cmd)
+            rc_a, _ = run(a, cmd)
+            check(seen == f"lock: held by live harness pid {a.pid}\n" and rc_b == 1 and rc_a == 0
+                  and lock.read_text() == f"{a.pid}\n",
+                  f"the surviving original holds and repairs a {name} lock")
         reset()
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         record = state / ".main-sessions" / str(a.pid)
@@ -362,7 +387,6 @@ def exercise():
         rc, out = run(b, cmd)
         check(rc == 0 and lock.read_text() == f"{b.pid}\n", "registered reuse beside a sidecar without a start")
 
-        status = '"$B/fm-lock.sh" status'
         reset()
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         reused = run(b, status)[1]
@@ -374,7 +398,7 @@ def exercise():
         reset()
         register(a.pid, a_birth, a.pid, a_birth)
         live = run(b, status)[1]
-        check(reused.startswith("lock: stale") and departed.startswith("lock: stale")
+        check(reused.startswith("lock: stale") and departed == f"lock: held by live harness pid {front}\n"
               and live == f"lock: held by live harness pid {a.pid}\n", "inspection checks the registered incarnation")
 
         for name, text in (("missing", None), ("damaged", "garbage\n")):

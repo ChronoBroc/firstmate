@@ -465,7 +465,14 @@ repair_registered_lock() {  # <refusal>
       refuse_live_owner "$FM_MAIN_LINE"
     fi
   else
-    [ "$me" = "$FM_MAIN_LOOP" ] && [ "$birth" = "$FM_MAIN_BIRTH" ] || owner_error "$1"
+    if [ "$me" != "$FM_MAIN_LOOP" ] || [ "$birth" != "$FM_MAIN_BIRTH" ]; then
+      fm_session_lock_anchor_state "$STATE"
+      FM_SESSION_LOCK_DECISION=unknown FM_SESSION_LOCK_DECISION_REASON=owner-unverified
+      if [ "$(fm_main_birth "$FM_MAIN_LOOP" 2>/dev/null)" = "$FM_MAIN_BIRTH" ]; then
+        FM_SESSION_LOCK_DECISION=foreign FM_SESSION_LOCK_DECISION_REASON=
+      fi
+      refuse_live_owner "$FM_MAIN_LOOP"
+    fi
     [ "$FM_MAIN_LINE" != "$me" ] || return 0
   fi
   fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT" || owner_error 'lease command still running'
@@ -561,7 +568,7 @@ else
     echo "error: session lock is unreadable; operate read-only until resolved" >&2
     exit 1
   }
-  if ! fm_session_pid_valid "$old" && [ -e "$STATE/.lock-format" ]; then
+  if [ -e "$STATE/.lock-format" ] && fm_main_line_damaged "$STATE" "$old"; then
     repair_registered_lock 'damaged lock with surviving owner'
   fi
   if [ -z "$registration" ] || ! take_grant; then

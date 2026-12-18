@@ -241,8 +241,8 @@ test_e2e_live_twin_of_a_session_never_takes_the_lock() {
     status_out=$(FM_HOME="$dir" "$ROOT/bin/fm-lock.sh" status)
     chmod 644 "$dir/state/.lock-session"
     printf '%s\n' "$orig" > "$dir/state/.lock"
-    [ "$status_out" = "lock: unknown (pid $dead_line1; the session sidecar beside the lock cannot be read, so whether its recorded holder is still running cannot be verified)" ] \
-      || fail "a dead line 1 beside an unreadable sidecar was reported as '$status_out'"
+    [ "$status_out" = "lock: held by live harness pid $orig" ] \
+      || fail "a dead line 1 beside an unreadable sidecar and the live registered original was reported as '$status_out'"
     expect_code 1 "$(twin_value "$dir" orig 2 lock.rc)" "an unreadable sidecar was read as no anchor: $(cat "$dir/state/orig-2/lock.out")"
     grep -qF "whether the lock holder is still running could not be verified (lock pid $orig): the session sidecar beside the lock cannot be read" "$dir/state/orig-2/lock.out" \
       || fail "the unreadable-sidecar refusal claims more than was verified: $(cat "$dir/state/orig-2/lock.out")"
