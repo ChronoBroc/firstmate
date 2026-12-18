@@ -774,7 +774,8 @@
 # unheld, unblocked Queued or In flight item for the id; a transition that fails
 # after publication removes the record it just wrote rather than leaving a
 # worker the backlog does not own. A relaunch re-reads the row instead of
-# re-running the transition, so an eligible In-flight item is left untouched.
+# re-running the transition, so an eligible In-flight item is left untouched;
+# only a relaunch also accepts an unblocked In flight item held for the captain.
 # The transition is
 # skipped entirely for --secondmate spawns (persistent agents are not work
 # items), on a config/backlog-backend=manual home, and in a markdown home that
@@ -7781,13 +7782,6 @@ spawn_commit_backlog_transition() {
   fm_backlog_atomic_transition dispatch "$STATE/$ID.meta" "$DATA" "$ID" "$STATE" "$RELAUNCH"
 }
 
-# The deferred-signal exit path's preservation report. A claim about preserved
-# state is only trustworthy if that state is read back after the commit: the
-# commit's own exit status has been observed to agree with a row that did not
-# actually move (fm-yi4j evidence, 2026-09-05). This re-reads the paired record
-# and the backlog row under the same per-task lock as the commit, repairs a row
-# the commit believed it moved, and sets SPAWN_PRESERVED_CLAIM to exactly what
-# was verified or attempted - never intent phrased as outcome.
 spawn_backlog_row_in_flight() {
   case "$FM_BACKLOG_ROW_STATE" in
     in_flight\ *) fm_backlog_row_dispatchable "$FM_BACKLOG_ROW_STATE" "$RELAUNCH" "$FM_BACKLOG_ROW_HOLD_KIND" ;;
@@ -7795,6 +7789,13 @@ spawn_backlog_row_in_flight() {
   esac
 }
 
+# The deferred-signal exit path's preservation report. A claim about preserved
+# state is only trustworthy if that state is read back after the commit: the
+# commit's own exit status has been observed to agree with a row that did not
+# actually move (fm-yi4j evidence, 2026-09-05). This re-reads the paired record
+# and the backlog row under the same per-task lock as the commit, repairs a row
+# the commit believed it moved, and sets SPAWN_PRESERVED_CLAIM to exactly what
+# was verified or attempted - never intent phrased as outcome.
 spawn_report_preserved_state() {
   local repair_error=
   if ! fm_backlog_record_present "$STATE/$ID.meta" "task record" "$STATE"; then
