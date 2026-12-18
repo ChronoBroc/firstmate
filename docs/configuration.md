@@ -152,6 +152,7 @@ Run `bin/fm-lock.sh status --identity` in the affected home to inspect the regis
 Upgrade a home and its hook writer together.
 Run `bin/fm-session-start.sh` in the original session to register an unambiguous legacy owner.
 The same command repairs a missing PID file when the surviving registration proves the caller is the owner.
+A registration whose loop has a different birth is departed whatever the PID file or sidecar now names, and once its recorded front-end incarnation has departed too, another process holding either PID does not block a new session.
 A refused session stays read-only.
 Restore process visibility and state directory permissions before retrying an unreadable lock.
 On Windows the tagged loop requires PowerShell access to its process creation time.

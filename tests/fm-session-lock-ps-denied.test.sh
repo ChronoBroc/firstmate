@@ -647,13 +647,19 @@ test_e2e_acquisition_with_blocked_ps() {
   ln -s /bin/bash "$named"
   env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID FM_STATE_OVERRIDE="$dir/state" \
     "$named" -c '
-    lock=$1/bin/fm-lock.sh denied=$2 out=$3
+    lock=$1/bin/fm-lock.sh denied=$2 out=$3 owner=$FM_STATE_OVERRIDE/.main-sessions/$$
     export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=S1
     {
       PATH=$denied bash "$lock"; echo "denied-acquire=$?"
+      printf "owner=%s\n" "$(cat "$owner")"
       PATH=$denied bash "$lock"; echo "denied-confirm=$?"
+      printf "owner=%s\n" "$(cat "$owner")"
       bash "$lock"; echo "ps-confirm=$?"
+      printf "owner=%s\n" "$(cat "$owner")"
       PATH=$denied bash "$lock"; echo "denied-again=$?"
+      printf "owner=%s\n" "$(cat "$owner")"
+      printf "denied-birth=%s\n" "$(PATH=$denied bash -c ". \"\$1/bin/fm-session-lock-lib.sh\"; fm_main_birth $$" _ "$1")"
+      printf "ps-birth=%s\n" "$(LC_ALL=C TZ=UTC0 ps -p $$ -o lstart=)"
       echo "pid=$$"
     } > "$out" 2>&1
   ' _ "$ROOT" "$denied" "$dir/out"
@@ -666,7 +672,18 @@ test_e2e_acquisition_with_blocked_ps() {
   done
   [ "$(cat "$dir/state/.lock")" = "$pid" ] \
     || fail "e2e blocked-ps acquisition: the lock does not name the engine $pid"
-  pass "e2e blocked ps: a real engine acquires and confirms across ps availability"
+  local owners ps_birth
+  owners=$(sed -n 's/^owner=//p' "$dir/out" | sort -u)
+  [ -n "$owners" ] && [ "$(printf '%s\n' "$owners" | wc -l | tr -d ' ')" = 1 ] \
+    || fail "e2e blocked-ps acquisition: the owner record changed across ps availability: $owners"
+  ps_birth=$(sed -n 's/^ps-birth=//p' "$dir/out" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  if [ -n "$ps_birth" ]; then
+    case "$(sed -n 's/^denied-birth=//p' "$dir/out")" in
+      "$ps_birth"|proc-starttime=*) ;;
+      *) fail "e2e blocked-ps acquisition: the ps-free birth differs from ps lstart '$ps_birth': $result" ;;
+    esac
+  fi
+  pass "e2e blocked ps: a real engine acquires and keeps one registration across ps availability"
 }
 
 test_procinfo_helper_reports_real_facts() {

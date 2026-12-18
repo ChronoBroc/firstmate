@@ -290,14 +290,33 @@ def exercise():
             sleeper.kill()
             sleeper.wait()
         for name, text in (("live", f"{a.pid}\n"), ("missing", None), ("damaged", "garbage\n")):
-            reset()
-            register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
-            if text is None:
-                lock.unlink()
-            else:
-                lock.write_text(text)
-            rc, out = run(b, cmd)
-            check(rc == 0 and lock.read_text() == f"{b.pid}\n", f"registered pid reused by a harness, {name} lock")
+            for sidecar in ("", f"S1\nanchor={a.pid}\n"):
+                reset()
+                register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
+                if sidecar:
+                    side.write_text(sidecar)
+                if text is None:
+                    lock.unlink()
+                else:
+                    lock.write_text(text)
+                rc, out = run(b, cmd)
+                beside = " beside a startless sidecar" if sidecar else ""
+                check(rc == 0 and lock.read_text() == f"{b.pid}\n",
+                      f"registered pid reused by a harness, {name} lock{beside}")
+        # The registered loop and its front-end both exit, and an unrelated
+        # live harness now has the front-end pid.
+        reset()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        register(gone.pid, earlier(a_birth), a.pid, earlier(a_birth))
+        stale = run(b, '"$B/fm-lock.sh" status')[1]
+        rc, out = run(b, cmd)
+        check(stale.startswith("lock: stale") and rc == 0 and lock.read_text() == f"{b.pid}\n",
+              "a reused departed front-end pid does not block reclaim")
+        reset()
+        register(gone.pid, earlier(a_birth), a.pid, a_birth)
+        rc, out = run(b, cmd)
+        check(rc == 1 and lock.read_text() == f"{a.pid}\n", "a surviving recorded front-end still blocks reclaim")
         reset()
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         record = state / ".main-sessions" / str(a.pid)

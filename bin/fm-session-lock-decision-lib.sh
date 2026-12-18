@@ -63,8 +63,9 @@ _fm_session_lock_anchor_start_in() {  # <sidecar-text>
 #               anchor is not known.
 #   gone        positive evidence the recorded process ended: no such pid, a
 #               readable start time of the same kind that differs from the
-#               recorded one, or a tagged Windows pid whose readable executable
-#               is not a verified harness.
+#               recorded one, a tagged Windows pid whose readable executable
+#               is not a verified harness, or the home's registered loop whose
+#               registered incarnation has departed.
 #   alive       the pid's readable start time equals the recorded one.
 #   unknown     the pid still exists but its identity cannot be confirmed: no
 #               start time is recorded, the current one cannot be read, or the
@@ -94,7 +95,8 @@ fm_session_lock_anchor_state() {  # <state>
   anchor=$(_fm_session_lock_anchor_in "$text") || return 0
   FM_SESSION_LOCK_ANCHOR_PID=$anchor
   fm_session_lock_pid_verdict "$anchor"
-  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ]; then
+  if [ "$FM_SESSION_LOCK_PID_VERDICT" = dead ] ||
+    { fm_main_owner_read "$1" && [ "$anchor" = "$FM_MAIN_LOOP" ] && fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; }; then
     FM_SESSION_LOCK_ANCHOR_STATE=gone
     return 0
   fi
@@ -320,9 +322,10 @@ fm_main_decide() {
   esac
   if [ "$departed" = 1 ]; then
     FM_SESSION_LOCK_DECISION_REASON=owner-unverified
-    [ "$line" != "$FM_MAIN_LOOP" ] || FM_SESSION_LOCK_DECISION_REASON=owner-departed
-    if [ "$line" = "$FM_MAIN_LINE" ] && [ "$line" != "$FM_MAIN_LOOP" ] &&
-      fm_harness_pid_listed "$line" "$pids" && [ "$(fm_main_birth "$line")" = "$FM_MAIN_LINE_BIRTH" ]; then
+    if [ "$line" = "$FM_MAIN_LOOP" ] || { [ "$line" = "$FM_MAIN_LINE" ] && fm_main_departed "$line" "$FM_MAIN_LINE_BIRTH"; }; then
+      FM_SESSION_LOCK_DECISION_REASON=owner-departed
+    elif [ "$line" = "$FM_MAIN_LINE" ] && fm_harness_pid_listed "$line" "$pids" &&
+      [ "$(fm_main_birth "$line")" = "$FM_MAIN_LINE_BIRTH" ]; then
       FM_SESSION_LOCK_DECISION_REASON='departed-loop'
     fi
     FM_SESSION_LOCK_DECISION=none
@@ -475,9 +478,7 @@ fm_session_lock_decide() {  # <state> [<ancestry-snapshot>]
   fi
   case "$FM_SESSION_LOCK_ANCHOR_STATE" in
     alive|unknown)
-      if ! fm_harness_pid_listed "$FM_SESSION_LOCK_ANCHOR_PID" "$pids" &&
-        ! { fm_main_owner_read "$state" && [ "$FM_SESSION_LOCK_ANCHOR_PID" = "$FM_MAIN_LOOP" ] &&
-          fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; }; then
+      if ! fm_harness_pid_listed "$FM_SESSION_LOCK_ANCHOR_PID" "$pids"; then
         FM_SESSION_LOCK_FOREIGN_OWNER_PID=$FM_SESSION_LOCK_ANCHOR_PID
         if ! fm_harness_ancestry_complete "$pids"; then
           FM_SESSION_LOCK_DECISION=unknown
