@@ -407,6 +407,56 @@ def exercise():
                 check(rc == 1 and lock.read_text() == before and seen == "lock: unreadable\n",
                       f"a malformed live {which} birth {bad!r} does not prove departure"
                       f" ({'damaged' if damaged else 'intact'} lock): {seen!r}")
+        # Line 1 names another live harness that exits right after the first
+        # probe, so the line turns damaged between acquisition's checks. The
+        # live registered owner still holds the home against another loop.
+        reset()
+        register(a.pid, a_birth, a.pid, a_birth)
+        named = int(subprocess.check_output(
+            ["bash", "-c", '"$1" -c "sleep 60; :" >/dev/null 2>&1 & echo $!', "_", str(home / "claude")],
+            text=True).strip())
+        try:
+            lock.write_text(f"{named}\n")
+            records = (lock.read_bytes(), owner.read_bytes())
+            kshim = home / "kshim"
+            kshim.mkdir(exist_ok=True)
+            (kshim / "ps").write_text(
+                '#!/bin/bash\nout=$("$REAL_PS" "$@"); rc=$?\n'
+                'if [[ " $* " == *" args= "* && " $* " == *" -p $KILL_PID "* ]] && mkdir "$FM_HOME/killed" 2>/dev/null; then\n'
+                '  kill "$KILL_PID"; while kill -0 "$KILL_PID" 2>/dev/null; do sleep 0.05; done\nfi\n'
+                'printf "%s\\n" "$out"; exit $rc\n')
+            (kshim / "ps").chmod(0o755)
+            rc, out = run(b, f'REAL_PS=$(command -v ps) PATH="$FM_HOME/kshim:$PATH" KILL_PID={named} ' + cmd)
+            check((home / "killed").exists() and rc == 1 and (lock.read_bytes(), owner.read_bytes()) == records,
+                  f"a line that turns damaged mid-acquisition does not bypass the live registered owner: {out!r}")
+        finally:
+            try:
+                os.kill(named, 9)
+            except ProcessLookupError:
+                pass
+        # The identity report trusts inspection's unreadable verdict instead
+        # of reopening a lock that is not a regular file, and names an
+        # interrupted publication even when its marker is a dangling link.
+        for kind in ("fifo", "directory", "dangling", "pending"):
+            reset()
+            side.write_text(f"S1\nanchor={a.pid}\nanchor-start={a_start}\n")
+            if kind == "fifo":
+                os.mkfifo(lock)
+            elif kind == "directory":
+                lock.mkdir()
+            elif kind == "dangling":
+                lock.symlink_to(state / "missing")
+            else:
+                (state / ".lock-pending").symlink_to(state / "missing")
+            try:
+                seen = subprocess.run([str(bin_dir / "fm-lock.sh"), "status", "--identity"], env=env,
+                                      capture_output=True, text=True, timeout=30).stdout
+            except subprocess.TimeoutExpired:
+                seen = "timed out"
+            expected = ("identity: publication interrupted or in progress\n" if kind == "pending"
+                        else "identity: session lock unreadable, resolve it before recovery\n") + "lock: unreadable\n"
+            check(seen == expected, f"identity status reports a {kind} lock record as unreadable: {seen!r}")
+        reset()
         # A damaged line naming another process born with the front-end's
         # recorded birth is not the front-end.
         sleeper = subprocess.Popen(["sleep", "120"])

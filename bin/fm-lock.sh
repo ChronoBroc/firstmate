@@ -71,9 +71,11 @@ fi
 if [ "${1:-}" = "status" ]; then
   fm_session_lock_inspect "$STATE"
   if [ "${2:-}" = --identity ]; then
-    if [ -e "$STATE/.lock-pending" ]; then echo 'identity: publication interrupted or in progress'
+    if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
+      echo 'identity: publication interrupted or in progress'
     elif fm_main_owner_read "$STATE"; then echo "identity: registered loop $FM_MAIN_LOOP ($FM_MAIN_BIRTH)"
     elif fm_main_migrated "$STATE"; then echo 'identity: registered owner unavailable'
+    elif [ "$FM_LOCK_INSPECT_STATE" = unreadable ]; then echo 'identity: session lock unreadable, resolve it before recovery'
     elif [ -e "$LOCK" ]; then
       fm_session_lock_anchor_state "$STATE"
       if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ] && [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$(<"$LOCK")" ]; then
@@ -125,6 +127,7 @@ AUTOARM_LOCK="$STATE/.claude-autoarm.lock"
 AUTOARM_LOCK_HELD=0
 # The live line-1 pid a same-session confirmation is moving off, or empty.
 REANCHOR=
+REPAIRED=0
 publishing=0
 registration=
 birth=
@@ -461,6 +464,7 @@ take_grant() {
 # outside it until that incarnation departs too. Moving line 1 off a published
 # front-end takes the guarded re-anchor path.
 repair_registered_lock() {  # <refusal>
+  REPAIRED=1
   fm_main_owner_read "$STATE" || owner_error "$1"
   if fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; then
     [ "$FM_MAIN_LINE" != "$FM_MAIN_LOOP" ] && ! fm_main_departed "$FM_MAIN_LINE" "$FM_MAIN_LINE_BIRTH" || return 0
@@ -498,8 +502,11 @@ decide_prior_owner() {
         echo "lock acquired: harness pid $old"
         exit 0
       fi
-      if [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && ! fm_main_line_damaged "$STATE" "$old" &&
-        fm_session_lock_pid_blocks_reclaim "$old"; then
+      if fm_main_line_damaged "$STATE" "$old"; then
+        if [ "$REPAIRED" = 0 ] && fm_main_migrated "$STATE"; then
+          repair_registered_lock 'damaged lock with surviving owner'
+        fi
+      elif [ "$FM_SESSION_LOCK_DECISION_REASON" != owner-departed ] && fm_session_lock_pid_blocks_reclaim "$old"; then
         refuse_live_owner "$old"
       fi ;;
   esac
