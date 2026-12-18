@@ -408,8 +408,23 @@ fm_worker_fable_account() {
 # before a relaunch stops the live agent.
 fm_worker_account_select() {
   local harness=$1 config=$2 model=$3 executable=$4 raw=${5:-} mate=${6:-} account=${7:-}
-  local selection declared root providers word provider='' selected_config setting listed count
+  local selection declared root providers word provider='' selected_config setting listed count next=
   fm_worker_account_request_valid "$account" || return 1
+  if [ "$harness" = claude ] && [ -z "$model" ]; then
+    for word in $raw; do
+      if [ -n "$next" ]; then
+        model=$word
+        break
+      fi
+      case "$word" in
+      --model) next=1 ;;
+      --model=*)
+        model=${word#--model=}
+        break
+        ;;
+      esac
+    done
+  fi
   if [ -n "$account" ] && [ "$harness" != claude ]; then
     echo "error: --account names one of config/claude-accounts and applies to Claude workers only, not $harness" >&2
     return 1
