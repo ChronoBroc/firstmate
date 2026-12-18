@@ -329,6 +329,9 @@ case "${1:-}" in
       grep -Fqx -- "$name" "$windows" 2>/dev/null || printf '%s\n' "$name" >> "$windows"
     fi
     [ "${1:-}" = kill-window ] && : > "${FM_TMUX_CALL_LOG}.killed"
+    if [ "${1:-}" = kill-window ] && [ -n "${FM_TEST_KILL_PID_FILE:-}" ]; then
+      kill -KILL "$(cat "$FM_TEST_KILL_PID_FILE")" 2>/dev/null || true
+    fi
     [ "${FM_TEST_FAIL_NEW_WINDOW:-0}" = 1 ] && [ "${1:-}" = new-window ] && exit 1
     [ "${1:-}" = new-window ] && rm -f "${FM_TMUX_CALL_LOG}.killed"
     exit 0
@@ -416,6 +419,31 @@ test_sweep_beneath_a_displaced_main_touches_nothing() {
   [ ! -e "$w/home/state/.secondmate-relaunch-sm1" ] \
     || fail "a refused sweep wrote the relaunch ledger: $(cat "$w/home/state/.secondmate-relaunch-sm1")"
   pass "sweep: a displaced main's bootstrap leaves a dead secondmate's endpoint, ledger and launch untouched"
+}
+
+test_sweep_spawn_after_owner_death_stays_refused() {
+  local w fb tmuxfb log boot i
+  w=$(new_world sweep-owner-dies)
+  add_sm_home "$w" sm1 firstmate:fm-sm1
+  fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
+  log="$w/calls.log"; : > "$log"
+  mkdir -p "$w/owner"
+  ln -sf "$(command -v bash)" "$w/owner/claude"
+  # shellcheck disable=SC2016  # Expanded by the owner harness.
+  (PATH="$tmuxfb:$fb:$BASE_PATH" TMUX='' FM_BACKEND=tmux FM_HOME="$w/home" FM_TEST_PANE_CMD=zsh \
+    FM_TMUX_CALL_LOG="$log" FM_TEST_KILL_PID_FILE="$w/harness.pid" \
+    "$w/owner/claude" -c 'echo $$ > "$3"; "$1" >/dev/null 2>&1 || exit 1; "$2" > "$4" 2>&1 & echo $! > "$5"; wait' \
+    _ "$ROOT/bin/fm-lock.sh" "$ROOT/bin/fm-bootstrap.sh" "$w/harness.pid" "$w/boot.out" "$w/boot.pid" 2>/dev/null) &
+  i=0
+  while [ ! -s "$w/boot.pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  boot=$(cat "$w/boot.pid" 2>/dev/null) || fail "the owner harness did not start bootstrap"
+  i=0
+  while kill -0 "$boot" 2>/dev/null && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+  ! kill -0 "$boot" 2>/dev/null || fail "bootstrap did not finish after its owner died"
+  assert_contains "$(cat "$log")" "kill-window" "setup: the owner's admitted sweep must reach the endpoint kill"
+  assert_not_contains "$(cat "$log")" "new-window" \
+    "a sweep whose owner died during endpoint closure launched a replacement as a standalone shell: $(cat "$w/boot.out")"
+  pass "sweep: once its owner dies mid-relaunch, the sweep's fresh spawn is refused rather than taken for a standalone shell"
 }
 
 test_sweep_respawns_confirmed_dead_secondmate() {
@@ -1028,6 +1056,7 @@ test_herdr_agent_state_preserves_husk_classifier
 test_agent_state_dispatcher_and_compatibility
 test_sweep_respawns_confirmed_dead_secondmate
 test_sweep_beneath_a_displaced_main_touches_nothing
+test_sweep_spawn_after_owner_death_stays_refused
 test_sweep_respawns_on_the_recorded_backend
 test_sweep_recovers_the_durable_secondmate_account
 test_sweep_serializes_distinct_secondmate_relaunches

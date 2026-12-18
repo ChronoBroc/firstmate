@@ -316,7 +316,8 @@ fm_secondmate_liveness_relaunch() {  # <meta> <id> [timeout-secs]
 }
 
 fm_sm_live_relaunch_once() {  # <meta> <id> [timeout-secs]
-  local meta=$1 id=$2 timeout=${3:-} relaunch_lock wait_seconds rc=0 admission
+  local meta=$1 id=$2 timeout=${3:-} relaunch_lock wait_seconds rc=0
+  local FM_WRITE_CALLER=${FM_WRITE_CALLER-}
   FM_SM_LIVE_OUT='' FM_SM_LIVE_RC=0
   if ! fm_secondmate_liveness_recent_attempts "$id" 0 >/dev/null; then
     FM_SM_LIVE_STATUS=skipped
@@ -342,10 +343,10 @@ fm_sm_live_relaunch_once() {  # <meta> <id> [timeout-secs]
     # shellcheck source=bin/fm-lease-lib.sh
     . "$FM_SM_LIVE_LIB_DIR/fm-lease-lib.sh"
   fi
-  if ! admission=$(fm_main_write_allowed spawn 2>&1); then
+  if ! fm_main_write_allowed spawn; then
     fm_lock_release "$relaunch_lock" || true
     FM_SM_LIVE_STATUS=skipped
-    FM_SM_LIVE_REASON="${admission#error: }; endpoint left $FM_SM_LIVE_STATE"
+    FM_SM_LIVE_REASON="spawn refused: this session does not own $STATE's lock, so it is read-only; rerun bin/fm-session-start.sh to reacquire. Endpoint left $FM_SM_LIVE_STATE"
     FM_SM_LIVE_RC=7
     return 1
   fi
