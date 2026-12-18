@@ -540,14 +540,19 @@ test_relaunch_refuses_an_agent_still_working_in_the_worktree() {
 
 test_relaunch_waits_for_a_stopping_agent_to_finish_exiting() {
   local dir agent out rc agent_pid waiter_pid waiter_rc
-  dir=$(new_case settling rl91-${RL_RUN})
+  dir=$(new_case "settling-$1" rl91-${RL_RUN})
   add_ship_task "$dir" rl91-${RL_RUN} claude
   agent=$(agent_standin_named "$dir" claude) || {
     pass "fm-control relaunch after a stopping agent: skipped - no stand-in survives a rename on this host"
     return 0
   }
   start_dir_process "$dir/wt" "$agent" 600; agent_pid=$STARTED_PID
-  printf '%s' "$agent_pid" > "$dir/fake/pane-pid"
+  if [ "$1" = denied ]; then
+    printf '%s' "$$" > "$dir/fake/pane-pid"
+    : > "$dir/fake/deny-ps"
+  else
+    printf '%s' "$agent_pid" > "$dir/fake/pane-pid"
+  fi
   printf '%s' "$agent_pid" > "$dir/fake/watch-pid"
   wait_probe_rc "$dir/wt" 0 || fail "the stand-in agent never appeared in the worktree"
   # The stand-in outlives the stop by a few seconds, as a real harness can
@@ -577,7 +582,7 @@ test_relaunch_waits_for_a_stopping_agent_to_finish_exiting() {
   assert_grep "Firstmate operational input waiting: read" "$dir/fake/literal" "the replacement should have been launched"
   [ "$(cat "$dir/fake/watch-pid-at-launch" 2>/dev/null)" = exited ] \
     || fail "the replacement must arrive only after the stopped agent exited, got: $(cat "$dir/fake/watch-pid-at-launch" 2>/dev/null || echo none)"
-  pass "fm-control relaunch: the agent it stopped is waited for until it exits, then replaced"
+  pass "fm-control relaunch: the agent it stopped is waited for until it exits, then replaced (ps $1)"
 }
 
 test_relaunch_waits_only_for_the_agent_it_stopped() {
@@ -781,7 +786,8 @@ test_secondmate_relaunch_checks_the_home_it_launches_in
 test_relaunch_refuses_a_brief_backup_it_cannot_take
 test_relaunch_refuses_a_raw_launch_worker_still_in_the_worktree
 test_relaunch_refuses_an_agent_still_working_in_the_worktree
-test_relaunch_waits_for_a_stopping_agent_to_finish_exiting
+test_relaunch_waits_for_a_stopping_agent_to_finish_exiting denied
+test_relaunch_waits_for_a_stopping_agent_to_finish_exiting available
 test_relaunch_waits_only_for_the_agent_it_stopped
 test_relaunch_stopping_rollback_reports_a_survivor_in_the_worktree
 test_relaunch_rollback_never_restores_an_earlier_relaunch_backup

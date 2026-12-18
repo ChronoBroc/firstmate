@@ -527,6 +527,8 @@ start_dir_process() {
 # status read (`ps -o stat= -p <pid>`) of the pid in fake/stop-pid - the
 # relaunch's wait for the agent it stopped.
 observe_stop_polls() {  # <case-dir>
+  FM_REAL_PS=$(command -v ps) || fail "ps unavailable for launch observation"
+  export FM_REAL_PS
   cat > "$1/fakebin/ps" <<'SH'
 #!/usr/bin/env bash
 D=$FM_FAKE_DIR
@@ -538,7 +540,10 @@ if [ -z "${FM_FAKE_PS_UNOBSERVED:-}" ] && [ -e "$D/exit-ack" ] && [ -f "$D/stop-
     prev=$a
   done
 fi
-exec /bin/ps "$@"
+if [ -z "${FM_FAKE_PS_UNOBSERVED:-}" ] && [ -e "$D/deny-ps" ] && [ "${4:-}" = "$(cat "$D/stop-pid")" ]; then
+  exit 126
+fi
+exec "$FM_REAL_PS" "$@"
 SH
   chmod +x "$1/fakebin/ps"
 }

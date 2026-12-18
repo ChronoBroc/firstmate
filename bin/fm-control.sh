@@ -525,7 +525,7 @@ wait_agent_state() {  # <timeout> <wanted>...
 # pane. Nothing where none of those can be read or the worktree probe finds
 # no agent.
 endpoint_agent_pids() {
-  local root='' exact=' ' out pid p polytoken_bin polytoken_state
+  local root='' exact=' ' out pid p parent polytoken_bin polytoken_state
   if fm_backend_source "$BACKEND" >/dev/null 2>&1; then
     case "$BACKEND" in
       tmux) root=$(fm_backend_tmux_pane_pid "$T") || root= ;;
@@ -551,7 +551,14 @@ endpoint_agent_pids() {
         printf '%s\n' "$pid"
         break
       fi
-      p=$(LC_ALL=C ps -o ppid= -p "$p" 2>/dev/null | tr -d '[:space:]')
+      parent=$(LC_ALL=C ps -o ppid= -p "$p" 2>/dev/null) || parent=
+      parent=${parent//[[:space:]]/}
+      if [ -z "$parent" ]; then
+        parent=$(fm_os_proc_triple "$p") || break
+        parent=${parent%%$'\t'*}
+      fi
+      case "$parent" in ''|*[!0-9]*) break ;; esac
+      p=$parent
     done
   done
 }
@@ -560,7 +567,7 @@ endpoint_agent_pids() {
 # zombie counts as exited), bounded by <timeout> seconds of elapsed time
 # rounded up; nonzero on timeout.
 wait_pids_gone() {  # <timeout> <pid>...
-  local timeout=$1 started limit pid live
+  local timeout=$1 started limit pid live proc_state
   shift
   [ "$#" -gt 0 ] || return 0
   started=$(date +%s)
@@ -568,8 +575,10 @@ wait_pids_gone() {  # <timeout> <pid>...
   while :; do
     live=0
     for pid in "$@"; do
-      case "$(LC_ALL=C ps -o stat= -p "$pid" 2>/dev/null)" in
-        ''|*Z*) ;;
+      proc_state=$(LC_ALL=C ps -o stat= -p "$pid" 2>/dev/null) || proc_state=
+      case "$proc_state" in
+        '') if kill -0 "$pid" 2>/dev/null; then live=1; fi ;;
+        *Z*) ;;
         *) live=1 ;;
       esac
     done
