@@ -771,6 +771,52 @@ test_account_list_secondmate_needs_its_own_pin() {
   pass "a list never chooses a secondmate's account: it needs its own pin and refuses --account"
 }
 
+test_fable_route() {
+  local id=acct-fable out rc model=claude-fable-5-2 route edit reason
+  new_case fable claude
+  local CREW_HOME="$CASE/crew"
+  export CREW_HOME
+  mkdir -p "$CREW_HOME"
+  signed_in_claude_root "$CASE/work"
+  signed_in_claude_root "$CASE/other"
+  printf '%s\n' "$CASE/work" > "$HOME_DIR/config/claude-account"
+  printf 'claude alternate %s\n' "$CASE/other" > "$CREW_HOME/accounts"
+  cat > "$FAKEBIN/crew" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 'account route claude --model claude-fable-5-2 --json' ] || exit 2
+cat "$CREW_HOME/route"
+SH
+  chmod +x "$FAKEBIN/crew"
+  route='{"schema":"crew-route.v1","routes":[{"provider":"claude","harness":"claude","lane":"fable","model":"claude-fable-5-2","account":"alternate","confirmed":true,"crossing":false,"on_credits":false,"first_free_at":null}]}'
+  while IFS='|' read -r edit reason; do
+    jq "$edit" <<< "$route" > "$CREW_HOME/route"
+    out=$(spawn_ship "$id" --model "$model"); rc=$?
+    expect_code 1 "$rc" "unsafe Fable route $edit must refuse: $out"
+    assert_refused_before_launch "$id" "$out" "$reason"
+  done <<'CASES'
+.routes[0].crossing=true|crossing
+.routes[0].on_credits=true|purchased credits
+.routes[0].account=null|no account
+.routes[0].account="missing"|missing
+.routes[0].lane=null|malformed
+.routes[0].confirmed=false|unconfirmed
+.routes+=.routes|malformed
+CASES
+  echo "$route" > "$CREW_HOME/route"
+  out=$(spawn_ship "$id" --model "$model"); rc=$?
+  expect_code 0 "$rc" "Fable route should launch: $out"
+  assert_grep "account=$CASE/other" "$HOME_DIR/state/$id.meta" "meta records routed login"
+  run_pane
+  assert_grep "CLAUDE_CONFIG_DIR=$CASE/other" "$CASE/claude-worker" "worker receives routed login"
+  [ "$(cat "$HOME_DIR/config/claude-account")" = "$CASE/work" ] || fail "pin changed"
+  jq '.routes[0].confirmed=false' <<< "$route" > "$CREW_HOME/route"
+  out=$(spawn_ship "$id-raw" --harness "claude --print --model $model" --model "$model"); rc=$?
+  expect_code 0 "$rc" "a raw Fable command keeps the pin without asking the route: $out"
+  assert_contains "$out" "account=$CASE/work" "a raw Fable command reports the pin"
+  pass "Fable uses the model route and refuses unsafe answers without falling back"
+}
+
+test_fable_route
 test_secondmate_account_override
 test_secondmate_account_refusals
 test_remote_secondmate_account_override_refuses_locally

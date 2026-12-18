@@ -13,8 +13,8 @@
 #   codex           CODEX_HOME            config/codex-account
 #   pi, pi-signed   PI_CODING_AGENT_DIR   config/pi-account
 #
-# The pin is opt-in: an absent file is no pin, and the launch keeps today's
-# ambient behavior byte for byte. A present file must resolve, or the launch
+# Except for routed Fable workers, an absent pin keeps ambient behavior.
+# A present file must resolve, or the launch
 # refuses; nothing falls back to an ambient or vendor-default login once a
 # home has declared one. `ordinary` selects the vendor default: for Claude
 # that is CLAUDE_CONFIG_DIR unset, because Claude reads $CLAUDE_CONFIG_DIR/
@@ -356,9 +356,50 @@ fm_worker_account_request_valid() {
   esac
 }
 
+# Print the Claude config root for one live Fable route, or ordinary for main.
+fm_worker_fable_account() {
+  local model=$1 response label directory registry="${CREW_HOME:-$HOME/.crew}/accounts"
+  response=$(fm_run_timed 60 crew account route claude --model "$model" --json </dev/null) || {
+    echo "error: cannot read crew account route for $model" >&2
+    return 1
+  }
+  label=$(jq -ers --arg model "$model" '
+    if length != 1 or .[0].schema != "crew-route.v1" or
+       (.[0].routes | type != "array" or length != 1)
+    then error("malformed crew-route.v1 response") else .[0].routes[0] end
+    | if .crossing == true then error("crossing to another provider")
+      elif .on_credits == true then error("route uses purchased credits")
+      elif .account == null or .account == "" then error("no account available")
+      elif .confirmed == false then error("unconfirmed account")
+      elif .provider != "claude" or .harness != "claude" or .lane != "fable" or
+           .model != $model or .confirmed != true or .crossing != false or
+           .on_credits != false or .first_free_at != null or
+           (.account | type != "string" or test("[^A-Za-z0-9_-]"))
+      then error("malformed Claude Fable route") else .account end
+  ' <<< "$response") || {
+    echo "error: refusing invalid or unavailable crew account route for $model" >&2
+    return 1
+  }
+  if [ "$label" = main ]; then
+    echo ordinary
+    return 0
+  fi
+  if [ ! -f "$registry" ] || ! directory=$(awk -v label="$label" '
+    $1 == "claude" && $2 == label {
+      if (++matches > 1 || NF != 3 || $3 !~ /^\// || $3 ~ /[[:cntrl:]]/) exit 1
+      print $3
+    }
+    END { if (!matches) exit 1 }
+  ' "$registry"); then
+    echo "error: crew route for $model names Claude account '$label' without a unique config directory in $registry" >&2
+    return 1
+  fi
+  printf '%s\n' "$directory"
+}
+
 # fm_worker_account_select <harness> <config-dir> <model> <executable> [<raw-command>] [<secondmate-id>] [<account>]
 # The whole launch-time decision. Prints nothing for an unpinned runner, so
-# the caller keeps today's launch unchanged. For a pinned one, or a Claude
+# the caller keeps today's launch unchanged. For a pinned or routed one, or a Claude
 # ship or scout launching on a declared config/claude-accounts entry named by
 # <account>, prints "declared<TAB>root<TAB>provider", where provider is the
 # Pi launch model's own (empty for Claude), after the model guard and the
@@ -413,6 +454,16 @@ fm_worker_account_select() {
     if [ -n "$root" ] && { [ ! -d "$root" ] || [ ! -r "$root" ] || [ ! -x "$root" ]; }; then
       # shellcheck disable=SC2088  # Literal text for the refusal.
       echo "error: $setting must name readable, searchable existing directories (ordinary means ~/.claude with CLAUDE_CONFIG_DIR unset): $root" >&2
+      return 1
+    fi
+    providers=
+  elif [ "$harness" = claude ] && [ -z "$mate" ] && [ -z "$raw" ] && [[ "$model" =~ ^(claude-)?fable($|-|\[) ]]; then
+    setting="crew account route for $model"
+    declared=$(fm_worker_fable_account "$model") || return 1
+    root=$declared
+    [ "$root" != ordinary ] || root=
+    if [ -n "$root" ] && { [ ! -d "$root" ] || [ ! -r "$root" ] || [ ! -x "$root" ]; }; then
+      echo "error: $setting names an inaccessible Claude config directory: $root" >&2
       return 1
     fi
     providers=

@@ -532,7 +532,8 @@
 # Worker account pin (config/claude-account, config/codex-account,
 # config/pi-account):
 #   Opt-in. docs/configuration.md's "Worker account pin" section owns unpinned
-#   account selection. A present file pins every supported launch of
+#   account selection and the Claude Fable ship/scout route exception.
+#   Otherwise a present file pins every supported launch of
 #   that runner from this home - ship, scout, local secondmate, raw Claude or
 #   Codex command, and relaunch - to the declared account root, and the spawn
 #   refuses before any endpoint, worktree, or record exists when the file is
@@ -7678,7 +7679,7 @@ preserve_relaunch_meta() {
   # agent's TUI understands. Written only when a version was resolved, so a
   # non-opencode or undetectable task record stays byte-identical.
   [ -z "$OPENCODE_VERSION" ] || echo "opencode_version=$OPENCODE_VERSION"
-  # The worker account pin, only when this home declares one, so an unpinned
+  # The selected worker account, only when resolved, so an ambient
   # task record stays byte-identical.
   [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
   [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"

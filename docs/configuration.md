@@ -1822,8 +1822,15 @@ Confirm the effect from a worker's first request or `/context`; the measured eff
 ## Worker account pin (config/claude-account, config/codex-account, config/pi-account)
 
 A home that mixes accounts for one runner, such as a work login and a personal one, can pin the account its own Claude, Codex, and Pi workers launch on.
-The pin is opt-in: without a home-wide or per-secondmate pin, pane-backed Claude launches keep receiving firstmate's own `CLAUDE_CONFIG_DIR` when it is set.
+Outside the Fable exception below, pane-backed Claude launches without a home-wide or per-secondmate pin keep receiving firstmate's own `CLAUDE_CONFIG_DIR` when it is set.
 Unpinned Codex and Pi launches use the destination pane's ambient account, including a `CODEX_HOME` the pane inherits from tmux's global environment.
+
+Claude Fable ships and scouts without a [declared account list](#several-claude-accounts-configclaude-accounts) require `crew account route claude --model <model> --json` on each launch and relaunch, even without a pin.
+The confirmed Claude route for the requested Fable model replaces the single pin for that launch only.
+Known limit: a raw Claude launch command never uses the route, even when it or `--model` names a Fable model; it keeps the pin or ambient behavior.
+Firstmate maps `main` to `ordinary` and looks up other Claude labels in `$CREW_HOME/accounts` (default `~/.crew/accounts`), checks sign-in and records the selected root as `account`.
+An unavailable, malformed, unconfirmed or unusable route refuses launch without fallback.
+Provider crossings and purchased credits also refuse to keep the requested harness and subscription billing.
 
 These files are local and gitignored.
 
@@ -1849,7 +1856,7 @@ An unqualified model, an undeclared provider, or a raw Pi launch command, which 
 
 ### Launch scope and sign-in checks
 
-When a file is present, supported command-line launches of that runner from this home use it: ships, scouts, local secondmate agents, raw Claude and Codex launch commands, and relaunches.
+Except for routed Fable workers, when a file is present, supported command-line launches of that runner from this home use it: ships, scouts, local secondmate agents, raw Claude and Codex launch commands, and relaunches.
 A pinned Codex launch sets `CODEX_HOME`, or unsets it for `ordinary`, on the launch itself, so a `CODEX_HOME` in the pane's inherited environment cannot outrank the pin.
 A local secondmate can override this default with its own [per-secondmate account pin](#per-secondmate-account-pins).
 T3 Code selects the account through its provider instance instead, so `backend=t3code` refuses a worker account pin before mutation; [`t3code-backend.md`](t3code-backend.md#active-limits) owns that backend limit.
@@ -1898,7 +1905,7 @@ ordinary
 ```
 
 A final newline is optional; a blank line, a relative path, a repeated entry, or a control character refuses.
-The list is opt-in: without it, every launch, including the single pin above, behaves exactly as before, and `--account` refuses.
+The list is opt-in: without it, every launch, including the single pin above, behaves as the section above describes, and `--account` refuses.
 A home keeps either the list or `config/claude-account`, never both; with both present, every Claude launch refuses.
 
 While the list is present, every Claude ship or scout spawn must name one declared entry with `--account <entry>`.
