@@ -344,8 +344,9 @@ fm_linux_stat_triple() {  # <stat-line> <cmdline-args>
 }
 
 # OS provider for one pid: prints "<ppid>TAB<comm>TAB<args>", or returns 1.
-# Called only when the ps binary itself cannot execute. Tests override this
-# whole function to drive a deterministic table.
+# fm_proc_info calls it only when the ps binary itself cannot execute;
+# bin/fm-control.sh's stop wait calls it whenever ps reads no parent. Tests
+# override this whole function to drive a deterministic table.
 fm_os_proc_triple() {  # <pid>
   local proc_root stat_line args element count rc=0
   local -a argv

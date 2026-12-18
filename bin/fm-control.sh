@@ -565,7 +565,8 @@ endpoint_agent_pids() {
 
 # wait_pids_gone <timeout> <pid>...: wait until every <pid> has exited (a
 # zombie counts as exited), bounded by <timeout> seconds of elapsed time
-# rounded up; nonzero on timeout.
+# rounded up; nonzero on timeout. Where ps cannot read a status, a pid that
+# still takes a signal counts as live, so an unreaped zombie is waited for too.
 wait_pids_gone() {  # <timeout> <pid>...
   local timeout=$1 started limit pid live proc_state
   shift
