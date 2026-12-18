@@ -70,12 +70,9 @@ printf '%s\n' "$$" > "$FM_HOME/state/frontend-pid"
 CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" > "$FM_HOME/state/frontend-lock.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/frontend-lock.rc"
 [ ! -e "$FM_HOME/state/.lock-session" ] || cp "$FM_HOME/state/.lock-session" "$FM_HOME/state/frontend-sidecar"
-# The launcher hands its model loop a one-use token in the launch environment.
-token_file=$(mktemp)
-"$FM_HOME/bin/fm-lock.sh" handoff > "$token_file" 2> "$FM_HOME/state/frontend-handoff.out"
-FM_LOCK_HANDOFF=$(cat "$token_file")
-rm -f "$token_file"
-export FM_LOCK_HANDOFF
+cat "$FM_HOME/state/.lock" "$FM_HOME/state/.lock-owner" > "$FM_HOME/state/frontend-records" 2>/dev/null
+# The background chain inherits the front-end's CLAUDE_PID.
+export CLAUDE_PID=$$
 "$FM_FIXTURE_CLAUDE" "$FM_HOME/daemon.sh" &
 disown
 while [ ! -e "$FM_HOME/state/stop-frontend" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -99,8 +96,18 @@ exit 0
 SH
   cat > "$dir/spare.sh" <<'SH'
 #!/usr/bin/env bash
-CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" > "$FM_HOME/state/spare-start.out" 2>&1
-printf '%s\n' "$?" > "$FM_HOME/state/spare-start.rc"
+# Session start of the background loop: its own pid, the inherited front-end
+# pid, and no pid, then a direct fleet action.
+for start in self inherited none; do
+  case "$start" in
+    self) CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lock.sh" ;;
+    inherited) CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" ;;
+    none) env -u CLAUDE_PID CLAUDE_CODE_SESSION_ID=S1 "$FM_HOME/bin/fm-lock.sh" ;;
+  esac > "$FM_HOME/state/start-$start.out" 2>&1
+  printf '%s\n' "$?" > "$FM_HOME/state/start-$start.rc"
+done
+CLAUDE_CODE_SESSION_ID=S1 CLAUDE_PID=$$ "$FM_HOME/bin/fm-lease.sh" claim t1 > "$FM_HOME/state/start-lease.out" 2>&1
+printf '%s\n' "$?" > "$FM_HOME/state/start-lease.rc"
 printf '%s\n' "$$" > "$FM_HOME/state/spare-pid"
 n=1
 while [ ! -e "$FM_HOME/state/stop-spare" ] && kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null \
@@ -222,12 +229,25 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   [ ! -e "$dir/state/frontend-sidecar" ] \
     || fail "the front-end, which is not the model loop, recorded a trusted session id: $(cat "$dir/state/frontend-sidecar")"
 
-  # The spawned model loop redeems the launcher's token at its session start:
-  # it takes over the registration while line 1 stays on the live front-end.
-  expect_code 0 "$(tr -d '[:space:]' < "$dir/state/spare-start.rc")" "the spawned loop could not redeem the launcher handoff: $(cat "$dir/state/spare-start.out") $(cat "$dir/state/frontend-handoff.out")"
-  [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$frontend" ] || fail "the handoff moved line 1 off the front-end: $(cat "$dir/state/.lock")"
-  FM_HOME="$dir" "$ROOT/bin/fm-lock.sh" status --identity | grep -q "^identity: registered loop $spare " \
-    || fail "the handoff did not register the spawned loop: $(FM_HOME="$dir" "$ROOT/bin/fm-lock.sh" status --identity)"
+  # The front-end acquired first, so its background loop cannot prove it owns
+  # the home: every session start and the direct lease claim are refused with
+  # the foreground-restart diagnostic, and no record changes.
+  local start
+  for start in self inherited none lease; do
+    [ "$(tr -d '[:space:]' < "$dir/state/start-$start.rc")" != 0 ] \
+      || fail "the background loop was granted $start: $(cat "$dir/state/start-$start.out")"
+    grep -qF "restart it as an ordinary foreground session" "$dir/state/start-$start.out" \
+      || fail "the $start refusal does not tell the session to restart in the foreground: $(cat "$dir/state/start-$start.out")"
+  done
+  [ "$(cat "$dir/state/.lock" "$dir/state/.lock-owner")" = "$(cat "$dir/state/frontend-records")" ] \
+    || fail "a refused background start changed the lock or owner records"
+  [ ! -e "$dir/state/.lock-session" ] && [ ! -e "$dir/state/.lease-t1" ] \
+    || fail "a refused background loop wrote a sidecar or lease"
+
+  # Model a pre-upgrade home with its distinct, previously recorded loop for
+  # the legacy continuity phases below.
+  rm -f "$dir/state/.lock-owner" "$dir/state/.lock-format"
+  printf 'S1\nanchor=%s\nanchor-start=%s\n' "$spare" "$(FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_start_time "$2"' _ "$ROOT" "$spare")" > "$dir/state/.lock-session"
 
   # Phase 1: the healthy contiguous chain, the session's own id. Line 1 stays on
   # the front-end, an ancestor, and the sidecar records the id with the spare,
@@ -260,12 +280,12 @@ test_e2e_background_session_keeps_its_lock_across_a_recycled_chain() {
   fi
   grep -qx "$spare" "$dir/state/phase-2/ancestry" || fail "the hook's ancestry lost its own spare"
   expect_phase_foreign "$dir" 2 2 "$frontend" "recycled chain, different session"
-  # Without a listed CLAUDE_PID the multi-process run has no distinct model
+  # Without CLAUDE_PID naming its innermost process the run has no distinct model
   # loop, so acquisition refuses before choosing any pid.
   fire_phase "$dir" 3 "export CLAUDE_CODE_SESSION_ID=S1; export CLAUDE_PID=$frontend"
-  expect_phase_foreign "$dir" 3 2 "$frontend" "recycled chain, untrusted id" "cannot locate harness process in ancestry"
+  expect_phase_foreign "$dir" 3 2 "$frontend" "recycled chain, untrusted id" "restart it as an ordinary foreground session"
   fire_phase "$dir" 4 ''
-  expect_phase_foreign "$dir" 4 2 "$frontend" "recycled chain, no id" "cannot locate harness process in ancestry"
+  expect_phase_foreign "$dir" 4 2 "$frontend" "recycled chain, no id" "restart it as an ordinary foreground session"
 
   # Phase 5: the same session id over the broken chain - the reported drift. The
   # recorded anchor is the spare itself, so the confirmation re-anchors line 1

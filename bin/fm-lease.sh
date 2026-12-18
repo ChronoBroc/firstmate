@@ -200,6 +200,7 @@ case "$CMD" in
     done
     ;;
   sweep)
+    fm_lease_actor >/dev/null || exit "$FM_LEASE_REFUSE_EXIT"
     for LEASE in "$STATE"/.lease-*; do
       [ -e "$LEASE" ] || continue
       case "$LEASE" in *.lock) continue ;; esac

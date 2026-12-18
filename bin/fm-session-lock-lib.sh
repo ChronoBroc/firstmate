@@ -808,8 +808,8 @@ fm_session_lock_pid_blocks_reclaim() {
 # sidecar is, proves no continuity.
 
 # Print the Claude session id this process may own with, or return 1, or 2 when
-# CLAUDE_PID, plain or tagged, is in the ancestry but its process could not be
-# read. $1 is the
+# CLAUDE_PID, plain or tagged, is the innermost ancestry process but could not
+# be read. CLAUDE_PID elsewhere in the run is inherited and trusts nothing. $1 is the
 # ancestry list an earlier walk already produced, so a caller that walked once
 # need not walk again.
 fm_session_lock_trusted_session_id() {  # [<ancestry-pids>]
@@ -820,31 +820,26 @@ fm_session_lock_trusted_session_id() {  # [<ancestry-pids>]
   if [ -z "$pids" ]; then
     pids=$(fm_harness_ancestry_pids) || return 1
   fi
-  while IFS= read -r pid; do
-    # On Windows the ancestry is the tagged pid the bridge already confirmed
-    # from CLAUDE_PID and this same id, so it is matched in that form.
-    case "$pid" in
-      "$claude_pid")
-        fm_proc_info "$pid" || return 2
-        fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1
-        ;;
-      "$FM_WIN_PID_PREFIX$claude_pid")
-        fm_session_lock_pid_verdict "$pid"
-        case "$FM_SESSION_LOCK_PID_VERDICT" in
-          readable) fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1 ;;
-          dead) return 1 ;;
-          *) return 2 ;;
-        esac
-        ;;
-      *) continue ;;
-    esac
-    [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || return 1
-    printf '%s\n' "$id"
-    return 0
-  done <<EOF
-$pids
-EOF
-  return 1
+  pid=${pids%%$'\n'*}
+  # On Windows the ancestry is the tagged pid the bridge already confirmed
+  # from CLAUDE_PID and this same id, so it is matched in that form.
+  case "$pid" in
+    "$claude_pid")
+      fm_proc_info "$pid" || return 2
+      fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1
+      ;;
+    "$FM_WIN_PID_PREFIX$claude_pid")
+      fm_session_lock_pid_verdict "$pid"
+      case "$FM_SESSION_LOCK_PID_VERDICT" in
+        readable) fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" || return 1 ;;
+        dead) return 1 ;;
+        *) return 2 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+  [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || return 1
+  printf '%s\n' "$id"
 }
 
 # The sidecar records, the anchor classification, the one ownership decision,

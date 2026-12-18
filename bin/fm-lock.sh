@@ -38,9 +38,6 @@
 # Usage: fm-lock.sh identify PID    print the birth for attended recovery
 #        fm-lock.sh recover --loop PID --start STAMP   issue a five-minute
 #            one-use grant from an independent terminal for a legacy home
-#        fm-lock.sh handoff   as the registered launcher, print a one-use token
-#            for the loop it spawns; that loop runs fm-lock.sh with
-#            FM_LOCK_HANDOFF set in its launch environment to take over
 #        fm-lock.sh           acquire; exit 1 unless ownership is verified
 #        fm-lock.sh status [--identity]    print holder and liveness; always exits 0.
 #                             A held lock is not proof the holder is consuming
@@ -66,7 +63,7 @@ mkdir -p "$STATE" 2>/dev/null || {
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 
 if [ "${1:-}" = --help ]; then
-  echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP | handoff]'
+  echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP]'
   echo 'Use identify from the intended home, then recover from an independent terminal for an ambiguous legacy lock.'
   exit 0
 fi
@@ -284,6 +281,10 @@ refuse_live_owner() {  # <recorded-pid>
       echo "error: session lock is unreadable; operate read-only until resolved" >&2
       exit 1
       ;;
+    unknown:background-loop)
+      echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
+      exit 1
+      ;;
     unknown:sidecar-unreadable)
       echo "error: whether the lock holder is still running could not be verified (lock pid $1): the session sidecar beside the lock cannot be read; operate read-only until resolved" >&2
       exit 1
@@ -451,50 +452,6 @@ take_grant() {
   rm -f "$grant" || owner_error 'cannot consume recovery grant'
 }
 
-handoff_hash() {
-  if command -v shasum >/dev/null 2>&1; then
-    printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
-  elif command -v sha256sum >/dev/null 2>&1; then
-    printf '%s' "$1" | sha256sum | awk '{print $1}'
-  fi
-}
-
-# The registered launcher, as line 1 and loop, issues one token for the loop it
-# spawns. Only its hash is stored, bound to the home, birth and registration.
-issue_handoff() {
-  local token hash
-  FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE"
-  [ "$FM_SESSION_LOCK_DECISION" = own ] && fm_main_owner_read "$STATE" && [ "$FM_MAIN_LOOP" = "$me" ] &&
-    [ "$FM_MAIN_LINE" = "$me" ] && [ "$FM_MAIN_BIRTH" = "$birth" ] || owner_error 'handoff requires the registered launcher'
-  token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-  hash=$(handoff_hash "$token")
-  [ "${#token}" = 32 ] && [ -n "$hash" ] || owner_error 'cannot create a launcher handoff'
-  atomic_record "$STATE/.lock-handoff" "$(printf 'v1\t%s\t%s\t%s\t%s\t%s' "$home" "$me" "$birth" "$FM_MAIN_TOKEN" "$hash")" \
-    || owner_error 'cannot record the launcher handoff'
-  printf '%s\n' "$token"
-}
-
-# A start-verified loop under the registered launcher redeems the token once.
-redeem_handoff() {
-  local rec=$STATE/.lock-handoff version rhome launcher lbirth rtoken hash pids
-  [ -e "$rec" ] || [ -L "$rec" ] || return 0
-  [ -n "$registration" ] || owner_error 'cannot verify the main process birth'
-  { [ -f "$rec" ] && [ ! -L "$rec" ] && IFS=$'\t' read -r version rhome launcher lbirth rtoken hash < "$rec"; } \
-    || owner_error 'launcher handoff unreadable'
-  fm_main_owner_read "$STATE" && [ "$version" = v1 ] && [ "$rhome" = "$home" ] && [ "$launcher" = "$FM_MAIN_LOOP" ] &&
-    [ "$launcher" = "$FM_MAIN_LINE" ] && [ "$launcher" = "$old" ] && [ "$lbirth" = "$FM_MAIN_BIRTH" ] &&
-    [ "$rtoken" = "$FM_MAIN_TOKEN" ] && [ "$me" != "$launcher" ] || owner_error 'launcher handoff does not match the registered launcher'
-  pids=$(fm_harness_ancestry_pids) && fm_harness_pid_listed "$launcher" "$pids" &&
-    [ "$(fm_main_birth "$launcher" 2>/dev/null)" = "$lbirth" ] || owner_error 'launcher handoff requires a loop under the registered launcher'
-  [ -n "$hash" ] && [ "$(handoff_hash "$FM_LOCK_HANDOFF")" = "$hash" ] || owner_error 'launcher handoff token mismatch'
-  rm -f "$rec" || owner_error 'cannot consume the launcher handoff'
-  begin_publication "$launcher"
-  publish_lock_session_or_die
-  commit_lock_session
-  echo "lock acquired: harness pid $launcher"
-  exit 0
-}
-
 # A surviving registered loop may repair a missing or damaged lock. Moving
 # line 1 off its published front-end takes the guarded re-anchor path.
 repair_registered_lock() {  # <refusal>
@@ -509,7 +466,6 @@ repair_registered_lock() {  # <refusal>
 
 case "${1:-}" in
   recover) issue_grant "$@"; exit 0 ;;
-  handoff) [ "$#" = 1 ] || owner_error 'usage: fm-lock.sh handoff' ;;
   identify)
     if [ "$#" != 2 ] || ! fm_session_pid_valid "$2" || ! fm_harness_pid_alive "$2"; then
       owner_error 'expected a live harness PID'
@@ -517,11 +473,13 @@ case "${1:-}" in
     fm_main_birth "$2" || owner_error 'cannot read process birth'
     exit 0 ;;
   '') ;;
-  *) echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP | handoff]' >&2; exit 2 ;;
+  *) echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP]' >&2; exit 2 ;;
 esac
 me=$(fm_session_lock_anchor_pid) || {
   if fm_win_boundary_applies; then
     echo "error: cannot identify this harness session on Windows: it publishes no session pid this build recognizes (see FM_WIN_HARNESS_PID_VARS in bin/fm-session-lock-lib.sh; CLAUDE_PID is taken only together with CLAUDE_CODE_SESSION_ID); operate read-only until resolved" >&2
+  elif fm_harness_ancestry_pids >/dev/null; then
+    echo "error: this session cannot prove which model loop it is, because CLAUDE_PID does not name its innermost harness process, so it cannot prove it owns this home; restart it as an ordinary foreground session; operate read-only until restarted" >&2
   else
     echo "error: cannot locate harness process in ancestry" >&2
   fi
@@ -544,11 +502,6 @@ if [ -e "$STATE/.lock-pending" ] || [ -L "$STATE/.lock-pending" ]; then
 fi
 fm_main_owner_read "$STATE" || :
 register_main || registration=
-if [ "${1:-}" = handoff ]; then
-  [ -n "$registration" ] || owner_error 'cannot verify the main process birth'
-  issue_handoff
-  exit 0
-fi
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
   if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
     repair_registered_lock 'missing lock with another surviving owner'
@@ -575,9 +528,7 @@ if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
     FM_LOCK_CONFIRMING=$STATE FM_LOCK_LOOP=$me FM_LOCK_LOOP_BIRTH=$birth fm_session_lock_decide "$STATE"
     case "$FM_SESSION_LOCK_DECISION" in
       own) confirm_own_lock ;;
-      unknown|foreign)
-        [ -z "${FM_LOCK_HANDOFF:-}" ] || redeem_handoff
-        refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
+      unknown|foreign) refuse_live_owner "$FM_SESSION_LOCK_FOREIGN_OWNER_PID" ;;
       none)
         if [ "$FM_SESSION_LOCK_DECISION_REASON" = departed-loop ]; then
           begin_publication "$old"

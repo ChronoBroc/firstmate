@@ -57,10 +57,10 @@ def register(loop_pid, stamp, line, line_stamp):
     (state / ".lock").write_text(f"{line}\n")
 
 
-def loop(extra=None):
+def loop():
     p = subprocess.Popen([home / "claude", "--norc", "--noprofile"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, env=dict(env, **(extra or {})))
+                         stderr=subprocess.STDOUT, text=True, env=env)
     run(p, "export CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=S1")
     return p
 
@@ -200,9 +200,15 @@ def exercise():
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         record = state / ".main-sessions" / str(a.pid)
         before = record.read_bytes()
-        owner.chmod(0o444)
-        rc, _ = run(a, cmd)
-        owner.chmod(0o644)
+        # Fail only the atomic rename onto the owner record, whatever the user.
+        shim = home / "shim"
+        shim.mkdir(exist_ok=True)
+        (shim / "mv").write_text('#!/bin/bash\nfor last; do :; done\n'
+                                 'case "$last" in */.lock-owner) exit 1 ;; esac\nexec "$REAL_MV" "$@"\n')
+        (shim / "mv").chmod(0o755)
+        owner_before = owner.read_bytes()
+        rc, _ = run(a, 'REAL_MV=$(command -v mv) PATH="$FM_HOME/shim:$PATH" ' + cmd)
+        rc = rc if owner.read_bytes() == owner_before else -1
         _, ident = run(a, '"$B/fm-lock.sh" status --identity')
         check(rc == 1 and record.read_bytes() == before and f"identity: registered loop {a.pid} " in ident,
               "failed publication restores the registration")
@@ -241,21 +247,19 @@ def exercise():
                   f"{name} lock repair moves the front-end lease")
 
         reset()
-        subprocess.run([bin_dir / "fm-lock.sh"], env=env, check=True, capture_output=True)
-        token = subprocess.check_output([bin_dir / "fm-lock.sh", "handoff"], text=True, env=env).strip()
-        wrong, child, replay = (loop({"FM_LOCK_HANDOFF": t}) for t in ("0" * 32, token, token))
-        try:
-            refused = [run(p, cmd)[0] for p in (wrong, b)]
-            rc, out = run(child, cmd)
-            ident = run(child, '"$B/fm-lock.sh" status --identity')[1]
-            check(refused == [1, 1] and rc == 0 and lock.read_text() == f"{front}\n"
-                  and f"identity: registered loop {child.pid} " in ident, "launcher handoff admits only its token holder")
-            check(run(replay, cmd)[0] == 1 and run(child, cmd)[0] == 0 and run(b, cmd)[0] == 1,
-                  "launcher handoff token is single-use")
-        finally:
-            for p in (wrong, child, replay):
-                p.stdin.close()
-                p.wait()
+        acquired = subprocess.run([bin_dir / "fm-lock.sh"], env=env, capture_output=True, text=True)
+        records = (lock.read_bytes(), owner.read_bytes())
+        restart = "restart it as an ordinary foreground session"
+        attempts = [run(p, cmd) for p in (b, a)]
+        attempts.append(run(a, f"CLAUDE_PID={front} " + cmd))
+        attempts.append(run(a, "env -u CLAUDE_PID " + cmd))
+        attempts.append(run(a, '"$B/fm-lease.sh" claim t1 2>&1'))
+        attempts.append(run(a, '"$B/fm-lease.sh" sweep 2>&1'))
+        check(acquired.returncode == 0 and all(rc != 0 and restart in out for rc, out in attempts)
+              and (lock.read_bytes(), owner.read_bytes()) == records and not side.exists()
+              and not (state / ".lease-t1").exists(), "background loop under the registered front-end stays read-only")
+        again = subprocess.run([bin_dir / "fm-lock.sh"], env=env, capture_output=True, text=True)
+        check(again.returncode == 0 and lock.read_text() == f"{front}\n", "registered foreground session still confirms")
 
         reset()
         gone = subprocess.Popen(["true"])

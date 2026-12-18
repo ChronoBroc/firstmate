@@ -144,11 +144,6 @@ fm_session_lock_same_session() {  # <state> [<ancestry-pids>]
 fm_session_lock_anchor_pid() {
   local pids
   pids=$(fm_harness_ancestry_pids) || return 1
-  if fm_session_lock_trusted_session_id "$pids" >/dev/null \
-    && fm_harness_pid_listed "$CLAUDE_PID" "$pids"; then
-    printf '%s\n' "$CLAUDE_PID"
-    return 0
-  fi
   fm_session_loop_in "$pids"
 }
 
@@ -264,10 +259,14 @@ fm_main_decide() {
   if [ "$pids" = "$FM_MAIN_LOOP" ]; then
     caller=$pids
   else
-    caller=$(fm_session_loop_in "$pids") || return 0
+    caller=$(fm_session_loop_in "$pids") || caller=
   fi
   if [ "$caller" != "$FM_MAIN_LOOP" ]; then
-    FM_SESSION_LOCK_DECISION=foreign
+    if fm_harness_pid_listed "$FM_MAIN_LOOP" "$pids"; then
+      FM_SESSION_LOCK_DECISION_REASON=background-loop
+    elif [ -n "$caller" ]; then
+      FM_SESSION_LOCK_DECISION=foreign
+    fi
     return 0
   fi
   if [ "$line" != "$FM_MAIN_LINE" ]; then
@@ -290,9 +289,13 @@ fm_main_decide() {
   FM_SESSION_LOCK_DECISION=own
 }
 
+# The one loop resolver for every reader and writer. CLAUDE_PID counts only
+# as the innermost harness process; an inherited launcher pid further out
+# is no evidence of this session's loop. Without it, only a single-process
+# run is an unambiguous direct engine.
 fm_session_loop_in() {
   local pids=$1
-  if [ -n "${CLAUDE_PID:-}" ] && fm_harness_pid_listed "$CLAUDE_PID" "$pids"; then
+  if [ -n "${CLAUDE_PID:-}" ] && [ "${pids%%$'\n'*}" = "$CLAUDE_PID" ]; then
     fm_proc_info "$CLAUDE_PID" || return 1
     fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && [ "$FM_HARNESS_IS_CLAUDE" = 1 ] || return 1
     printf '%s\n' "$CLAUDE_PID"
@@ -460,6 +463,7 @@ fm_session_lock_foreign_owner_live() {  # <state>
 fm_session_lock_decision_reason_text() {
   case "$FM_SESSION_LOCK_DECISION_REASON" in
     owner-unverified) printf '%s\n' "the durable session owner cannot be verified, rerun bin/fm-session-start.sh to reacquire" ;;
+    background-loop) printf '%s\n' "this session runs under the front-end registered as this home's owner but is not that registered loop, so it cannot prove it owns this home; restart it as an ordinary foreground session" ;;
     legacy-front) printf '%s\n' "the lock was recorded before model-loop anchors existed under a front-end this session shares, so the original model loop cannot be told from a duplicate" ;;
     sidecar-unreadable) printf '%s\n' "the session sidecar beside the lock cannot be read" ;;
     ancestry-unresolved) printf '%s\n' "this session's harness ancestry cannot be read" ;;
