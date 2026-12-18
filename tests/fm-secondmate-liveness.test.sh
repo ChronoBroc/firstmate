@@ -425,8 +425,10 @@ test_sweep_spawn_after_owner_death_stays_refused() {
   local w fb tmuxfb log boot i
   w=$(new_world sweep-owner-dies)
   add_sm_home "$w" sm1 firstmate:fm-sm1
+  add_sm_home "$w" sm2 firstmate:fm-sm2
   fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
   log="$w/calls.log"; : > "$log"
+  printf '%s\n' fm-sm2 > "$log.windows"
   mkdir -p "$w/owner"
   ln -sf "$(command -v bash)" "$w/owner/claude"
   # shellcheck disable=SC2016  # Expanded by the owner harness.
@@ -443,7 +445,9 @@ test_sweep_spawn_after_owner_death_stays_refused() {
   assert_contains "$(cat "$log")" "kill-window" "setup: the owner's admitted sweep must reach the endpoint kill"
   assert_not_contains "$(cat "$log")" "new-window" \
     "a sweep whose owner died during endpoint closure launched a replacement as a standalone shell: $(cat "$w/boot.out")"
-  pass "sweep: once its owner dies mid-relaunch, the sweep's fresh spawn is refused rather than taken for a standalone shell"
+  [ "$(grep -c 'kill-window' "$log")" = 1 ] \
+    || fail "after its owner died, the sweep closed the other mate's endpoint as a standalone shell: $(cat "$log")"
+  pass "sweep: once its owner dies mid-relaunch, neither that spawn nor another mate's recovery is taken for a standalone shell"
 }
 
 test_sweep_respawns_confirmed_dead_secondmate() {

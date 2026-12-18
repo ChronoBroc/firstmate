@@ -779,6 +779,10 @@ secondmate_liveness_sweep() {
   # bin/fm-secondmate-liveness-lib.sh; this sweep keeps the reporting.
   [ -d "$STATE" ] || return 0
   local meta id remote_host label __fm_timing_stamp parallel=0
+  local FM_WRITE_CALLER=${FM_WRITE_CALLER-}
+  if fm_harness_ancestry_snapshot; then
+    export FM_WRITE_CALLER=1
+  fi
   SECONDMATE_RESPAWNED_IDS=""
   if bootstrap_parallel_begin; then
     parallel=1
