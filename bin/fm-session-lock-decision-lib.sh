@@ -380,17 +380,16 @@ fm_session_lock_decide() {  # <state>
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=
   FM_SESSION_LOCK_SNAPSHOT_ID=
   [ ! -f "$state/.lock" ] || { IFS= read -r lock_pid < "$state/.lock"; } 2>/dev/null || :
+  pids=$PPID
   if ! { [ "$lock_pid" = "$PPID" ] && [ "${CLAUDE_PID:-$PPID}" = "$PPID" ] && [ "${FM_LOCK_CONFIRMING:-}" != "$state" ]; }; then
     walked=2
-    if pids=$(fm_harness_ancestry_pids); then
-      walked=1
-      if fm_main_background_seen "$state" "$pids" || [ "$?" = 2 ]; then
-        FM_SESSION_LOCK_DECISION=unknown
-        FM_SESSION_LOCK_DECISION_REASON=background-loop
-        FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
-        return 0
-      fi
-    fi
+    pids=$(fm_harness_ancestry_pids) && walked=1 || pids=
+  fi
+  if [ -n "$pids" ] && { fm_main_background_seen "$state" "$pids" || [ "$?" = 2 ]; }; then
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON=background-loop
+    FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+    return 0
   fi
   if [ -e "$state/.lock-pending" ] || [ -L "$state/.lock-pending" ]; then
     FM_SESSION_LOCK_DECISION=unknown
@@ -409,12 +408,17 @@ fm_session_lock_decide() {  # <state>
     fi
     return 0
   fi
-  fm_session_pid_valid "$lock_pid" || return 0
   fm_session_lock_anchor_state "$state"
   if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = unreadable ]; then
     FM_SESSION_LOCK_DECISION=unknown
     FM_SESSION_LOCK_DECISION_REASON=sidecar-unreadable
     FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
+    return 0
+  fi
+  if ! fm_session_pid_valid "$lock_pid"; then
+    loop=
+    [ "$walked" != 1 ] || loop=$(fm_session_loop_in "$pids") || loop=
+    _fm_session_lock_hold_for_anchor "$loop"
     return 0
   fi
   if [ "$lock_pid" = "$PPID" ] && [ -f "$state/.lock-owner" ] &&
@@ -497,7 +501,24 @@ fm_session_lock_decide() {  # <state>
       FM_SESSION_LOCK_DECISION=foreign
     fi
   fi
+  [ "$FM_SESSION_LOCK_DECISION" != none ] || _fm_session_lock_hold_for_anchor "$loop"
   return 0
+}
+
+# A live or unresolved sidecar anchor that is not the caller's own loop keeps
+# a lock this session does not own from reading as free, whether line 1 is
+# dead or damaged.
+_fm_session_lock_hold_for_anchor() {  # <caller-loop>
+  case "$FM_SESSION_LOCK_ANCHOR_STATE" in alive|unknown) ;; *) return 0 ;; esac
+  [ "$FM_SESSION_LOCK_ANCHOR_PID" != "$1" ] || return 0
+  # shellcheck disable=SC2034 # Output global, read by sourcing callers.
+  FM_SESSION_LOCK_FOREIGN_OWNER_PID=$FM_SESSION_LOCK_ANCHOR_PID
+  if [ "$FM_SESSION_LOCK_ANCHOR_STATE" = alive ]; then
+    FM_SESSION_LOCK_DECISION=foreign
+  else
+    FM_SESSION_LOCK_DECISION=unknown
+    FM_SESSION_LOCK_DECISION_REASON='anchor-unverified'
+  fi
 }
 
 # True when fm_session_lock_decide finds this process's session owns state dir

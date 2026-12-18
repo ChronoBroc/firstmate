@@ -2,7 +2,8 @@
 # Acquire or inspect the per-home firstmate session lock.
 #
 # Line 1 of state/.lock remains a complete PID, tagged on Windows.
-# fm_session_lock_anchor_pid selects the engine for a fresh acquisition.
+# One ancestry snapshot is classified, then fm_session_loop_in selects the
+# engine for a fresh acquisition.
 # Confirmation can preserve a live front-end above a verified loop.
 #
 # Acquisition serializes through state/.lock.acquire. Both claim paths use
@@ -476,26 +477,26 @@ case "${1:-}" in
   '') ;;
   *) echo 'usage: fm-lock.sh [status [--identity] | identify PID | recover --loop PID --start STAMP]' >&2; exit 2 ;;
 esac
-if pids=$(fm_harness_ancestry_pids 2>/dev/null); then
-  background=0
-  fm_main_background_seen "$STATE" "$pids" || background=$?
-  if [ "$background" != 1 ]; then
-    FM_SESSION_LOCK_DECISION_REASON='background-loop'
-    [ "$background" = 0 ] || echo "error: cannot record this session as a background loop in $STATE/.main-sessions" >&2
-    echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
-    exit 1
-  fi
-fi
-me=$(fm_session_lock_anchor_pid) || {
+no_engine() {
   if fm_win_boundary_applies; then
     echo "error: cannot identify this harness session on Windows: it publishes no session pid this build recognizes (see FM_WIN_HARNESS_PID_VARS in bin/fm-session-lock-lib.sh; CLAUDE_PID is taken only together with CLAUDE_CODE_SESSION_ID); operate read-only until resolved" >&2
-  elif fm_harness_ancestry_pids >/dev/null; then
+  elif [ -n "$1" ]; then
     echo "error: this session cannot prove which model loop it is, because CLAUDE_PID does not name its innermost harness process, so it cannot prove it owns this home; restart it as an ordinary foreground session; operate read-only until restarted" >&2
   else
     echo "error: cannot locate harness process in ancestry" >&2
   fi
   exit 1
 }
+pids=$(fm_harness_ancestry_pids) || no_engine ''
+background=0
+fm_main_background_seen "$STATE" "$pids" || background=$?
+if [ "$background" != 1 ]; then
+  FM_SESSION_LOCK_DECISION_REASON='background-loop'
+  [ "$background" = 0 ] || echo "error: cannot record this session as a background loop in $STATE/.main-sessions" >&2
+  echo "error: $(fm_session_lock_decision_reason_text); operate read-only until restarted" >&2
+  exit 1
+fi
+me=$(fm_session_loop_in "$pids") || no_engine "$pids"
 if [ "$CLAIM_LOCK_HELD" -ne 1 ]; then
   if ! fm_lock_try_acquire "$CLAIM_LOCK"; then
     sweep_pid=$(sed -n 's/^pid=//p' "$STATE/.startup-network.status" 2>/dev/null | tail -1)

@@ -164,11 +164,30 @@ def first_sight(variant):
                 fresh_loop.stdin.close()
                 fresh_loop.wait()
             again = detached("CLAUDE_PID=$$ " + cmd)
+            # A transient failure of the first process probe cannot skip the
+            # classification and let a retried walk publish the marked loop.
+            (st / ".lock").unlink()
+            shim = h / "shim"
+            shim.mkdir()
+            (shim / "ps").write_text('#!/bin/bash\nif [[ " $* " == *" comm= "* ]] && mkdir "$FM_HOME/ps-failed" 2>/dev/null; then\n'
+                                     '  exit 1\nfi\nexec "$REAL_PS" "$@"\n')
+            (shim / "ps").chmod(0o755)
+            retry = detached('REAL_PS=$(command -v ps) PATH="$FM_HOME/shim:$PATH" CLAUDE_PID=$$ ' + cmd)
+            retry_held = (h / "ps-failed").exists() and not (st / ".lock").exists()
+            # A publication naming the marked loop does not make its direct
+            # children owners.
+            reg = f"v1\t{st.resolve()}\t{spare}\t{birth(spare)}\ttoken"
+            (st / ".main-sessions" / str(spare)).write_text(reg + "\n")
+            (st / ".lock-owner").write_text(f"{reg}\t{spare}\t{birth(spare)}\tgen\n")
+            (st / ".lock").write_text(f"{spare}\n")
+            direct = detached("CLAUDE_PID=$$ " + owned)[0]
         check(first[0] == 1 and restart in first[1] and ppid != str(launcher.pid) and later[0] == 1
               and restart in later[1] and owned_later == 1 and unchanged,
               f"reparented background loop first seen with {variant} pid stays a non-owner")
         check(fresh == 0 and fresh_owner and again[0] == 1,
               f"a foreground session still acquires after the {variant} background loop is classified")
+        check(retry[0] == 1 and retry_held, f"a failed first probe keeps the {variant} background loop off a missing lock")
+        check(direct == 1, f"a direct child of the {variant} background loop does not own its publication")
     finally:
         if launcher.poll() is None:
             launcher.stdin.close()
@@ -339,6 +358,40 @@ def exercise():
         check([self_rc, inherited_rc, nested_owned, original_owned] == [1, 1, 1, 0]
               and lock.read_text() == f"{front}\n" and side.read_bytes() == sidecar and not owner.exists(),
               "nested duplicate under a legacy original owns nothing")
+
+        # The legacy front-end exits while the original loop survives.
+        reset()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        lock.write_text(f"{gone.pid}\n")
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+        sidecar = side.read_bytes()
+        reader = 'CLAUDE_PID=$$; . "$B/fm-session-lock-lib.sh"; fm_session_lock_{} "$FM_HOME/state"'
+        nested_rc, _ = run(a, nested.format('CLAUDE_PID=$$ "$B/fm-lock.sh"'))
+        nested_owned, _ = run(a, nested.format(reader.format("owned_by_self")))
+        nested_live, _ = run(a, nested.format(reader.format("foreign_owner_live")))
+        check([nested_rc, nested_owned, nested_live] == [1, 1, 0] and lock.read_text() == f"{gone.pid}\n"
+              and side.read_bytes() == sidecar and not owner.exists(),
+              "nested duplicate cannot reclaim after the legacy front-end exits")
+        rc, _ = run(a, cmd)
+        check(rc == 0 and lock.read_text() == f"{a.pid}\n", "the surviving original reclaims after its front-end exits")
+
+        # An interrupted pre-upgrade pid write leaves an empty legacy lock.
+        reset()
+        lock.write_text("")
+        side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+        sidecar = side.read_bytes()
+        rc_b, out_b = run(b, cmd)
+        live_b, _ = run(b, 'bash -c \'. "$B/fm-session-lock-lib.sh"; fm_session_lock_foreign_owner_live "$FM_HOME/state"\'')
+        check(rc_b == 1 and live_b == 0 and lock.read_text() == "" and side.read_bytes() == sidecar
+              and not owner.exists(), "damaged legacy lock keeps its surviving anchor")
+        rc_a, _ = run(a, cmd)
+        check(rc_a == 0 and lock.read_text() == f"{a.pid}\n", "the surviving anchor repairs its damaged legacy lock")
+        reset()
+        lock.write_text("")
+        side.write_text(f"S1\nanchor={gone.pid}\nanchor-start={start(a.pid)}\n")
+        rc_b, _ = run(b, cmd)
+        check(rc_b == 0 and lock.read_text() == f"{b.pid}\n", "damaged legacy lock without a surviving anchor is reclaimed")
 
         for variant in ("inherited", "none", "self"):
             first_sight(variant)
