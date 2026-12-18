@@ -387,6 +387,37 @@ run_bootstrap() {  # <fakebin> <home> <pane-cmd> <call-log> [extra env...] -> st
     env "$@" "$ROOT/bin/fm-bootstrap.sh" 2>&1
 }
 
+test_sweep_beneath_a_displaced_main_touches_nothing() {
+  local w fb tmuxfb log out owner
+  w=$(new_world sweep-displaced)
+  add_sm_home "$w" sm1 firstmate:fm-sm1
+  fb=$(make_toolchain "$w"); tmuxfb=$(make_liveness_tmux "$w")
+  log="$w/calls.log"; : > "$log"
+  mkdir -p "$w/owner" "$w/displaced"
+  ln -sf "$(command -v bash)" "$w/owner/claude"
+  ln -sf "$(command -v bash)" "$w/displaced/claude"
+  # shellcheck disable=SC2016  # Expanded by the owner harness.
+  FM_HOME="$w/home" "$w/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; i=0; while kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null && [ "$i" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do /bin/sleep 1; i=$((i + 1)); done' \
+    _ "$ROOT/bin/fm-lock.sh" "$w/owned" &
+  owner=$!
+  for _ in $(seq 1 100); do [ -s "$w/owned" ] && break; sleep 0.1; done
+  [ -s "$w/owned" ] || fail "the owner harness did not take the session lock"
+
+  # shellcheck disable=SC2016  # Expanded by the displaced harness.
+  out=$(run_bootstrap "$tmuxfb:$fb" "$w/home" zsh "$log" "$w/displaced/claude" -c '"$1"; :' _)
+  kill "$owner" 2>/dev/null || true
+  wait "$owner" 2>/dev/null || true
+
+  assert_contains "$out" "SECONDMATE_LIVENESS: secondmate sm1: skipped: spawn refused" \
+    "a displaced main's bootstrap sweep must report the ownership refusal"
+  assert_contains "$out" "reacquire" "the refusal names the recovery"
+  assert_not_contains "$(cat "$log")" "kill-window" "a refused sweep killed the endpoint"
+  assert_not_contains "$(cat "$log")" "new-window" "a refused sweep relaunched the secondmate"
+  [ ! -e "$w/home/state/.secondmate-relaunch-sm1" ] \
+    || fail "a refused sweep wrote the relaunch ledger: $(cat "$w/home/state/.secondmate-relaunch-sm1")"
+  pass "sweep: a displaced main's bootstrap leaves a dead secondmate's endpoint, ledger and launch untouched"
+}
+
 test_sweep_respawns_confirmed_dead_secondmate() {
   local w fb tmuxfb log out
   w=$(new_world sweep-dead)
@@ -996,6 +1027,7 @@ test_tmux_agent_state_rejects_malformed_targets_before_probe
 test_herdr_agent_state_preserves_husk_classifier
 test_agent_state_dispatcher_and_compatibility
 test_sweep_respawns_confirmed_dead_secondmate
+test_sweep_beneath_a_displaced_main_touches_nothing
 test_sweep_respawns_on_the_recorded_backend
 test_sweep_recovers_the_durable_secondmate_account
 test_sweep_serializes_distinct_secondmate_relaunches

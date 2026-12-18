@@ -164,6 +164,7 @@ It also rechecks at these checkpoints:
 - Steering rechecks before each key and composer clear, each remote key or steer transport including its retry, the inbox write and the start of a terminal submission.
 - Teardown rechecks after its secondmate registry and handoff lock waits, before child cleanup, the endpoint close stage, process termination, backlog publication, the Orca close, the scrub and return of the copy, each return retry and the final endpoint close. It also rechecks after the orphan job sweep.
 - Remote secondmate relaunch checks before transport and again before it republishes the route.
+- Secondmate recovery, whether from bootstrap or the watcher, checks before it records an attempt, closes an endpoint or resumes a thread.
 
 Ownership lost while an action is already in progress is caught only at the next checkpoint, so some steps can still run:
 - An in-progress spawn makes no further check before launch delivery, metadata publication or the backlog commit.
