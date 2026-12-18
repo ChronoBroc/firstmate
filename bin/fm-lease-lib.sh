@@ -179,7 +179,8 @@ fm_main_write_allowed() {  # <action>
 # A service grant is limited to its own child command and home. A scan flag
 # or drain audience by itself has no bearing on ownership.
 fm_main_write_service() {
-  local pid=$$ script depth path
+  local pid=$$ script depth word
+  local -a argv=()
   [ -n "${FM_FLEET_SERVICE_STATE:-}" ] && [ "$FM_FLEET_SERVICE_STATE" -ef "$STATE" ] || return 1
   case "$1" in
     pr-check|spawn|control|send|'lifecycle control (fm-control)'|'steer (fm-send)'|'new-task spawn (fm-spawn)') script=fm-watch.sh ;;
@@ -189,11 +190,20 @@ fm_main_write_service() {
   for ((depth=0; depth<16; depth++)); do
     fm_proc_info "$pid" || return 1
     if [ "$pid" = "$FM_FLEET_SERVICE_PID" ]; then
-      case "${FM_PROC_ARGS%% *}" in bash|*/bash) ;; *) return 1 ;; esac
-      path=${FM_PROC_ARGS#* }
-      path=${path%% *}
-      case "$path" in /*) ;; *) return 1 ;; esac
-      [ "$path" -ef "$FM_LEASE_LIB_DIR/$script" ]
+      if [ -r "/proc/$pid/cmdline" ]; then
+        while IFS= read -r -d '' word; do argv+=("$word"); done < "/proc/$pid/cmdline"
+      else
+        while IFS= read -r -d '' word; do argv+=("$word"); done < <(
+          python3 "$FM_LEASE_LIB_DIR/fm-procinfo.py" --argv "$pid" 2>/dev/null
+          printf '%s\0' "$?"
+        )
+        [ "${#argv[@]}" -gt 0 ] && [ "${argv[${#argv[@]}-1]}" = 0 ] || return 1
+        unset 'argv[${#argv[@]}-1]'
+      fi
+      [ "${#argv[@]}" -ge 2 ] || return 1
+      case "${argv[0]}" in bash|*/bash) ;; *) return 1 ;; esac
+      case "${argv[1]}" in /*) ;; *) return 1 ;; esac
+      [ "${argv[1]}" -ef "$FM_LEASE_LIB_DIR/$script" ]
       return
     fi
     fm_harness_process_matches "$FM_PROC_COMM" "$FM_PROC_ARGS" && return 1

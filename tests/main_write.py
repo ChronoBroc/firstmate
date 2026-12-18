@@ -2,11 +2,19 @@
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 
 home = Path(sys.argv[1]).resolve()
-bin_dir = Path(__file__).resolve().parents[1] / "bin"
+code = home / "code"
+code.mkdir()
+for entry in Path(__file__).resolve().parents[1].iterdir():
+    if entry.name == "bin":
+        shutil.copytree(entry, code / "bin", symlinks=True)
+    elif entry.name != ".git":
+        (code / entry.name).symlink_to(entry)
+bin_dir = code / "bin"
 state = home / "state"
 state.mkdir()
 (home / "claude").symlink_to("/bin/bash")
@@ -87,12 +95,14 @@ try:
                                                 "control demo interrupt", "send demo message"]),
                               ("fm-supervise-daemon.sh", ["wake-drain"])]:
         (home / service).write_text(grant + "\n")
+        (bin_dir / (service + " impostor")).write_text(grant + "\n")
         before = snapshot()
         for cmd in commands:
             invoke(a, cmd, 7, 'bash "$FM_HOME/' + service + '"')
             invoke(a, cmd, 7, "bash -c " + shlex.quote(grant) + " " + shlex.quote(str(bin_dir / service)))
+            invoke(a, cmd, 7, "bash " + shlex.quote(str(bin_dir / (service + " impostor"))))
         assert snapshot() == before
-    print("# a script sharing a service's name, or naming its path as an argument, grants nothing")
+    print("# a script sharing a service name, naming its path as an argument, or extending its path grants nothing")
     ssh = home / "ssh"
     ssh.write_text('#!/bin/sh\ntouch "$FM_HOME/ssh-called"\nexit 0\n')
     ssh.chmod(0o700)

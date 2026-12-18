@@ -3883,29 +3883,36 @@ test_interruption_before_and_after_raw_commit
 test_wake_queue_prune_task
 test_drain_rotates_orphaned_scratch
 test_secondmate_liveness_tick_relaunches_beneath_a_displaced_harness() {
-  local dir owner pid out rc=0
+  local dir owner pid out rc=0 code entry
   dir=$(make_secondmate_liveness_case liveness-displaced)
+  code="$TMP_ROOT/code root with spaces"
+  mkdir -p "$code"
+  cp -R "$ROOT/bin" "$code/bin"
+  for entry in "$ROOT"/*; do
+    [ "${entry##*/}" = bin ] || ln -s "$entry" "$code/${entry##*/}"
+  done
+  local WATCH="$code/bin/fm-watch.sh"
   mkdir -p "$dir/owner" "$dir/displaced"
   ln -sf "$(command -v bash)" "$dir/owner/claude"
   ln -sf "$(command -v bash)" "$dir/displaced/claude"
   # shellcheck disable=SC2016  # Expanded by the owner harness.
-  env FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" \
+  env FM_HOME="$dir" FM_ROOT_OVERRIDE="$code" FM_STATE_OVERRIDE="$dir/state" \
     "$dir/owner/claude" -c '"$1" >/dev/null 2>&1 || exit 1; echo owned > "$2"; i=0; while kill -0 "$FM_TEST_SUITE_PID" 2>/dev/null && [ "$i" -lt "$FM_TEST_STUB_MAX_BLOCK_SECONDS" ]; do /bin/sleep 1; i=$((i + 1)); done' \
-    _ "$ROOT/bin/fm-lock.sh" "$dir/owned" &
+    _ "$code/bin/fm-lock.sh" "$dir/owned" &
   owner=$!
   for _ in $(seq 1 100); do [ -s "$dir/owned" ] && break; sleep 0.1; done
   [ -s "$dir/owned" ] || fail "the owner harness did not take the session lock"
 
   # shellcheck disable=SC2016  # Expanded by the displaced harness.
-  out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" \
+  out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_ROOT_OVERRIDE="$code" FM_STATE_OVERRIDE="$dir/state" \
     TMUX='' FM_BACKEND=tmux FM_TMUX_CALL_LOG="$dir/tmux.log" \
-    "$dir/displaced/claude" -c '"$1" sm1 --secondmate; echo "rc=$?"' _ "$ROOT/bin/fm-spawn.sh" 2>&1) || rc=$?
+    "$dir/displaced/claude" -c '"$1" sm1 --secondmate; echo "rc=$?"' _ "$code/bin/fm-spawn.sh" 2>&1) || rc=$?
   assert_contains "$out" "rc=7" "the displaced harness's own secondmate spawn must be refused"
   ! grep -q new-window "$dir/tmux.log" 2>/dev/null \
     || fail "a refused secondmate spawn reached the backend: $(cat "$dir/tmux.log")"
 
   # shellcheck disable=SC2016  # Expanded by the displaced harness.
-  run_liveness_leg "$dir" displaced FM_FAKE_TMUX_CURRENT_COMMAND=zsh \
+  run_liveness_leg "$dir" displaced FM_FAKE_TMUX_CURRENT_COMMAND=zsh FM_ROOT_OVERRIDE="$code" \
     "$dir/displaced/claude" -c '"$1"; :' _; pid=$LIVENESS_PID
   wait_for_exit "$pid" 300 || fail "the watcher did not exit on its auto-relaunch wake"
   kill "$owner" 2>/dev/null || true
@@ -3913,7 +3920,7 @@ test_secondmate_liveness_tick_relaunches_beneath_a_displaced_harness() {
   grep -F 'check: secondmate sm1 auto-relaunched' "$dir/watch-displaced.out" >/dev/null \
     || fail "the watcher beneath a displaced harness did not relaunch its secondmate: $(cat "$dir/watch-displaced.out" "$dir/watch-displaced.err")"
   assert_contains "$(cat "$dir/tmux.log")" "new-window" "the secondmate was not launched by its fresh spawn"
-  pass "watch liveness: the watcher's own fresh secondmate spawn keeps its provenance beneath a harness that lost the lock"
+  pass "watch liveness: the watcher's own fresh secondmate spawn keeps its provenance beneath a harness that lost the lock, from a code root whose path holds spaces"
 }
 
 test_secondmate_liveness_tick_relaunches_dead_endpoint_once
