@@ -1,0 +1,22 @@
+scenario=target-available ps=available worker-linger=4s exit-wait=10s
+--- operator terminal
+$ ps -o stat= -p $$
+SN+ 
+ps exit=0
+$ bin/fm-control.sh rttarget-available82255 relaunch --note 'stopped mid-refactor'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fml.iFPImf/home
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fml.iFPImf/home
+warning: /private/tmp/fml.iFPImf/home/data/rttarget-available82255/launch-brief.md records no ship branch; defaulting to legacy branch fm/rttarget-available82255
+warning: /private/tmp/fml.iFPImf/home/data/rttarget-available82255/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+relaunched rttarget-available82255 harness=claude from=claude model=default effort=default backend=tmux endpoint=lab:fm-rttarget-available82255 worktree=/private/tmp/fml.iFPImf/wt
+relaunch exit=0
+--- agent process log (epoch seconds)
+1797633849 agent started, worker pid=82952
+1797633856 foreground agent left; worker still shutting down pid=82952
+1797633861 worker exited pid=82952
+1797633870 REPLACEMENT started, previous worker gone pid=82952
+1797633870 agent started, worker pid=24450
+--- task window
+────────────
+❯
+────────────

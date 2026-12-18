@@ -1,0 +1,23 @@
+scenario=target-denied-interrupt ps=denied worker-linger=12s exit-wait=18s
+--- operator terminal
+$ ps -o stat= -p $$
+ps: Operation not permitted
+ps exit=126
+$ bin/fm-control.sh rttarget-denied-interrupt6335 relaunch --note 'stopped mid-refactor'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fml.cusFRH/home
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fml.cusFRH/home
+warning: /private/tmp/fml.cusFRH/home/data/rttarget-denied-interrupt6335/launch-brief.md records no ship branch; defaulting to legacy branch fm/rttarget-denied-interrupt6335
+warning: /private/tmp/fml.cusFRH/home/data/rttarget-denied-interrupt6335/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+relaunched rttarget-denied-interrupt6335 harness=claude from=claude model=default effort=default backend=tmux endpoint=lab:fm-rttarget-denied-interrupt6335 worktree=/private/tmp/fml.cusFRH/wt
+relaunch exit=0
+--- agent process log (epoch seconds)
+1797633932 agent started, worker pid=7150
+1797633938 Escape received pid=7070
+1797633938 foreground agent left; worker still shutting down pid=7150
+1797633950 worker exited pid=7150
+1797633960 REPLACEMENT started, previous worker gone pid=7150
+1797633960 agent started, worker pid=46831
+--- task window
+────────────
+❯
+────────────

@@ -1,0 +1,4 @@
+not ok - the refusal should name the incomplete process view (missing: 'native Windows processes')
+--- output ---
+error: control refused for /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/fm-control-relaunch-live-agent.pJzlMa/winview-27703/home/state (ancestry-unresolved). Session is read-only. Rerun bin/fm-session-start.sh to reacquire before retrying.
+suite exit=1

@@ -1,0 +1,1 @@
+ok - fm-control relaunch: the agent it stopped is waited for until it exits, then replaced (ps denied)

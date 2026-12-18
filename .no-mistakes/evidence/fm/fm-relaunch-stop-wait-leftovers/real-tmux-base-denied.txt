@@ -1,0 +1,17 @@
+scenario=base-denied ps=denied worker-linger=14s exit-wait=20s
+--- operator terminal
+$ ps -o stat= -p $$
+ps: Operation not permitted
+ps exit=126
+$ bin/fm-control.sh rtbase-denied41789 relaunch --note 'stopped mid-refactor'
+error: refusing to start an agent for rtbase-denied41789: the recorded worktree /private/tmp/fml.eW8knc/wt already has a live agent process working in it, whatever its recorded endpoint reads from here; stop that agent, or confirm it is not this task's, before launching another
+An agent process is still working in its worktree /private/tmp/fml.eW8knc/wt: pid 42375 (claude).
+error: the replacement agent for rtbase-denied41789 could not be launched on claude
+error: rtbase-denied41789's recorded endpoint holds no agent now, but no replacement was launched because an agent is still working in /private/tmp/fml.eW8knc/wt (pid 42375 (claude)); its original instructions were restored and the durable record was retained
+An agent process is still working in its worktree /private/tmp/fml.eW8knc/wt: pid 42375 (claude).
+relaunch exit=1
+--- agent process log (epoch seconds)
+1797633884 agent started, worker pid=42375
+1797633891 foreground agent left; worker still shutting down pid=42375
+--- task window
+bash-3.2$

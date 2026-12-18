@@ -1,0 +1,17 @@
+ok - fm-control relaunch: a host whose working directories or argv cannot be read refuses before the agent is stopped
+ok - fm-control relaunch: an unidentifiable worktree process refuses before the agent is stopped
+ok - early relaunch refusals (missing note file, malformed configuration, unresolvable data directory, lost task-set lock) name the agent still in the worktree
+ok - refusal note: a symlinked state directory or an ambiguous record is never read for the survivor diagnostic
+ok - refusal survivor: the session-start and watcher first-line summaries carry the pid beside the reason
+ok - fm-control relaunch: pending-composer and journal-write refusals name the agent still in the worktree
+ok - fm-spawn --relaunch: a secondmate relaunch checks the home it launches in, not a stale recorded worktree
+ok - fm-control relaunch: a brief backup that cannot be taken refuses before the note is appended
+ok - fm-spawn --relaunch: refuses and names a raw-launch worker still working in the worktree
+ok - fm-control relaunch: refuses and names the pid of an agent still working in the worktree
+not ok - the relaunch did not keep checking the agent it stopped after the stop was submitted
+error: refusing to start an agent for rl91-rlt68831: the recorded worktree /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/sel.wpTmvD/settling-denied-20925/wt already has a live agent process working in it, whatever its recorded endpoint reads from here; stop that agent, or confirm it is not this task's, before launching another
+An agent process is still working in its worktree /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/sel.wpTmvD/settling-denied-20925/wt: pid 46614 (claude).
+error: the replacement agent for rl91-rlt68831 could not be launched on claude
+error: rl91-rlt68831's recorded endpoint holds no agent now, but no replacement was launched because an agent is still working in /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/sel.wpTmvD/settling-denied-20925/wt (pid 46614 (claude)); its original instructions were restored and the durable record was retained
+An agent process is still working in its worktree /private/var/folders/3w/swtxkf_x6pd1z2yd06rgwkqm0000gn/T/sel.wpTmvD/settling-denied-20925/wt: pid 46614 (claude).
+exit=1
