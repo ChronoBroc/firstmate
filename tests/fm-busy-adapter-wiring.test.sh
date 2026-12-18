@@ -1270,14 +1270,7 @@ test_secondmate_omp_extension_reports_busy_without_a_parent_turnend() {
   [ ! -e "$state/$id.turn-ended" ] || fail "omp secondmate turn_end touched the parent's turn-ended marker"
   out=$(classify omp "$id" "$state")
   [ "$out" = "busy fm-spawn" ] || fail "omp secondmate turn_end must stay a notification, got '$out'"
-  # drive_pi_ext has no agent_end mode. Fire the omp handler through node.
-  EXT_PATH="$ext" node --input-type=module <<'EOF'
-import { pathToFileURL } from "node:url";
-const mod = await import(pathToFileURL(process.env.EXT_PATH).href);
-const handlers = {};
-mod.default({ on: (name, fn) => { handlers[name] = fn; } });
-await handlers["agent_end"]({ willContinue: false }, {});
-EOF
+  out=$(drive_pi_ext "$ext" agent-end) || fail "omp secondmate agent_end drive failed: $out"
   out=$(classify omp "$id" "$state")
   [ "$out" = "idle omp-ext" ] || fail "omp secondmate agent_end must classify idle omp-ext, got '$out'"
   pass "an omp secondmate names only the out-of-home busy extension and does not emit a parent turn-end"

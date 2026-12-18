@@ -253,7 +253,9 @@ def exercise():
         busy = '"$B/fm-busy-event.sh"'
         rc, gen = run(a, busy + ' arm "$FM_HOME/parent" child')
         assert not rc
-        # The argv each generated secondmate lifecycle writer passes.
+        # Writer calls for each lifecycle event shape. Only the Claude apply
+        # calls name the child home; the rest bind it from the parent's task
+        # metadata, as an older hook without --session-home does.
         writers = [(f"claude-hook {e}", f"apply {v} --source claude-hook --event {e} --session-home \"$FM_HOME\"")
                    for e, v in (("user-prompt-submit", "busy"), ("stop-failure", "idle"), ("session-end", "idle"))]
         writers += [("claude-hook progress", "progress"),

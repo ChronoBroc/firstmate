@@ -62,7 +62,7 @@ make_refusal_path_home() {  # <dir-path> <idle|healthy|daemon|stale> -> prints d
       ;;
   esac
   seed_owner_records "$dir"
-  printf 'sm-test-1\n' > "$dir/.fm-secondmate-home"
+  printf 'sm\n' > "$dir/.fm-secondmate-home"
   mkdir -p "$dir/parent-state"
   gen=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/parent-state" sm) || return 1
   printf 'writer=%s\nstate=%s\nid=sm\ngen=%s\n' "$ROOT/bin/fm-busy-event.sh" "$dir/parent-state" "$gen" > "$dir/.fm-busy-stop"
