@@ -630,10 +630,11 @@ fm_harness_ancestry_pids() {
 }
 
 # Print the outermost pid of this session's contiguous harness run for callers
-# that need that ancestry identity. This is not necessarily the pid written to
-# the session lock: fm_session_lock_anchor_pid owns that choice and uses a
-# trusted Claude session's model-loop pid instead. Every non-Claude harness
-# reports a single pid, so this remains its innermost match unchanged.
+# that need that ancestry identity. This is not necessarily the pid that
+# acquisition registers: fm_session_loop_in (through fm_session_lock_anchor_pid)
+# owns that choice, taking CLAUDE_PID only when it is the innermost verified
+# Claude process, or else a complete single-process run. Every non-Claude
+# harness reports a single pid, so this remains its innermost match unchanged.
 fm_harness_ancestry_pid() {
   local pids
   pids=$(fm_harness_ancestry_pids) || return 1
@@ -797,27 +798,33 @@ fm_session_lock_pid_blocks_reclaim() {
 # bridged to its front-end by a shared daemon, and when that bridge is recycled
 # the contiguous claude-named ancestry from a hook to the recorded lock owner
 # breaks while the owner pid stays alive, so ancestry alone reads the session's
-# own lock as another live session's. The id is the one identity that survives
-# the recycling, so it is accepted as a second ownership signal - but only from
-# an environment proven to belong to the current Claude run.
+# own lock as another live session's. In a legacy home, one without a
+# published owner record, the id is accepted as a second continuity signal -
+# but only from an environment proven to belong to the current Claude run.
+# A registered home never relies on the id: its owner is the registered
+# model-loop process and birth (fm_main_decide), so that owner keeps the lock
+# across /clear or any other change of id, and a different process with the
+# same id gains nothing.
 #
-# Trust gate: CLAUDE_PID must be a Claude-shaped member of this process's
-# contiguous harness ancestry. An id merely retained in a helper environment
-# fails that membership and is ignored: a hand-started Pi or codex primary under
-# a Claude pane still carries the pane's CLAUDE_CODE_SESSION_ID and CLAUDE_PID,
-# and must never own a lock with them. On Windows the ancestry is that tagged
-# CLAUDE_PID itself, so this membership is no secondary check there; the
-# FM_WIN_HARNESS_PID_VARS comment owns that limitation. Ids are read from the
-# environment only, never from ps argv, where prompts and briefs are visible.
+# Trust gate: CLAUDE_PID must be the innermost process of this process's
+# contiguous harness ancestry and a verified Claude process. A CLAUDE_PID found
+# further out is inherited from a launcher and trusts nothing, as does an id
+# merely retained in a helper environment: a hand-started Pi or codex primary
+# under a Claude pane still carries the pane's CLAUDE_CODE_SESSION_ID and
+# CLAUDE_PID, and must never own a lock with them. On Windows the ancestry is
+# that tagged CLAUDE_PID itself, so this check is no secondary evidence there;
+# the FM_WIN_HARNESS_PID_VARS comment owns that limitation. Ids are read from
+# the environment only, never from ps argv, where prompts and briefs are
+# visible.
 #
-# A --fork-session successor mints a new id, so it stays a foreign live owner
-# until the pre-fork process exits; that is the safe direction and a documented
-# non-goal. A second live copy of one session under the same id - a running
-# session resumed again elsewhere - shares that id, so the id alone never
-# proves ownership: a same-id caller owns a lock outside its ancestry only
-# through positive continuity with the live recorded model-loop anchor
-# (fm_session_lock_decide). A sidecar without an anchor, as every pre-anchor
-# sidecar is, proves no continuity.
+# In a legacy home a --fork-session successor mints a new id, so it stays a
+# foreign live owner until the pre-fork process exits; that is the safe
+# direction and a documented non-goal. A second live copy of one session under
+# the same id - a running session resumed again elsewhere - shares that id, so
+# the id alone never proves ownership: a same-id caller owns a legacy lock
+# outside its ancestry only through positive continuity with the live
+# recorded model-loop anchor (fm_session_lock_decide). A sidecar without an
+# anchor, as every pre-anchor sidecar is, proves no continuity.
 
 # Print the Claude session id this process may own with, or return 1, or 2 when
 # CLAUDE_PID, plain or tagged, is the innermost ancestry process but could not

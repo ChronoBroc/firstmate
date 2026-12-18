@@ -332,9 +332,11 @@ register_main() {
   if [ -e "$file" ] || [ -L "$file" ]; then
     [ -f "$file" ] && [ ! -L "$file" ] && IFS= read -r old < "$file" || return 1
   fi
-  birth=$(fm_main_birth "$me" 2>/dev/null) || return 1
+  birth=$(fm_main_birth "$me" 2>/dev/null) && fm_main_birth_valid "$birth" || return 1
   printf -v prefix 'v1\t%s\t%s\t%s\t' "$home" "$me" "$birth"
   case "$old" in
+    "$prefix"*$'\t'*) registration="$prefix$$.$RANDOM.$RANDOM"
+       atomic_record "$file" "$registration" || return 1 ;;
     "$prefix"?*) registration=$old ;;
     *) registration="$prefix$$.$RANDOM.$RANDOM"
        if [ "${FM_MAIN_LOOP:-}" != "$me" ]; then
@@ -356,7 +358,9 @@ begin_publication() {
   local line=$1 line_birth tmp name
   [ -n "${registration:-}" ] || owner_error 'cannot verify the main process birth'
   if [ "$line" = "$me" ]; then line_birth=$birth
-  else line_birth=$(fm_main_birth "$line") || owner_error 'cannot verify the front-end birth'
+  else
+    line_birth=$(fm_main_birth "$line") || line_birth=
+    fm_main_birth_valid "$line_birth" || owner_error 'cannot verify the front-end birth'
   fi
   printf -v publication '%s\t%s\t%s\t%s' "$registration" "$line" "$line_birth" "$$.$RANDOM.$RANDOM"
   tmp=$(mktemp -d "$STATE/.preimage.XXXXXX") || owner_error 'cannot stage lock publication'

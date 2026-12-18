@@ -307,12 +307,23 @@ def exercise():
             side.write_text(f"S1\nanchor={a.pid}\nanchor-start={bad}\n")
             seen = run(b, '"$B/fm-lock.sh" status')[1]
             rc, out = run(b, cmd)
-            check(rc == 1 and not lock.exists() and not owner.exists() and not seen.startswith("lock: stale"),
+            check(rc == 1 and not lock.exists() and not owner.exists()
+                  and seen == f"lock: unknown (recorded model-loop anchor pid {a.pid} has not been shown to have"
+                              " exited, but its identity cannot be verified)\n",
                   f"a malformed sidecar start {bad!r} does not release a live original: {seen!r}")
         reset()
         side.write_text(f"S1\nanchor={a.pid}\nanchor-start={a_start}\n")
-        check(run(b, cmd)[0] == 1 and run(a, cmd)[0] == 0 and lock.read_text() == f"{a.pid}\n",
-              "a well-formed matching sidecar start still identifies the original")
+        # A registration an earlier attempt left with an extra field is not
+        # reused: the publication must stay one the owner can read back.
+        (state / ".main-sessions").mkdir()
+        (state / ".main-sessions" / str(a.pid)).write_text(
+            f"v1\t{state.resolve()}\t{a.pid}\t{birth(a.pid)}\ttoken\textra\n")
+        seen = run(b, '"$B/fm-lock.sh" status')[1]
+        check(seen == f"lock: held by live harness pid {a.pid}\n" and run(b, cmd)[0] == 1
+              and run(a, cmd)[0] == 0 and lock.read_text() == f"{a.pid}\n",
+              f"a well-formed matching sidecar start still identifies the original: {seen!r}")
+        check(run(a, cmd)[0] == 0 and run(b, cmd)[0] == 1 and "\textra" not in owner.read_text(),
+              "a malformed leftover registration is replaced by one the owner reads back")
         reset()
         lock.write_text(f"{front}\n")
         side.write_text("S1\n")
