@@ -598,8 +598,12 @@ fm_session_lock_inspect() {  # <state>
     _fm_session_lock_inspect_registered "$pid"
     [ "$FM_LOCK_INSPECT_STATE" = stale ] || return 0
     case "$pid" in *[1-9]*) ;; *) pid= ;; esac
-    if [ "$pid" = "$FM_MAIN_LINE" ] || [ "$pid" = "$FM_MAIN_LOOP" ] || ! fm_session_pid_valid "$pid"; then
+    if [ "$pid" = "$FM_MAIN_LINE" ] || [ "$pid" = "$FM_MAIN_LOOP" ]; then
       pid=
+    elif ! fm_session_pid_valid "$pid"; then
+      pid=
+      # shellcheck disable=SC2034 # Output global, read by lock status and inbox ready.
+      FM_LOCK_INSPECT_PID=$FM_MAIN_LINE
     else
       # shellcheck disable=SC2034 # Output globals, read by lock status and inbox ready.
       FM_LOCK_INSPECT_STATE=unknown FM_LOCK_INSPECT_LIVE_HARNESS=unknown

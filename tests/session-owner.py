@@ -433,8 +433,12 @@ def exercise():
                           and seen == f"lock: held by live harness pid {a.pid}\n",
                           f"a surviving recorded front-end still blocks reclaim, {name} lock")
                 else:
-                    check(rc == 0 and lock.read_text() == f"{b.pid}\n" and seen.startswith("lock: stale"),
-                          f"a departed recorded front-end allows reclaim, {name} lock")
+                    # Stale names the departed process line 1 records, or the
+                    # departed published front-end when line 1 names none.
+                    named = text.strip() if name in ("dead loop", "dead") else str(a.pid)
+                    check(rc == 0 and lock.read_text() == f"{b.pid}\n"
+                          and seen == f"lock: stale (pid {named} dead or not a harness)\n",
+                          f"a departed recorded front-end allows reclaim, {name} lock: {seen!r}")
             reset()
             register(gone.pid, earlier(a_birth), gone.pid, earlier(a_birth))
             side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
