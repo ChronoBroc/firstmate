@@ -452,13 +452,22 @@ take_grant() {
   rm -f "$grant" || owner_error 'cannot consume recovery grant'
 }
 
-# A surviving registered loop may repair a missing or damaged lock. Moving
-# line 1 off its published front-end takes the guarded re-anchor path.
+# A surviving registered loop may repair a missing or damaged lock. After the
+# loop departs, its published front-end still holds the home against any caller
+# outside it until that incarnation departs too. Moving line 1 off a published
+# front-end takes the guarded re-anchor path.
 repair_registered_lock() {  # <refusal>
   fm_main_owner_read "$STATE" || owner_error "$1"
-  fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH" && return 0
-  [ "$me" = "$FM_MAIN_LOOP" ] && [ "$birth" = "$FM_MAIN_BIRTH" ] || owner_error "$1"
-  [ "$FM_MAIN_LINE" != "$me" ] || return 0
+  if fm_main_departed "$FM_MAIN_LOOP" "$FM_MAIN_BIRTH"; then
+    [ "$FM_MAIN_LINE" != "$FM_MAIN_LOOP" ] && ! fm_main_departed "$FM_MAIN_LINE" "$FM_MAIN_LINE_BIRTH" || return 0
+    if ! fm_harness_pid_listed "$FM_MAIN_LINE" "$pids" || [ "$(fm_main_birth "$FM_MAIN_LINE" 2>/dev/null)" != "$FM_MAIN_LINE_BIRTH" ]; then
+      FM_SESSION_LOCK_DECISION=none FM_SESSION_LOCK_DECISION_REASON=
+      refuse_live_owner "$FM_MAIN_LINE"
+    fi
+  else
+    [ "$me" = "$FM_MAIN_LOOP" ] && [ "$birth" = "$FM_MAIN_BIRTH" ] || owner_error "$1"
+    [ "$FM_MAIN_LINE" != "$me" ] || return 0
+  fi
   fm_lock_acquire_wait_max "$LEASE_LOCK" "$LEASE_LOCK_WAIT" || owner_error 'lease command still running'
   LEASE_LOCK_HELD=1
   REANCHOR=$FM_MAIN_LINE
@@ -541,9 +550,8 @@ old=
 if [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ]; then
   if [ -e "$STATE/.lock-owner" ] || [ -e "$STATE/.lock-format" ]; then
     repair_registered_lock 'missing lock with another surviving owner'
-  else
-    decide_prior_owner
   fi
+  decide_prior_owner
 else
   if [ ! -f "$LOCK" ] || [ -L "$LOCK" ]; then
     echo "error: session lock is not a regular file; operate read-only until resolved" >&2

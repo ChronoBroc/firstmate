@@ -313,10 +313,33 @@ def exercise():
         rc, out = run(b, cmd)
         check(stale.startswith("lock: stale") and rc == 0 and lock.read_text() == f"{b.pid}\n",
               "a reused departed front-end pid does not block reclaim")
-        reset()
-        register(gone.pid, earlier(a_birth), a.pid, a_birth)
-        rc, out = run(b, cmd)
-        check(rc == 1 and lock.read_text() == f"{a.pid}\n", "a surviving recorded front-end still blocks reclaim")
+        for name, text in (("intact", f"{a.pid}\n"), ("missing", None), ("damaged", "garbage\n")):
+            for front_birth, held in ((a_birth, True), (earlier(a_birth), False)):
+                reset()
+                register(gone.pid, earlier(a_birth), a.pid, front_birth)
+                if text is None:
+                    lock.unlink()
+                else:
+                    lock.write_text(text)
+                records = owner.read_bytes()
+                rc, out = run(b, cmd)
+                if held:
+                    check(rc == 1 and (lock.read_text() if lock.exists() else None) == text
+                          and owner.read_bytes() == records and f"pid {a.pid}" in out,
+                          f"a surviving recorded front-end still blocks reclaim, {name} lock")
+                else:
+                    check(rc == 0 and lock.read_text() == f"{b.pid}\n",
+                          f"a departed recorded front-end allows reclaim, {name} lock")
+            reset()
+            register(gone.pid, earlier(a_birth), gone.pid, earlier(a_birth))
+            side.write_text(f"S1\nanchor={a.pid}\nanchor-start={start(a.pid)}\n")
+            if text is None:
+                lock.unlink()
+            else:
+                lock.write_text(text)
+            rc, out = run(b, cmd)
+            check(rc == 1 and (lock.read_text() if lock.exists() else None) == text and f"pid {a.pid}" in out,
+                  f"a conflicting live sidecar anchor blocks reclaim, {name} lock")
         reset()
         register(a.pid, earlier(a_birth), a.pid, earlier(a_birth))
         record = state / ".main-sessions" / str(a.pid)
