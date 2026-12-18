@@ -483,7 +483,7 @@ test_stale_path_skips_a_stopped_worker() {
 }
 
 test_stopped_paused_worker_keeps_its_due_recheck() {
-  local dir past pid i ack
+  local dir past pid i
   dir=$(new_case paused-due)
   past=$(( $(date +%s) - 60 ))
   add_task "$dir" t1 scout "paused [at=$past]: rate limit resets, until $(date -u -r "$past" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$past" +%Y-%m-%dT%H:%M:%SZ), then resuming"
@@ -503,8 +503,7 @@ test_stopped_paused_worker_keeps_its_due_recheck() {
     kill_tree "$pid"
     wait "$pid" 2>/dev/null || true
     ! grep -qF 'declared clearing time has passed' "$dir/watch.out" || break
-    ack=$(run_env "$dir" "$ROOT/bin/fm-wake-drain.sh" | sed -n 's/^WAKE_ACK_REQUIRED: //p' | tail -n 1)
-    [ -z "$ack" ] || run_env "$dir" bash -c "$ack" >/dev/null
+    ack_wakes "$dir"
   done
   assert_grep 'declared clearing time has passed' "$dir/watch.out" \
     "a stopped paused worker whose declared time passed must still be rechecked"
@@ -543,10 +542,18 @@ test_exit_only_if_idle_refuses_busy() {
   pass "fm-control exit --only-if-idle defers a busy agent with nothing sent"
 }
 
+ack_wakes() {  # <case-dir>
+  local ack through generation
+  ack=$(run_env "$1" "$ROOT/bin/fm-wake-drain.sh" 2>&1 | sed -n 's/^WAKE_ACK_REQUIRED: after handling completes run bin\/fm-wake-drain\.sh --ack-through \([0-9][0-9]*\) --recovery-generation \([A-Za-z0-9._:-]*\)$/\1 \2/p' | tail -n 1)
+  [ -n "$ack" ] || return 0
+  read -r through generation <<< "$ack"
+  run_env "$1" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$through" --recovery-generation "$generation" >/dev/null 2>&1
+}
+
 # --- 8. the watcher's own sweep keeps its provenance under a displaced harness -
 
 test_watcher_sweep_beneath_a_displaced_harness() {
-  local dir owner out pid i ack
+  local dir owner out pid i
   dir=$(new_case 'displaced')
   add_task "$dir" t1 scout "done [at=$(date +%s)]: report written"
   config "$dir" 'done_after=0'
@@ -577,8 +584,7 @@ test_watcher_sweep_beneath_a_displaced_harness() {
     kill_tree "$pid"
     wait "$pid" 2>/dev/null || true
     [ ! -s "$dir/fake/literal" ] || break
-    ack=$(run_env "$dir" "$ROOT/bin/fm-wake-drain.sh" | sed -n 's/^WAKE_ACK_REQUIRED: //p' | tail -n 1)
-    [ -z "$ack" ] || run_env "$dir" bash -c "$ack" >/dev/null
+    ack_wakes "$dir"
   done
   assert_equals "/exit" "$(cat "$dir/fake/literal")" "the watcher's sweep must stop the idle worker"
   assert_present "$dir/home/state/t1.session-stopped"
