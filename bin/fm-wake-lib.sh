@@ -2303,6 +2303,62 @@ fm_treehouse_slot_owner_state() {  # <worktree> <task-id>
   fi
 }
 
+fm_treehouse_require_exclusive_record() {
+  local record_meta=$1 record_id=$2 record_state=$3 slot=$4 operation=$5
+  local state_dir other other_id field other_path
+  fm_local_firstmate_state_dirs "$record_state" || {
+    echo "REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed" >&2
+    return 1
+  }
+  for state_dir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+    for other in "$state_dir"/*.meta; do
+      [ -f "$other" ] && [ ! -L "$other" ] || continue
+      # Identity, not spelling: the same record reached through a differently
+      # resolved state dir (e.g. a symlinked $FM_HOME) is still this record. A
+      # differently named hardlink is another task's record, so the name must
+      # match too.
+      [ "${other##*/}" = "${record_meta##*/}" ] && [ "$other" -ef "$record_meta" ] && continue
+      other_id=$(basename "$other" .meta)
+      for field in worktree home; do
+        other_path=$(fm_meta_get "$other" "$field")
+        [ -n "$other_path" ] || continue
+        [ "$other_path" -ef "$slot" ] || continue
+        echo "REFUSED: task $record_id's recorded worktree $slot is also task $other_id's recorded $field." >&2
+        if [ "$operation" = relaunch ]; then
+          echo "Cannot prove which record owns the slot. Reconcile the records before relaunch." >&2
+          return 1
+        fi
+        echo "Returning that pool slot would kill $other_id's processes and reset its copy, so nothing was changed - not even with --force." >&2
+        echo "Reconcile whichever record is wrong (bin/fm-crew-state.sh $record_id; bin/fm-crew-state.sh $other_id), then re-run teardown." >&2
+        return 1
+      done
+    done
+  done
+}
+
+# A current claim distinguishes the successor from stale records. Legacy
+# slots without a claim require a unique record across all local homes.
+fm_treehouse_require_relaunch_owner() {
+  local meta=$1 id=$2 project slot
+  project=$(fm_meta_get "$meta" project)
+  slot=$(fm_meta_get "$meta" worktree)
+  fm_treehouse_pool_slot "$project" "$slot" || return 0
+  fm_treehouse_slot_owner_state "$slot" "$id"
+  case "$FM_TREEHOUSE_SLOT_OWNER" in
+    mine) return 0 ;;
+    other)
+      echo "REFUSED: cannot relaunch $id in $slot, owned by task $FM_TREEHOUSE_SLOT_OWNER_ID${FM_TREEHOUSE_SLOT_OWNER_HOME:+ (home $FM_TREEHOUSE_SLOT_OWNER_HOME)}" >&2
+      return 1 ;;
+    absent)
+      # shellcheck source=bin/fm-secondmate-registry-lib.sh
+      . "$FM_WAKE_LIB_DIR/fm-secondmate-registry-lib.sh" || return 1
+      fm_treehouse_require_exclusive_record "$meta" "$id" "${meta%/*}" "$slot" relaunch ;;
+    *)
+      echo "REFUSED: cannot relaunch $id in $slot, unreadable slot-owner claim" >&2
+      return 1 ;;
+  esac
+}
+
 # Drop a task's own claim once its slot is back in the pool. Never removes
 # another task's claim, so a misdirected release cannot strip the evidence that
 # protects the slot's real owner.

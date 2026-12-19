@@ -285,6 +285,53 @@ test_traced_relaunch_keeps_an_armed_pr_poll_authenticated() {
   pass "fm-control relaunch: a traced replacement keeps an armed PR poll authenticated"
 }
 
+test_relaunch_requires_slot_ownership() {
+  local owner=owner$$ stale=stale$$ a b home pid rc=0 other_rc=0 i=0
+  local TMP_ROOT="$TMP_ROOT/pool"
+  a=$(new_case owner "$owner")
+  b=$(new_case stale "$stale")
+  add_ship_task "$a" "$owner"
+  home="$a/home"
+  register_task_tmp "$stale" "$home"
+  mkdir -p "$home/data/$stale"
+  cp "$home/data/$owner/brief.md" "$home/data/$stale/brief.md"
+  sed "s/$owner/$stale/g" "$home/state/$owner.meta" > "$home/state/$stale.meta"
+  cp "$a/fake/cwd" "$b/fake/cwd"
+  printf zsh > "$a/fake/command"
+  echo '{}' > "$TMP_ROOT/treehouse-state.json"
+  printf 'task=%s\nhome=%s\n' "$owner" "$home" > "$a/.fm-slot-owner"
+  printf claude > "$b/fake/command"
+  if RUN_FM_HOME="$home" run_control "$b" "$stale" relaunch --note recover > "$b/out"; then
+    fail "stale control relaunch succeeded"
+  fi
+  assert_contains "$(cat "$b/out")" "$owner" "control refusal must identify owner"
+  [ ! -s "$b/fake/literal" ] || fail "control stopped the stale endpoint"
+  printf zsh > "$b/fake/command"
+
+  FM_FAKE_TRACE_PREPARE="$a/prepared" FM_FAKE_TRACE_RELEASE="$a/release" \
+    run_control "$a" "$owner" relaunch --note recover > "$a/out" &
+  pid=$!
+  while [ ! -e "$a/prepared" ] && kill -0 "$pid" 2>/dev/null && [ "$i" -lt 1000 ]; do
+    /bin/sleep 0.01
+    i=$((i+1))
+  done
+  RUN_FM_HOME="$home" run_spawn "$b" "$stale" --relaunch > "$b/out" || other_rc=$?
+  : > "$a/release"
+  wait "$pid" || rc=$?
+  [ "$rc" = 0 ] && [ "$other_rc" = 1 ] || cat "$a/out" "$b/out"
+  [ -e "$a/prepared" ] || fail "owner never reached launch"
+  [ "$rc" = 0 ] && [ "$other_rc" = 1 ] || fail "only the owner may launch"
+  assert_contains "$(cat "$b/out")" "$owner" "refusal must identify owner"
+  [ ! -s "$b/fake/literal" ] || fail "stale endpoint was touched"
+  [ "$(cat "$a/fake/command")" = claude ] || fail "owner did not launch"
+  rm "$a/.fm-slot-owner"
+  if RUN_FM_HOME="$home" run_spawn "$b" "$stale" --relaunch > "$b/out"; then
+    fail "ambiguous unclaimed slot admitted a replacement"
+  fi
+  assert_contains "$(cat "$b/out")" "$owner" "legacy collision must identify the other record"
+  pass "only the claimant can relaunch in a shared Treehouse slot"
+}
+
 test_relaunch_serializes_concurrent_durable_metadata_publication() {
   local dir control_pid link_pid rc i=0 traceparent prepare launch_release waiting ready release
   dir=$(new_case metadata-race rl28)
@@ -3553,6 +3600,7 @@ test_relaunch_accepts_a_standalone_clone_worktree
 test_relaunch_refusal_of_the_project_primary_checkout_still_leaves_no_replacement
 test_relaunch_preserves_durable_task_metadata
 test_traced_relaunch_keeps_an_armed_pr_poll_authenticated
+test_relaunch_requires_slot_ownership
 test_relaunch_serializes_concurrent_durable_metadata_publication
 test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions
