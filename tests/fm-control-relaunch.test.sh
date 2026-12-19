@@ -336,6 +336,63 @@ test_relaunch_requires_slot_ownership() {
   pass "only the claimant can relaunch in a shared Treehouse slot"
 }
 
+test_relaunch_claim_home_decides_between_same_id_records() {
+  local id=twin$$ TMP_ROOT="$TMP_ROOT/twin-pool" root mate dir other claim command out rc
+  root=$(new_case root "$id")
+  mate=$(new_case mate "$id")
+  add_ship_task "$root" "$id"
+  register_task_tmp "$id" "$mate/home"
+  mkdir -p "$mate/home/data/$id"
+  cp "$root/home/data/$id/brief.md" "$mate/home/data/$id/brief.md"
+  cp "$root/home/state/$id.meta" "$mate/home/state/$id.meta"
+  cp "$root/fake/cwd" "$mate/fake/cwd"
+  echo '{}' > "$TMP_ROOT/treehouse-state.json"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$root/home" \
+    > "$mate/home/.fm-secondmate-parent"
+  printf -- '- mate - test mate (home: %s; scope: tests; projects: proj; added 2026-01-01)\n' "$mate/home" \
+    > "$root/home/data/secondmates.md"
+
+  for claim in "$root/home" "$mate/home" "$TMP_ROOT/gone"; do
+    printf 'task=%s\nhome=%s\n' "$id" "$claim" > "$root/.fm-slot-owner"
+    for dir in "$root" "$mate"; do
+      [ "$claim" != "$dir/home" ] || continue
+      other=$root
+      [ "$dir" != "$root" ] || other=$mate
+      other="$(cd "$other/home/state" && pwd -P)/$id.meta"
+      for command in claude zsh; do
+        printf '%s' "$command" > "$dir/fake/command"
+        out=$(run_control "$dir" "$id" relaunch --note recover); rc=$?
+        expect_code 1 "$rc" "control must refuse the record the claim does not name"$'\n'"$out"
+        assert_contains "$out" "$other" "control refusal must name the other record"
+        [ "$(cat "$dir/fake/command")" = "$command" ] || fail "refused control changed the endpoint"
+      done
+      out=$(run_spawn "$dir" "$id" --relaunch); rc=$?
+      expect_code 1 "$rc" "spawn must refuse the record the claim does not name"$'\n'"$out"
+      assert_contains "$out" "$other" "spawn refusal must name the other record"
+      [ ! -s "$dir/fake/literal" ] || fail "a refused relaunch typed into an endpoint"
+    done
+  done
+
+  printf 'task=%s\nhome=%s\n' "$id" "$mate/home" > "$root/.fm-slot-owner"
+  out=$(run_control "$mate" "$id" relaunch --note recover); rc=$?
+  expect_code 0 "$rc" "the record in the claimed home should relaunch"$'\n'"$out"
+  [ "$(cat "$mate/fake/command")" = claude ] || fail "the claimed home's record did not launch"
+  pass "fm-control relaunch: the claim's home decides between two homes using one task id"
+}
+
+test_relaunch_accepts_a_lone_claimed_record_whose_home_moved() {
+  local id=moved$$ TMP_ROOT="$TMP_ROOT/moved-pool" dir out rc
+  dir=$(new_case moved "$id")
+  add_ship_task "$dir" "$id"
+  echo '{}' > "$TMP_ROOT/treehouse-state.json"
+  printf 'task=%s\nhome=%s\n' "$id" "$TMP_ROOT/old-home" > "$dir/.fm-slot-owner"
+  sed "s/$id/stale$id/g" "$dir/home/state/$id.meta" > "$dir/home/state/stale$id.meta"
+  out=$(run_control "$dir" "$id" relaunch --note recover); rc=$?
+  expect_code 0 "$rc" "a claimed record whose home moved should relaunch"$'\n'"$out"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "the moved home's record did not launch"
+  pass "fm-control relaunch: a lone claimed record relaunches after its home moved"
+}
+
 test_relaunch_refuses_a_standalone_clone_named_by_two_records() {
   local first=clonea$$ second=cloneb$$ dir home id other command out rc
   dir=$(new_case clone-collision "$first")
@@ -3643,6 +3700,8 @@ test_relaunch_refusal_of_the_project_primary_checkout_still_leaves_no_replacemen
 test_relaunch_preserves_durable_task_metadata
 test_traced_relaunch_keeps_an_armed_pr_poll_authenticated
 test_relaunch_requires_slot_ownership
+test_relaunch_claim_home_decides_between_same_id_records
+test_relaunch_accepts_a_lone_claimed_record_whose_home_moved
 test_relaunch_refuses_a_standalone_clone_named_by_two_records
 test_relaunch_serializes_concurrent_durable_metadata_publication
 test_disabled_relaunch_clears_prior_trace_context

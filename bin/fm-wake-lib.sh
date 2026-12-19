@@ -2304,7 +2304,7 @@ fm_treehouse_slot_owner_state() {  # <worktree> <task-id>
 }
 
 fm_treehouse_require_exclusive_record() {
-  local record_meta=$1 record_id=$2 record_state=$3 slot=$4 operation=$5
+  local record_meta=$1 record_id=$2 record_state=$3 slot=$4 operation=$5 only_id=${6:-}
   local state_dir other other_id field other_path
   fm_local_firstmate_state_dirs "$record_state" || {
     echo "REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed" >&2
@@ -2319,13 +2319,14 @@ fm_treehouse_require_exclusive_record() {
       # match too.
       [ "${other##*/}" = "${record_meta##*/}" ] && [ "$other" -ef "$record_meta" ] && continue
       other_id=$(basename "$other" .meta)
+      [ -z "$only_id" ] || [ "$other_id" = "$only_id" ] || continue
       for field in worktree home; do
         other_path=$(fm_meta_get "$other" "$field")
         [ -n "$other_path" ] || continue
         [ "$other_path" -ef "$slot" ] || continue
         echo "REFUSED: task $record_id's recorded worktree $slot is also task $other_id's recorded $field." >&2
         if [ "$operation" = relaunch ]; then
-          echo "Cannot prove which record owns that worker copy. Reconcile the records before relaunch." >&2
+          echo "This record is not proved to own that worker copy; the other record is $other. Reconcile the records before relaunch." >&2
           return 1
         fi
         echo "Returning that pool slot would kill $other_id's processes and reset its copy, so nothing was changed - not even with --force." >&2
@@ -2337,16 +2338,20 @@ fm_treehouse_require_exclusive_record() {
 }
 
 # In a managed slot, a current claim distinguishes the successor from stale
-# records. Every other worker copy, including a legacy slot without a claim,
-# requires a unique record across all local homes.
+# records, and its home decides between local homes that reuse one task id. A
+# claim naming another home still admits a lone record, whose home moved. Every
+# other worker copy, including a legacy slot without a claim, requires a unique
+# record across all local homes.
 fm_treehouse_require_relaunch_owner() {
-  local meta=$1 id=$2 project slot
+  local meta=$1 id=$2 project slot only_id=
   project=$(fm_meta_get "$meta" project)
   slot=$(fm_meta_get "$meta" worktree)
   if fm_treehouse_pool_slot "$project" "$slot"; then
     fm_treehouse_slot_owner_state "$slot" "$id"
     case "$FM_TREEHOUSE_SLOT_OWNER" in
-      mine) return 0 ;;
+      mine)
+        [ ! "$FM_TREEHOUSE_SLOT_OWNER_HOME/state" -ef "${meta%/*}" ] || return 0
+        only_id=$id ;;
       absent) ;;
       other)
         echo "REFUSED: cannot relaunch $id in $slot, owned by task $FM_TREEHOUSE_SLOT_OWNER_ID${FM_TREEHOUSE_SLOT_OWNER_HOME:+ (home $FM_TREEHOUSE_SLOT_OWNER_HOME)}" >&2
@@ -2358,7 +2363,7 @@ fm_treehouse_require_relaunch_owner() {
   fi
   # shellcheck source=bin/fm-secondmate-registry-lib.sh
   . "$FM_WAKE_LIB_DIR/fm-secondmate-registry-lib.sh" || return 1
-  fm_treehouse_require_exclusive_record "$meta" "$id" "${meta%/*}" "$slot" relaunch
+  fm_treehouse_require_exclusive_record "$meta" "$id" "${meta%/*}" "$slot" relaunch "$only_id"
 }
 
 # Drop a task's own claim once its slot is back in the pool. Never removes
