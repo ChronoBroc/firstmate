@@ -311,15 +311,19 @@ test_relaunch_requires_slot_ownership() {
   FM_FAKE_TRACE_PREPARE="$a/prepared" FM_FAKE_TRACE_RELEASE="$a/release" \
     run_control "$a" "$owner" relaunch --note recover > "$a/out" &
   pid=$!
-  while [ ! -e "$a/prepared" ] && kill -0 "$pid" 2>/dev/null && [ "$i" -lt 1000 ]; do
+  while [ ! -e "$a/prepared" ] && kill -0 "$pid" 2>/dev/null && [ "$i" -lt 3000 ]; do
     /bin/sleep 0.01
     i=$((i+1))
   done
+  if [ ! -e "$a/prepared" ]; then
+    : > "$a/release"
+    wait "$pid"
+    fail "owner never reached launch"$'\n'"$(cat "$a/out")"
+  fi
   RUN_FM_HOME="$home" run_spawn "$b" "$stale" --relaunch > "$b/out" || other_rc=$?
   : > "$a/release"
   wait "$pid" || rc=$?
   [ "$rc" = 0 ] && [ "$other_rc" = 1 ] || cat "$a/out" "$b/out"
-  [ -e "$a/prepared" ] || fail "owner never reached launch"
   [ "$rc" = 0 ] && [ "$other_rc" = 1 ] || fail "only the owner may launch"
   assert_contains "$(cat "$b/out")" "$owner" "refusal must identify owner"
   [ ! -s "$b/fake/literal" ] || fail "stale endpoint was touched"
@@ -330,6 +334,44 @@ test_relaunch_requires_slot_ownership() {
   fi
   assert_contains "$(cat "$b/out")" "$owner" "legacy collision must identify the other record"
   pass "only the claimant can relaunch in a shared Treehouse slot"
+}
+
+test_relaunch_refuses_a_standalone_clone_named_by_two_records() {
+  local first=clonea$$ second=cloneb$$ dir home id other command out rc
+  dir=$(new_case clone-collision "$first")
+  add_ship_task "$dir" "$first" codex
+  home="$dir/home"
+  register_task_tmp "$second" "$home"
+  printf codex > "$dir/fake/becomes"
+  git -C "$dir/proj" worktree remove --force "$dir/wt"
+  git clone -q "$dir/proj" "$dir/wt"
+  mkdir -p "$home/data/$second"
+  cp "$home/data/$first/brief.md" "$home/data/$second/brief.md"
+  sed "s/$first/$second/g" "$home/state/$first.meta" > "$home/state/$second.meta"
+  printf 'fm-%s\n' "$first" "$second" > "$dir/fake/windows"
+  printf 'task=%s\nhome=%s\n' "$first" "$home" > "$dir/.fm-slot-owner"
+
+  for id in "$first" "$second"; do
+    other=$first
+    [ "$id" != "$first" ] || other=$second
+    for command in codex zsh; do
+      printf '%s' "$command" > "$dir/fake/command"
+      out=$(run_control "$dir" "$id" relaunch --note recover); rc=$?
+      expect_code 1 "$rc" "control must refuse a clone shared by two records"$'\n'"$out"
+      assert_contains "$out" "task $other's recorded worktree" "control refusal must name the other record"
+      [ "$(cat "$dir/fake/command")" = "$command" ] || fail "refused control changed the endpoint"
+    done
+    out=$(run_spawn "$dir" "$id" --relaunch); rc=$?
+    expect_code 1 "$rc" "spawn must refuse a clone shared by two records"$'\n'"$out"
+    assert_contains "$out" "task $other's recorded worktree" "spawn refusal must name the other record"
+  done
+  [ ! -s "$dir/fake/literal" ] || fail "a refused relaunch typed into an endpoint"
+
+  rm "$home/state/$second.meta"
+  out=$(run_control "$dir" "$first" relaunch --note recover); rc=$?
+  expect_code 0 "$rc" "a clone with one remaining record should relaunch"$'\n'"$out"
+  [ "$(cat "$dir/fake/command")" = codex ] || fail "the remaining record did not launch"
+  pass "fm-control relaunch: a standalone clone named by two records refuses until one remains"
 }
 
 test_relaunch_serializes_concurrent_durable_metadata_publication() {
@@ -3601,6 +3643,7 @@ test_relaunch_refusal_of_the_project_primary_checkout_still_leaves_no_replacemen
 test_relaunch_preserves_durable_task_metadata
 test_traced_relaunch_keeps_an_armed_pr_poll_authenticated
 test_relaunch_requires_slot_ownership
+test_relaunch_refuses_a_standalone_clone_named_by_two_records
 test_relaunch_serializes_concurrent_durable_metadata_publication
 test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions

@@ -2325,7 +2325,7 @@ fm_treehouse_require_exclusive_record() {
         [ "$other_path" -ef "$slot" ] || continue
         echo "REFUSED: task $record_id's recorded worktree $slot is also task $other_id's recorded $field." >&2
         if [ "$operation" = relaunch ]; then
-          echo "Cannot prove which record owns the slot. Reconcile the records before relaunch." >&2
+          echo "Cannot prove which record owns that worker copy. Reconcile the records before relaunch." >&2
           return 1
         fi
         echo "Returning that pool slot would kill $other_id's processes and reset its copy, so nothing was changed - not even with --force." >&2
@@ -2336,27 +2336,29 @@ fm_treehouse_require_exclusive_record() {
   done
 }
 
-# A current claim distinguishes the successor from stale records. Legacy
-# slots without a claim require a unique record across all local homes.
+# In a managed slot, a current claim distinguishes the successor from stale
+# records. Every other worker copy, including a legacy slot without a claim,
+# requires a unique record across all local homes.
 fm_treehouse_require_relaunch_owner() {
   local meta=$1 id=$2 project slot
   project=$(fm_meta_get "$meta" project)
   slot=$(fm_meta_get "$meta" worktree)
-  fm_treehouse_pool_slot "$project" "$slot" || return 0
-  fm_treehouse_slot_owner_state "$slot" "$id"
-  case "$FM_TREEHOUSE_SLOT_OWNER" in
-    mine) return 0 ;;
-    other)
-      echo "REFUSED: cannot relaunch $id in $slot, owned by task $FM_TREEHOUSE_SLOT_OWNER_ID${FM_TREEHOUSE_SLOT_OWNER_HOME:+ (home $FM_TREEHOUSE_SLOT_OWNER_HOME)}" >&2
-      return 1 ;;
-    absent)
-      # shellcheck source=bin/fm-secondmate-registry-lib.sh
-      . "$FM_WAKE_LIB_DIR/fm-secondmate-registry-lib.sh" || return 1
-      fm_treehouse_require_exclusive_record "$meta" "$id" "${meta%/*}" "$slot" relaunch ;;
-    *)
-      echo "REFUSED: cannot relaunch $id in $slot, unreadable slot-owner claim" >&2
-      return 1 ;;
-  esac
+  if fm_treehouse_pool_slot "$project" "$slot"; then
+    fm_treehouse_slot_owner_state "$slot" "$id"
+    case "$FM_TREEHOUSE_SLOT_OWNER" in
+      mine) return 0 ;;
+      absent) ;;
+      other)
+        echo "REFUSED: cannot relaunch $id in $slot, owned by task $FM_TREEHOUSE_SLOT_OWNER_ID${FM_TREEHOUSE_SLOT_OWNER_HOME:+ (home $FM_TREEHOUSE_SLOT_OWNER_HOME)}" >&2
+        return 1 ;;
+      *)
+        echo "REFUSED: cannot relaunch $id in $slot, unreadable slot-owner claim" >&2
+        return 1 ;;
+    esac
+  fi
+  # shellcheck source=bin/fm-secondmate-registry-lib.sh
+  . "$FM_WAKE_LIB_DIR/fm-secondmate-registry-lib.sh" || return 1
+  fm_treehouse_require_exclusive_record "$meta" "$id" "${meta%/*}" "$slot" relaunch
 }
 
 # Drop a task's own claim once its slot is back in the pool. Never removes
