@@ -1870,7 +1870,8 @@ The check runs with only `HOME`, `PATH`, `TMPDIR`, `USER`, `LOGNAME`, and the pi
 
 At the same point, with or without a pin, a Codex launch that names a model is checked against the model catalog of the store it launches on, read with `codex debug models`.
 A model that account's own catalog omits refuses the launch, naming the model, the store, and the models the account offers.
-When the account's own catalog cannot be established, for example signed out, offline, on `backend=t3code`, or when an unpinned pane carries a Codex credential variable, the launch proceeds with a notice.
+When the account's own catalog cannot be established, for example signed out, offline, on `backend=t3code`, or when an unpinned worker inherits a Codex credential variable, the launch proceeds with a notice.
+Without a pin, `CODEX_HOME` and those credential variables count only when they pass [`config/launch-env-allowlist`](#worker-launch-environment-configlaunch-env-allowlist), if that file exists.
 A raw launch command, or a launch with no model, is not checked.
 
 A pinned Claude launch also unsets the environment credentials Claude ranks above a stored login, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the Bedrock and Vertex switches ([authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence)).
@@ -1890,7 +1891,7 @@ Crewmates and scouts are unaffected, because they launch with hooks disabled.
 A malformed file, a root that is not a readable directory, or a signed-out account refuses the launch and names the file to fix; Firstmate never falls back to the ambient account and never changes a global login or copies a credential.
 The spawn prints the pin as `account=` (plus `account_provider=` for Pi) and records the same fields in the task record, so the session-start digest shows which account each worker launched on.
 
-Quota-array dispatch measures a native Codex candidate on the store its worker would launch on: [`bin/fm-codex-account-quota.sh`](../bin/fm-codex-account-quota.sh) runs `quota-axi --provider codex --profile-only` with `CODEX_HOME` set to the `config/codex-account` store (`~/.codex` for `ordinary`), else the `CODEX_HOME` the worker's pane inherits (on tmux, the destination session's then the global tmux environment, not the caller's own), else `~/.codex`.
+Quota-array dispatch measures a native Codex candidate on the store its worker would launch on: [`bin/fm-codex-account-quota.sh`](../bin/fm-codex-account-quota.sh) runs `quota-axi --provider codex --profile-only` with `CODEX_HOME` set to the `config/codex-account` store (`~/.codex` for `ordinary`), else the `CODEX_HOME` the worker inherits (on tmux, the destination session's then the global tmux environment, not the caller's own; ignored when `config/launch-env-allowlist` exists and does not list it), else `~/.codex`.
 It does not measure a pinned Claude store: a `config/claude-account` pin naming a Claude config directory is still scored against the `default` row.
 Treat that pinned store's quota as unmeasured.
 Per [`AGENTS.md` section 4](../AGENTS.md#4-harness-and-runtime-dispatch), unmeasured quota is disclosed uncertainty that keeps the candidate eligible, never a reason to drop it.

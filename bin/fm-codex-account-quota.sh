@@ -18,7 +18,8 @@
 # An unpinned launch adds no CODEX_HOME, so the worker pane inherits it from
 # the backend that creates the pane, which bin/fm-backend.sh resolves as a
 # spawn does; fm_worker_account_codex_pane_env in bin/fm-worker-account-lib.sh
-# owns what that pane inherits.
+# owns what that launch inherits, including the config/launch-env-allowlist
+# filter.
 # --profile-only reads only that store's credential file, so the row is that
 # store's own quota and never the default ~/.codex login's. QUOTA_AXI_SNAPSHOT
 # is removed from the read so a shared fixture cannot answer for the store.
@@ -124,7 +125,7 @@ if [ -n "$SELECTION" ]; then
   STORE=${STORE%%$'\t'*}
 else
   fm_backend_resolve 2>/dev/null
-  STORE=$(fm_worker_account_codex_pane_env "$FM_BACKEND_RESOLVED" | sed -n 's/^CODEX_HOME=//p')
+  STORE=$(fm_worker_account_codex_pane_env "$FM_BACKEND_RESOLVED" "$CONFIG" | sed -n 's/^CODEX_HOME=//p')
   if [ -n "$STORE" ]; then
     ACCOUNT=ambient
   else

@@ -584,7 +584,21 @@ SH
   expect_code 0 "$rc" "a pane credential that outranks the store should launch: $out"
   assert_contains "$out" "the worker's environment sets CODEX_API_KEY" "the notice should name the credential"
   assert_not_contains "$out" "pane-key" "the notice must not print the credential"
-  pass "an unpinned Codex launch is checked on the store its pane inherits"
+  echo '# neither Codex name is forwarded' > "$HOME_DIR/config/launch-env-allowlist"
+  out=$(spawn_ship "$id-filtered" --model gpt-account); rc=$?
+  expect_code 0 "$rc" "a filtered launch should be checked on ~/.codex: $out"
+  assert_not_contains "$out" "notice: cannot establish" "a credential the launch drops must not skip the check"
+  run_pane
+  assert_grep "CODEX_HOME=unset" "$CASE/codex-worker" "the filtered worker should run on ~/.codex"
+  assert_grep "CODEX_API_KEY=unset" "$CASE/codex-worker" "the filtered worker should not receive the pane's key"
+  out=$(spawn_ship "$id-filtered-refused" --model gpt-inherited); rc=$?
+  expect_code 1 "$rc" "a model only the dropped store offers must refuse: $out"
+  assert_refused_before_launch "$id-filtered-refused" "$out" "the Codex account in $HOME_DIR/user-home/.codex"
+  echo CODEX_HOME > "$HOME_DIR/config/launch-env-allowlist"
+  out=$(spawn_ship "$id-listed" --model gpt-inherited); rc=$?
+  expect_code 0 "$rc" "an allowlisted CODEX_HOME should select the checked store: $out"
+  assert_not_contains "$out" "notice: cannot establish" "the allowlisted store's catalog should answer"
+  pass "an unpinned Codex launch is checked on the store its worker inherits"
 }
 
 test_local_secondmate_reads_the_launching_home_pin() {

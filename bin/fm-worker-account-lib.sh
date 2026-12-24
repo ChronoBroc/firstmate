@@ -354,22 +354,38 @@ fm_worker_account_check() {
   return 0
 }
 
-# fm_worker_account_codex_pane_env <backend>
+# fm_worker_account_codex_pane_env <backend> <config-dir>
 # Prints, as NAME=value lines, the CODEX_HOME and Codex credential variables a
-# new unpinned worker pane inherits. On tmux that is the destination session's
+# new unpinned worker launch inherits. On tmux that is the destination session's
 # environment (the current session inside tmux, else `firstmate`) over tmux's
 # global one, never this process's own; a variable tmux marks removed is
 # omitted. With no tmux server running, or on any other backend, it is this
-# process's environment. The caller must have sourced bin/fm-backend.sh.
+# process's environment. A present <config-dir>/launch-env-allowlist drops every
+# name it does not list, as the launch does, and on Orca
+# <config-dir>/launch-env-tmux-session then names the one tmux session whose
+# local environment answers. The caller must have sourced bin/fm-backend.sh.
 fm_worker_account_codex_pane_env() {
-  local backend=$1 names="CODEX_HOME $FM_WORKER_ACCOUNT_CODEX_SHED" global session='' scoped='' name
-  if [ "$backend" = tmux ] && fm_backend_source tmux >/dev/null 2>&1 &&
+  local backend=$1 allowlist=$2/launch-env-allowlist selector=$2/launch-env-tmux-session
+  local names='' from_tmux='' global='' session='' scoped='' name
+  for name in CODEX_HOME $FM_WORKER_ACCOUNT_CODEX_SHED; do
+    if [ -e "$allowlist" ] || [ -L "$allowlist" ]; then
+      grep -qxF -- "$name" "$allowlist" 2>/dev/null || continue
+    fi
+    names="$names $name"
+  done
+  if [ "$backend" = orca ] && [ -f "$allowlist" ] && [ -f "$selector" ]; then
+    from_tmux=1
+    session="=$(cat "$selector")"
+  elif [ "$backend" = tmux ] && fm_backend_source tmux >/dev/null 2>&1 &&
     global=$(tmux show-environment -g 2>/dev/null); then
+    from_tmux=1
     if [ -n "${TMUX:-}" ]; then
       session=$(fm_backend_tmux_own_session 2>/dev/null)
     else
       session=firstmate
     fi
+  fi
+  if [ -n "$from_tmux" ]; then
     [ -z "$session" ] || scoped=$(tmux show-environment -t "$session" 2>/dev/null) || scoped=
     printf '%s\n%s\n' "$scoped" "$global" | awk -v names="$names" '
       BEGIN { count = split(names, wanted, " "); for (i = 1; i <= count; i++) want[wanted[i]] = 1 }
@@ -583,7 +599,7 @@ fm_worker_account_select() {
         CODEX_HOME=*) root=${inherited#CODEX_HOME=} ;;
         ?*=?*) word=${inherited%%=*} ;;
         esac
-      done <<< "$(fm_worker_account_codex_pane_env "$backend")"
+      done <<< "$(fm_worker_account_codex_pane_env "$backend" "$config")"
       fm_worker_account_codex_model_check "$model" "$root" "$executable" "$backend" "$word"
       return
     fi
