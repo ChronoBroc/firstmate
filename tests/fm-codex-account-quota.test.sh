@@ -259,6 +259,32 @@ test_a_non_tmux_backend_measures_the_callers_store() {
   pass "a non-tmux backend measures the caller's CODEX_HOME store"
 }
 
+test_the_launch_env_allowlist_filters_the_inherited_store() {
+  local out backend
+  new_case allowlist
+  store "$CASE/ambient" 100 1.19
+  store "$CASE/scoped" 50 0.5
+  store "$CASE/user-home/.codex" 7 0.2
+  tmux_env global "CODEX_HOME=$CASE/ambient"
+  tmux_env session-=scoped-source "CODEX_HOME=$CASE/scoped"
+  for backend in tmux herdr; do
+    echo OPENAI_API_KEY > "$HOME_DIR/config/launch-env-allowlist"
+    out=$(run_tool --backend "$backend" --codex-home "$CASE/ambient")
+    assert_contains "$out" "row: default  root=$CASE/user-home/.codex" "an unlisted CODEX_HOME never reaches a $backend worker"
+    echo CODEX_HOME >> "$HOME_DIR/config/launch-env-allowlist"
+    out=$(run_tool --backend "$backend" --codex-home "$CASE/ambient")
+    assert_contains "$out" "row: ambient  root=$CASE/ambient" "a listed CODEX_HOME reaches a $backend worker"
+  done
+  echo scoped-source > "$HOME_DIR/config/launch-env-tmux-session"
+  out=$(run_tool --backend orca --codex-home "$CASE/ambient")
+  assert_contains "$out" "row: ambient  root=$CASE/scoped" "an Orca worker takes a listed CODEX_HOME from the named tmux session"
+  tmux_env session-=scoped-source "-CODEX_HOME"
+  out=$(run_tool --backend orca --codex-home "$CASE/ambient")
+  assert_contains "$out" "row: default  root=$CASE/user-home/.codex" "a CODEX_HOME the named session removes stays unset"
+  assert_tmux_read_only
+  pass "config/launch-env-allowlist decides whether an inherited CODEX_HOME is measured"
+}
+
 test_a_declared_quota_scope_is_printed() {
   local out
   new_case quota-scope
@@ -376,6 +402,7 @@ test_an_unpinned_tmux_home_measures_the_global_store
 test_a_tmux_session_environment_wins_over_the_global_one
 test_a_removed_tmux_codex_home_measures_the_default
 test_a_non_tmux_backend_measures_the_callers_store
+test_the_launch_env_allowlist_filters_the_inherited_store
 test_a_declared_quota_scope_is_printed
 test_an_unpinned_home_without_codex_home_measures_the_default
 test_an_unreadable_store_is_uncertainty

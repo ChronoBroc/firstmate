@@ -40,8 +40,10 @@ fi
   printf 'CLAUDE_CODE_USE_BEDROCK=%s\n' "\${CLAUDE_CODE_USE_BEDROCK-unset}"
 } > '$dir/claude-worker'
 SH
+  fm_fake_codex_catalog "$fakebin" "$dir/codex-catalogs"
   cat > "$fakebin/codex" <<SH
 #!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$fakebin/codex-catalog' "\$@"
 if [ "\${1:-}" = login ] && [ "\${2:-}" = status ]; then
   printf '%s\n' "\${CODEX_HOME-unset}" >> '$dir/codex-checks'
   [ -z "\${CODEX_ACCESS_TOKEN:-}" ] || exit 0
@@ -498,6 +500,107 @@ test_raw_codex_command_under_a_pin() {
   pass "a raw Codex command receives the pin, and one that overrides the account refuses"
 }
 
+test_codex_model_check_under_a_pin() {
+  local out rc id=codex-model model
+  new_case codex-model-pin codex
+  signed_in_codex_root "$CASE/codex-b"
+  fm_codex_account_catalog "$CASE/codex-b"
+  printf '%s\n' "$CASE/codex-b" > "$HOME_DIR/config/codex-account"
+  out=$(CODEX_HOME="$CASE/elsewhere" CODEX_API_KEY=ambient-key spawn_ship "$id-refused" --model gpt-bundled-only); rc=$?
+  expect_code 1 "$rc" "a model the pinned account's catalog omits must refuse: $out"
+  assert_refused_before_launch "$id-refused" "$out" \
+    "Codex model 'gpt-bundled-only' is not in the model catalog of the Codex account in $CASE/codex-b"
+  assert_contains "$out" "that account offers: gpt-shared, gpt-account." "the refusal should name the models the account offers"
+  assert_contains "$out" "CODEX_HOME=$CASE/codex-b codex debug models" "the refusal should say how to see the catalog"
+  if grep -v "^$CASE/codex-b " "$CASE/codex-catalogs"; then fail "only the pinned store's catalog should be read"; fi
+  out=$(spawn_ship "$id-near" --model gpt-accoun); rc=$?
+  expect_code 1 "$rc" "a catalog id must match exactly: $out"
+  for model in gpt-account gpt-hidden; do
+    out=$(spawn_ship "$id-$model" --model "$model"); rc=$?
+    expect_code 0 "$rc" "listed model $model should launch: $out"
+    assert_not_contains "$out" "notice: cannot establish" "a listed model needs no notice"
+    assert_contains "$(cat "$CASE/launch.log")" "--model '$model'" "the listed model should reach the launch"
+  done
+  : > "$CASE/codex-catalogs"
+  out=$(spawn_ship "$id-none"); rc=$?
+  expect_code 0 "$rc" "a launch with no model should be untouched: $out"
+  out=$(spawn_ship "$id-raw" --harness "codex --model gpt-bundled-only"); rc=$?
+  expect_code 0 "$rc" "a raw launch command should be untouched: $out"
+  [ ! -s "$CASE/codex-catalogs" ] || fail "launches without a named model must not read a catalog: $(cat "$CASE/codex-catalogs")"
+  pass "a pinned Codex launch refuses a model its account's catalog omits, before launch"
+}
+
+test_codex_model_check_needs_the_accounts_own_catalog() {
+  local out rc id=codex-unknown case_name
+  new_case codex-model-unknown codex
+  signed_in_codex_root "$CASE/codex-b"
+  printf '%s\n' "$CASE/codex-b" > "$HOME_DIR/config/codex-account"
+  for case_name in bundled overlaid failed timeout garbage empty; do
+    rm -f "$CASE/codex-b/catalog.json" "$CASE/codex-b/catalog-exit"
+    case "$case_name" in
+    overlaid)
+      printf '%s\n' '{"models":[{"slug":"gpt-bundled-only","visibility":"list"},{"slug":"gpt-shared","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"}]}' \
+        > "$CASE/codex-b/catalog.json" ;;
+    failed) echo 3 > "$CASE/codex-b/catalog-exit" ;;
+    timeout) echo 124 > "$CASE/codex-b/catalog-exit" ;;
+    garbage) echo 'not a catalog' > "$CASE/codex-b/catalog.json" ;;
+    empty) echo '{"models":[]}' > "$CASE/codex-b/catalog.json" ;;
+    esac
+    out=$(spawn_ship "$id-$case_name" --model gpt-bundled-only); rc=$?
+    expect_code 0 "$rc" "a $case_name catalog establishes nothing and should launch: $out"
+    assert_contains "$out" "notice: cannot establish which models the worker's Codex account offers" \
+      "a $case_name catalog must launch with a visible notice"
+    assert_contains "$(cat "$CASE/launch.log")" "--model 'gpt-bundled-only'" "the model should reach the launch unvalidated"
+  done
+  pass "a bundled, overlaid, failed, timed-out, malformed, or empty Codex catalog launches with a notice"
+}
+
+test_codex_model_check_without_a_pin() {
+  local out rc id=codex-unpinned
+  new_case codex-model-unpinned codex
+  fm_codex_account_catalog "$HOME_DIR/user-home/.codex"
+  out=$(spawn_ship "$id-default" --model gpt-bundled-only); rc=$?
+  expect_code 1 "$rc" "an unpinned launch should be checked on ~/.codex: $out"
+  assert_refused_before_launch "$id-default" "$out" "the Codex account in $HOME_DIR/user-home/.codex"
+  assert_contains "$out" "env -u CODEX_HOME codex debug models" "the refusal should say how to see the default store's catalog"
+  mv "$FAKEBIN/tmux" "$FAKEBIN/tmux-real"
+  cat > "$FAKEBIN/tmux" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = 'show-environment -g' ]; then cat '$CASE/tmux-global'; exit; fi
+exec '$FAKEBIN/tmux-real' "\$@"
+SH
+  chmod +x "$FAKEBIN/tmux"
+  mkdir -p "$CASE/inherited"
+  printf '%s\n' '{"models":[{"slug":"gpt-inherited","visibility":"list"}]}' > "$CASE/inherited/catalog.json"
+  echo "CODEX_HOME=$CASE/inherited" > "$CASE/tmux-global"
+  out=$(spawn_ship "$id-inherited" --model gpt-inherited); rc=$?
+  expect_code 0 "$rc" "an unpinned launch should be checked on the store its pane inherits: $out"
+  assert_not_contains "$out" "notice: cannot establish" "the inherited store's catalog should answer"
+  out=$(spawn_ship "$id-inherited-refused" --model gpt-account); rc=$?
+  expect_code 1 "$rc" "a model only ~/.codex offers must refuse on the inherited store: $out"
+  assert_refused_before_launch "$id-inherited-refused" "$out" "the Codex account in $CASE/inherited"
+  echo CODEX_API_KEY=pane-key >> "$CASE/tmux-global"
+  out=$(spawn_ship "$id-credential" --model gpt-account); rc=$?
+  expect_code 0 "$rc" "a pane credential that outranks the store should launch: $out"
+  assert_contains "$out" "the worker's environment sets CODEX_API_KEY" "the notice should name the credential"
+  assert_not_contains "$out" "pane-key" "the notice must not print the credential"
+  echo '# neither Codex name is forwarded' > "$HOME_DIR/config/launch-env-allowlist"
+  out=$(spawn_ship "$id-filtered" --model gpt-account); rc=$?
+  expect_code 0 "$rc" "a filtered launch should be checked on ~/.codex: $out"
+  assert_not_contains "$out" "notice: cannot establish" "a credential the launch drops must not skip the check"
+  run_pane
+  assert_grep "CODEX_HOME=unset" "$CASE/codex-worker" "the filtered worker should run on ~/.codex"
+  assert_grep "CODEX_API_KEY=unset" "$CASE/codex-worker" "the filtered worker should not receive the pane's key"
+  out=$(spawn_ship "$id-filtered-refused" --model gpt-inherited); rc=$?
+  expect_code 1 "$rc" "a model only the dropped store offers must refuse: $out"
+  assert_refused_before_launch "$id-filtered-refused" "$out" "the Codex account in $HOME_DIR/user-home/.codex"
+  echo CODEX_HOME > "$HOME_DIR/config/launch-env-allowlist"
+  out=$(spawn_ship "$id-listed" --model gpt-inherited); rc=$?
+  expect_code 0 "$rc" "an allowlisted CODEX_HOME should select the checked store: $out"
+  assert_not_contains "$out" "notice: cannot establish" "the allowlisted store's catalog should answer"
+  pass "an unpinned Codex launch is checked on the store its worker inherits"
+}
+
 test_local_secondmate_reads_the_launching_home_pin() {
   local out rc id=acct-sm sm
   new_case secondmate claude
@@ -839,6 +942,9 @@ test_codex_pin_refuses_a_signed_out_root_despite_an_ambient_token
 test_codex_ordinary_pin_unsets_codex_home
 test_codex_malformed_and_unusable_pins_refuse_before_launch
 test_raw_codex_command_under_a_pin
+test_codex_model_check_under_a_pin
+test_codex_model_check_needs_the_accounts_own_catalog
+test_codex_model_check_without_a_pin
 test_local_secondmate_reads_the_launching_home_pin
 test_no_account_list_keeps_today_and_refuses_account
 test_account_list_launches_the_named_entry

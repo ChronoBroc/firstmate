@@ -778,6 +778,46 @@ SH
   pass "fm-control relaunch: a Codex pin refuses signed out before the old agent stops and carries into the replacement"
 }
 
+test_codex_model_check_refuses_before_stop() {
+  local dir out rc id=rl-codex-model store catalog
+  dir=$(new_case codex-model "$id")
+  add_ship_task "$dir" "$id" codex
+  printf 'codex' > "$dir/fake/command"
+  printf 'codex' > "$dir/fake/becomes"
+  fm_fake_codex_catalog "$dir/fakebin" "$dir/codex-catalogs"
+  cat > "$dir/fakebin/codex" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$dir/fakebin/codex-catalog' "\$@"
+SH
+  chmod +x "$dir/fakebin/codex"
+  mkdir -p "$dir/home/config"
+  cp "$dir/home/state/$id.meta" "$dir/meta-before"
+  for store in "$dir/user-home/.codex" "$dir/codex-b"; do
+    fm_codex_account_catalog "$store"
+    [ "$store" != "$dir/codex-b" ] || printf '%s\n' "$store" > "$dir/home/config/codex-account"
+    out=$(run_control "$dir" "$id" relaunch --model gpt-bundled-only --note "switch model"); rc=$?
+    expect_code 1 "$rc" "a relaunch on a model the account omits must refuse"$'\n'"$out"
+    assert_contains "$out" "Codex model 'gpt-bundled-only' is not in the model catalog of the Codex account in $store" \
+      "the refusal should name the model and the store"
+    [ "$(cat "$dir/fake/command")" = codex ] || fail "an unlisted model must refuse before the running agent stops"
+    [ ! -s "$dir/fake/literal" ] || fail "an unlisted model must refuse before any lifecycle input is sent"
+    cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail "a refused relaunch must leave the task record untouched"
+  done
+  out=$(run_control "$dir" "$id" relaunch --model gpt-account --note "switch model"); rc=$?
+  expect_code 0 "$rc" "a relaunch on a listed model should succeed"$'\n'"$out"
+  assert_not_contains "$out" "notice: cannot establish" "a listed model needs no notice"
+  [ "$(meta_field "$dir" "$id" model)" = gpt-account ] || fail "the relaunched record should carry the listed model"
+  for catalog in bundled unreadable; do
+    rm -f "$store/catalog.json"
+    [ "$catalog" = bundled ] || echo 1 > "$store/catalog-exit"
+    out=$(run_control "$dir" "$id" relaunch --model gpt-bundled-only --note "$catalog catalog"); rc=$?
+    expect_code 0 "$rc" "a $catalog catalog establishes nothing and should relaunch"$'\n'"$out"
+    assert_contains "$out" "notice: cannot establish which models the worker's Codex account offers" \
+      "a $catalog catalog must relaunch with a visible notice"
+  done
+  pass "fm-control relaunch: a model the Codex account omits refuses before the old agent stops"
+}
+
 # add_listed_task <case-dir> <id> <recorded-account>: a live Claude ship
 # recorded on <recorded-account> in a home declaring two signed-in accounts,
 # first and second, plus a signed-out one.
@@ -1454,6 +1494,7 @@ test_secondmate_relaunch_onto_a_crewmate_only_adapter_refuses_before_stop() {
 test_explicit_secondmate_harness_ignores_configured_profile_axes() {
   local dir home out rc
   dir=$(new_case smexplicit sm4)
+  fm_fake_exit0 "$dir/fakebin" codex
   home="$dir/home"
   mkdir -p "$home/config"
   printf 'claude opus high\n' > "$home/config/secondmate-harness"
@@ -2963,6 +3004,50 @@ test_herdr_reclaim_adopts_a_pane_that_outlived_its_server() {
   pass "reclaim: a herdr pane that outlived its stopped server is adopted, never orphaned beside a new tab"
 }
 
+test_herdr_codex_model_check_does_not_judge_the_callers_store() {
+  local dir out rc id=rl-hmodel-${HERDR_RUN} model
+  for model in gpt-bundled-only gpt-account; do
+    herdr_case_or_skip "herdr-$model" "$id-$model" || {
+      echo "skip - herdr relaunch needs jq (the herdr adapter parses JSON with it)"
+      return 0
+    }
+    dir=$HERDR_CASE_DIR
+    fm_fake_codex_catalog "$dir/fakebin" "$dir/codex-catalogs"
+    cat > "$dir/fakebin/codex" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$dir/fakebin/codex-catalog' "\$@"
+SH
+    chmod +x "$dir/fakebin/codex"
+    fm_codex_account_catalog "$dir/caller"
+    out=$(CODEX_HOME="$dir/caller" run_control "$dir" "$id-$model" relaunch --harness codex --model "$model" --note "switch model"); rc=$?
+    expect_code 0 "$rc" "the caller's store must not refuse '$model' for a Herdr worker"$'\n'"$out"
+    assert_contains "$out" "notice: cannot establish which models the worker's Codex account offers" \
+      "'$model' must not pass silently on the caller's store"
+    assert_contains "$out" "backend=herdr" "the notice should name the backend that hides the environment"
+    [ ! -s "$dir/codex-catalogs" ] || fail "no store may be read as the worker's: $(cat "$dir/codex-catalogs")"
+    assert_contains "$(cat "$dir/fake/launched-command")" "--model '$model'" "the model should reach the replacement"
+  done
+  herdr_case_or_skip herdr-filtered "$id-filtered"
+  dir=$HERDR_CASE_DIR
+  fm_fake_codex_catalog "$dir/fakebin" "$dir/codex-catalogs"
+  cat > "$dir/fakebin/codex" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$dir/fakebin/codex-catalog' "\$@"
+SH
+  chmod +x "$dir/fakebin/codex"
+  fm_codex_account_catalog "$dir/user-home/.codex"
+  mkdir -p "$dir/home/config"
+  printf 'OPENAI_API_KEY\n' > "$dir/home/config/launch-env-allowlist"
+  cp "$dir/home/state/$id-filtered.meta" "$dir/meta-before"
+  out=$(CODEX_HOME="$dir/caller" run_control "$dir" "$id-filtered" relaunch --harness codex --model gpt-bundled-only --note "switch model"); rc=$?
+  expect_code 1 "$rc" "an allowlist that drops every Codex variable puts the worker on ~/.codex, so an unlisted model must refuse"$'\n'"$out"
+  assert_contains "$out" "is not in the model catalog of the Codex account in $dir/user-home/.codex" \
+    "the refusal should name the default store"
+  assert_absent "$dir/fake/launched-command" "a refused model must not launch a replacement"
+  cmp -s "$dir/meta-before" "$dir/home/state/$id-filtered.meta" || fail "a refused relaunch must leave the task record untouched"
+  pass "fm-control relaunch: an unpinned Herdr Codex worker is judged only on a store it is known to use"
+}
+
 test_herdr_exit_reports_already_stopped_when_the_pane_outlived_its_server() {
   local dir out rc=0
   herdr_case_or_skip gone-herdr-exit rl72-${HERDR_RUN} || {
@@ -3570,6 +3655,7 @@ test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop
 test_signed_out_worker_account_pin_refuses_before_stop
 test_worker_account_pin_follows_the_relaunch
 test_codex_worker_account_pin_follows_the_relaunch
+test_codex_model_check_refuses_before_stop
 test_account_list_relaunch_reuses_the_recorded_account
 test_account_list_relaunch_moves_only_on_explicit_account
 test_account_list_relaunch_refusals_happen_before_stop
@@ -3641,6 +3727,7 @@ test_tmux_absence_proof_against_a_real_private_server
 test_reclaim_refuses_an_unreadable_endpoint
 test_herdr_relaunch_resumes_only_the_registered_pi_session
 test_herdr_reclaim_adopts_a_pane_that_outlived_its_server
+test_herdr_codex_model_check_does_not_judge_the_callers_store
 test_herdr_exit_reports_already_stopped_when_the_pane_outlived_its_server
 test_herdr_rebind_stays_in_the_recorded_session
 test_herdr_reclaim_refuses_an_agent_that_came_back
