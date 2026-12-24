@@ -1868,6 +1868,11 @@ The refusal names the variable; remove that assignment from the raw command, or 
 Before any worker endpoint, local copy, or task record exists, and before a relaunch stops the running worker, Firstmate asks the runner itself whether the pinned account is signed in: `claude auth status` for Claude, `codex login status` for Codex, and `pi auth check --provider <provider> --json --no-refresh` for Pi, falling back to `pi --list-models <provider>` for a provider an extension registers.
 The check runs with only `HOME`, `PATH`, `TMPDIR`, `USER`, `LOGNAME`, and the pinned root in its environment, so a credential variable in firstmate's own environment cannot answer for an empty root.
 
+At the same point, with or without a pin, a Codex launch that names a model is checked against the model catalog of the store it launches on, read with `codex debug models`.
+A model that account's own catalog omits refuses the launch, naming the model, the store, and the models the account offers.
+When the account's own catalog cannot be established, for example signed out, offline, on `backend=t3code`, or when an unpinned pane carries a Codex credential variable, the launch proceeds with a notice.
+A raw launch command, or a launch with no model, is not checked.
+
 A pinned Claude launch also unsets the environment credentials Claude ranks above a stored login, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the Bedrock and Vertex switches ([authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence)).
 A pinned Codex launch likewise unsets the variables that authenticate Codex from the environment instead of the stored login, `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, and the workload-identity pair `OPENAI_IDENTITY_TOKEN_FILE` and `OPENAI_FEDERATION_RULE_ID` ([environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables), [authentication](https://learn.chatgpt.com/docs/auth)); it leaves `OPENAI_API_KEY`, which Codex reads only as a custom provider's `env_key`.
 Pi ranks a root's stored logins above environment variables, so a pinned Pi launch unsets nothing.

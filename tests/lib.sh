@@ -669,6 +669,36 @@ SH
   done
 }
 
+# fm_fake_codex_catalog <fakebin> <log>
+# Drops a `codex-catalog` tool that a fake codex execs for `codex debug models`
+# and answers as the real one does: --bundled prints the catalog shipped in the
+# binary, a store holding catalog.json prints that account's own catalog, and a
+# store without one prints the bundled catalog with exit 0. A store holding
+# catalog-exit exits with that status instead. The bundled catalog lists
+# gpt-bundled-only, which no account written by fm_codex_account_catalog
+# offers. Each call logs the CODEX_HOME it ran under and its arguments.
+fm_fake_codex_catalog() {
+  cat > "$1/codex-catalog" <<SH
+#!/usr/bin/env bash
+printf '%s %s\n' "\${CODEX_HOME-unset}" "\$*" >> '$2'
+root=\${CODEX_HOME:-\$HOME/.codex}
+if [ "\${3:-}" != --bundled ]; then
+  [ ! -f "\$root/catalog-exit" ] || exit "\$(cat "\$root/catalog-exit")"
+  if [ -f "\$root/catalog.json" ]; then cat "\$root/catalog.json"; exit; fi
+fi
+printf '%s\n' '{"models":[{"slug":"gpt-bundled-only","visibility":"list"},{"slug":"gpt-shared","visibility":"list"}]}'
+SH
+  chmod +x "$1/codex-catalog"
+}
+
+# fm_codex_account_catalog <store>: give a fake Codex store an account catalog
+# that offers gpt-shared and gpt-account, and keeps gpt-hidden out of pickers.
+fm_codex_account_catalog() {
+  mkdir -p "$1"
+  printf '%s\n' '{"models":[{"slug":"gpt-shared","visibility":"list"},{"slug":"gpt-account","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"}]}' \
+    > "$1/catalog.json"
+}
+
 # fm_fake_crash_injector <fakebin>
 # Drops an `fm-crash-inject <pid>` shim that a PATH fake calls to simulate a
 # hard crash of the process under test. It SIGKILLs <pid> and then returns only

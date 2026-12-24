@@ -2,7 +2,9 @@
 # fm-worker-account-lib.sh - the single owner of the opt-in per-home worker
 # and per-secondmate account pins: which runners can be pinned, how a pin file
 # is parsed and resolved, the launch-time sign-in check under it, and the
-# environment credentials a pinned Claude or Codex launch sheds.
+# environment credentials a pinned Claude or Codex launch sheds. Also the
+# owner of the store an unpinned Codex launch inherits and of the Codex model
+# check, which runs with or without a pin.
 #
 # docs/configuration.md "Worker account pin" owns the operator-facing contract.
 # Sourced by bin/fm-spawn.sh and bin/fm-control.sh.
@@ -50,6 +52,15 @@
 #           a root can authenticate; a row whose provider column is exactly
 #           <p> passes. --no-refresh keeps the check from rewriting a root's
 #           tokens while other workers use them.
+# A canonical Codex launch that names a model is also checked against the model
+# catalog of the store it launches on, pinned or not. `codex debug models`
+# prints the signed-in account's own catalog, but exits 0 with the catalog
+# bundled in the binary when it has none (signed out, offline, rejected token),
+# and overlays an account response that offers no visible model on the bundled
+# list. Both start with every bundled id in bundled order, so output starting
+# that way establishes nothing and, like an unreadable catalog, launches with a
+# notice. Only an account catalog that omits the exact id refuses.
+#
 # A pinned Claude launch also unsets the environment credentials Claude ranks
 # above the root's stored login, so an ambient API key or token cannot outrank
 # the pin, and a pinned Codex launch does the same for the environment
@@ -343,6 +354,95 @@ fm_worker_account_check() {
   return 0
 }
 
+# fm_worker_account_codex_pane_env <backend>
+# Prints, as NAME=value lines, the CODEX_HOME and Codex credential variables a
+# new unpinned worker pane inherits. On tmux that is the destination session's
+# environment (the current session inside tmux, else `firstmate`) over tmux's
+# global one, never this process's own; a variable tmux marks removed is
+# omitted. With no tmux server running, or on any other backend, it is this
+# process's environment. The caller must have sourced bin/fm-backend.sh.
+fm_worker_account_codex_pane_env() {
+  local backend=$1 names="CODEX_HOME $FM_WORKER_ACCOUNT_CODEX_SHED" global session='' scoped='' name
+  if [ "$backend" = tmux ] && fm_backend_source tmux >/dev/null 2>&1 &&
+    global=$(tmux show-environment -g 2>/dev/null); then
+    if [ -n "${TMUX:-}" ]; then
+      session=$(fm_backend_tmux_own_session 2>/dev/null)
+    else
+      session=firstmate
+    fi
+    [ -z "$session" ] || scoped=$(tmux show-environment -t "$session" 2>/dev/null) || scoped=
+    printf '%s\n%s\n' "$scoped" "$global" | awk -v names="$names" '
+      BEGIN { count = split(names, wanted, " "); for (i = 1; i <= count; i++) want[wanted[i]] = 1 }
+      {
+        name = $0
+        removed = sub(/^-/, "", name)
+        sub(/=.*/, "", name)
+        if (!(name in want) || (name in seen)) next
+        seen[name] = 1
+        if (!removed) print
+      }'
+    return 0
+  fi
+  for name in $names; do
+    [ -z "${!name:-}" ] || printf '%s=%s\n' "$name" "${!name}"
+  done
+}
+
+# fm_worker_account_codex_model_check <model> <root> <executable> <backend> [<env-credential>]
+# Returns 1 with one error when the catalog of the Codex account in <root>
+# (empty for ~/.codex) omits <model>; returns 0 when it lists it, when no model
+# is named, and, with a notice, when that account's own catalog cannot be
+# established. <env-credential> names a variable that signs an unpinned worker
+# in ahead of the store's login.
+fm_worker_account_codex_model_check() {
+  local model=$1 root=$2 executable=$3 backend=$4 credential=${5:-}
+  local store=${2:-${HOME:-}/.codex} see='env -u CODEX_HOME codex debug models' own bundled verdict='' why='' rc=0 name
+  local -a launch=(env)
+  [ -n "$model" ] && [ "$model" != default ] || return 0
+  for name in $FM_WORKER_ACCOUNT_CODEX_SHED; do
+    launch+=(-u "$name")
+  done
+  if [ -n "$root" ]; then
+    launch+=("CODEX_HOME=$root")
+    see="CODEX_HOME=$root codex debug models"
+  else
+    launch+=(-u CODEX_HOME)
+  fi
+  if [ "$backend" = t3code ]; then
+    why="T3's provider instance owns the account"
+  elif [ -n "$credential" ]; then
+    why="the worker's environment sets $credential, which outranks the login in $store"
+  else
+    own=$(fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${launch[@]}" "$executable" debug models 2>/dev/null </dev/null) || rc=$?
+    if [ "$rc" -eq 124 ]; then
+      why="'$see' did not answer within ${FM_WORKER_ACCOUNT_CHECK_SECONDS}s"
+    elif [ "$rc" -ne 0 ]; then
+      why="'$see' failed with exit $rc"
+    elif ! bundled=$(fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${launch[@]}" "$executable" debug models --bundled 2>/dev/null </dev/null); then
+      why="Codex did not print its bundled catalog to compare with"
+    else
+      verdict=$(printf '%s\n%s\n' "$own" "$bundled" | jq -rs --arg model "$model" '
+        if length != 2 then error("expected two catalogs") else . end
+        | [.[0].models[].slug] as $own | [.[1].models[].slug] as $bundled
+        | if ($own | length) == 0 or ($bundled | length) == 0 then error("empty catalog")
+          elif $own[:($bundled | length)] == $bundled then "bundled"
+          elif any($own[]; . == $model) then "listed"
+          else "unlisted " + ([.[0].models[] | select(.visibility == "list") | .slug] | join(", "))
+          end' 2>/dev/null) || verdict=
+      case "$verdict" in
+      listed) return 0 ;;
+      'unlisted '*)
+        echo "error: Codex model '$model' is not in the model catalog of the Codex account in $store, so Codex would refuse it and the worker would never start; that account offers: ${verdict#unlisted }. Choose one of them or omit --model; see the full catalog with $see" >&2
+        return 1
+        ;;
+      bundled) why="'$see' printed only the catalog bundled with Codex, not the account's own" ;;
+      *) why="'$see' printed no readable catalog" ;;
+      esac
+    fi
+  fi
+  echo "notice: cannot establish which models the worker's Codex account offers ($why); launching with --model '$model' unvalidated" >&2
+}
+
 # fm_worker_account_request_valid <account>
 # Refuses an --account value holding a control character. Declared entries
 # never hold one, and a newline would otherwise split the value before the
@@ -397,9 +497,10 @@ fm_worker_fable_account() {
   printf '%s\n' "$directory"
 }
 
-# fm_worker_account_select <harness> <config-dir> <model> <executable> [<raw-command>] [<secondmate-id>] [<account>]
+# fm_worker_account_select <harness> <config-dir> <model> <executable> [<raw-command>] [<secondmate-id>] [<account>] [<backend>]
 # The whole launch-time decision. Prints nothing for an unpinned runner, so
-# the caller keeps today's launch unchanged. For a pinned or routed one, or a Claude
+# the caller keeps today's launch unchanged. A Codex launch that is not a raw
+# command also passes the model check, whose store depends on <backend>. For a pinned or routed one, or a Claude
 # ship or scout launching on a declared config/claude-accounts entry named by
 # <account>, prints "declared<TAB>root<TAB>provider", where provider is the
 # Pi launch model's own (empty for Claude), after the model guard and the
@@ -407,8 +508,8 @@ fm_worker_fable_account() {
 # bin/fm-spawn.sh runs it before any endpoint exists, and bin/fm-control.sh
 # before a relaunch stops the live agent.
 fm_worker_account_select() {
-  local harness=$1 config=$2 model=$3 executable=$4 raw=${5:-} mate=${6:-} account=${7:-}
-  local selection declared root providers word provider='' selected_config setting listed count
+  local harness=$1 config=$2 model=$3 executable=$4 raw=${5:-} mate=${6:-} account=${7:-} backend=${8:-}
+  local selection declared root providers word provider='' selected_config setting listed count inherited
   fm_worker_account_request_valid "$account" || return 1
   if [ -n "$account" ] && [ "$harness" != claude ]; then
     echo "error: --account names one of config/claude-accounts and applies to Claude workers only, not $harness" >&2
@@ -470,9 +571,21 @@ fm_worker_account_select() {
   else
     selection=$(fm_worker_account_resolve "$harness" "$selected_config" "$setting") || return 1
     if [ -z "$selection" ]; then
-      [ "$selected_config" = "$config" ] && return 0
-      echo "error: secondmate account pin disappeared during selection: $setting" >&2
-      return 1
+      if [ "$selected_config" != "$config" ]; then
+        echo "error: secondmate account pin disappeared during selection: $setting" >&2
+        return 1
+      fi
+      [ "$harness" = codex ] && [ -z "$raw" ] || return 0
+      root=''
+      word=''
+      while IFS= read -r inherited; do
+        case "$inherited" in
+        CODEX_HOME=*) root=${inherited#CODEX_HOME=} ;;
+        ?*=?*) word=${inherited%%=*} ;;
+        esac
+      done <<< "$(fm_worker_account_codex_pane_env "$backend")"
+      fm_worker_account_codex_model_check "$model" "$root" "$executable" "$backend" "$word"
+      return
     fi
     declared=${selection%%$'\t'*}
     root=${selection#*$'\t'}
@@ -513,6 +626,9 @@ fm_worker_account_select() {
     esac
   fi
   fm_worker_account_check "$harness" "$declared" "$root" "$executable" "$provider" "$setting" || return 1
+  if [ "$harness" = codex ] && [ -z "$raw" ]; then
+    fm_worker_account_codex_model_check "$model" "$root" "$executable" "$backend" || return 1
+  fi
   printf '%s\t%s\t%s\n' "$declared" "$root" "$provider"
 }
 

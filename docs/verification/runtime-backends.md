@@ -763,6 +763,15 @@ skip-runner: pi-signed is not installed, so its pin check was not exercised
 ok - codex-cli 0.166.0: the pin check accepts a signed-in Codex home and refuses an empty one, ignoring the caller's token and CODEX_HOME
 ```
 
+The Codex model check in the same library reads `codex debug models`, which exits 0 with the catalog bundled in the binary when a store has no account catalog.
+The guard proves that divergence on an empty home: real Codex prints its bundled catalog there, and the check launches both a bundled and an unknown model with a notice.
+Verified 2026-12-23 on codex-cli 0.179.0 on macOS; a store signed in with a ChatGPT account printed its own catalog instead, without the bundled `gpt-5.5`, and `codex exec` refused a model that catalog omits with `not supported when using Codex with a ChatGPT account`.
+
+```
+ok - codex-cli 0.179.0: the pin check accepts a signed-in Codex home and refuses an empty one, ignoring the caller's token and CODEX_HOME
+ok - codex-cli 0.179.0: the model check reports the bundled catalog of a signed-out home instead of trusting it
+```
+
 The guard submits no prompt and spends no tokens, so it runs by default wherever a runner is installed; rerun it after every Claude, Codex, or Pi upgrade.
 
 ## Claude worker tool exclusions
