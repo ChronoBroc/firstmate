@@ -1871,7 +1871,9 @@ The check runs with only `HOME`, `PATH`, `TMPDIR`, `USER`, `LOGNAME`, and the pi
 At the same point, with or without a pin, a Codex launch that names a model is checked against the model catalog of the store it launches on, read with `codex debug models`.
 A model that account's own catalog omits refuses the launch, naming the model, the store, and the models the account offers.
 When the account's own catalog cannot be established, for example signed out, offline, on `backend=t3code`, or when an unpinned worker inherits a Codex credential variable, the launch proceeds with a notice.
-Without a pin, `CODEX_HOME` and those credential variables count only when they pass [`config/launch-env-allowlist`](#worker-launch-environment-configlaunch-env-allowlist), if that file exists.
+An unpinned launch is checked only where Firstmate can read the environment the worker inherits: on tmux, and on Orca with the [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session).
+On any other backend, such as Herdr, the worker's Codex account is unknown, so the launch proceeds with the same notice; add `config/codex-account` to have the model checked there.
+Where it is checked, `CODEX_HOME` and those credential variables count only when they pass [`config/launch-env-allowlist`](#worker-launch-environment-configlaunch-env-allowlist), if that file exists.
 A raw launch command, or a launch with no model, is not checked.
 
 A pinned Claude launch also unsets the environment credentials Claude ranks above a stored login, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the Bedrock and Vertex switches ([authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence)).

@@ -183,6 +183,71 @@ EOF
   pass "an Orca-backed fresh spawn enters the worktree Orca created for it, instead of hard-refusing on the post-launch proof"
 }
 
+# spawn_orca_codex <case-dir> <id> <model>: a fresh unpinned Codex spawn on Orca
+# whose invoking process carries its own CODEX_HOME and Codex API key.
+spawn_orca_codex() {
+  local case_dir=$1 id=$2 home="$1/home"
+  mkdir -p "$home/data/$id"
+  cat > "$home/data/$id/brief.md" <<EOF
+# Task
+## Captain's intent
+Exercise the Codex model check for $id.
+
+## Firstmate spec
+Launch on the named model.
+EOF
+  FM_ROOT_OVERRIDE='' FM_HOME="$home" HOME="$case_dir/user-home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
+    FM_SPAWN_NO_GUARD=1 FM_TEST_ORCA_DIR="$case_dir" FM_TEST_ORCA_CONSUME=1 \
+    CODEX_HOME="$case_dir/caller" CODEX_API_KEY="${FM_TEST_CALLER_KEY:-}" PATH="$case_dir/fakebin:$PATH" \
+    "$SPAWN" "$id" "$case_dir/project" --mode no-mistakes --yolo off --backend orca --model "$3" 2>&1
+}
+
+test_orca_codex_model_check_needs_a_readable_worker_environment() {
+  local case_dir home fb out status id=orca-model model
+  case_dir="$TMP_ROOT/model"
+  home="$case_dir/home"
+  mkdir -p "$home/projects" "$home/state" "$home/config"
+  touch "$home/state/.last-watcher-beat"
+  printf 'codex\n' > "$home/config/crew-harness"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  fm_git_init_commit "$case_dir/project"
+  fb=$(make_orca_fakebin "$case_dir")
+  [ "$fb" = "$case_dir/fakebin" ] || fail "unexpected fakebin path: $fb"
+  fm_fake_codex_catalog "$fb" "$case_dir/codex-catalogs"
+  cat > "$fb/codex" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$fb/codex-catalog' "\$@"
+SH
+  chmod +x "$fb/codex"
+  fm_codex_account_catalog "$case_dir/caller"
+  fm_codex_account_catalog "$case_dir/scoped"
+  for model in gpt-bundled-only gpt-account; do
+    out=$(spawn_orca_codex "$case_dir" "$id-$model" "$model"); status=$?
+    expect_code 0 "$status" "the caller's store must not refuse '$model' for an Orca worker"$'\n'"$out"
+    assert_contains "$out" "notice: cannot establish which models the worker's Codex account offers" \
+      "'$model' must not pass silently on the caller's store"
+    assert_contains "$out" "backend=orca" "the notice should name the backend that hides the environment"
+  done
+  out=$(FM_TEST_CALLER_KEY=caller-key spawn_orca_codex "$case_dir" "$id-key" gpt-account); status=$?
+  expect_code 0 "$status" "a key only the caller holds should not stop the launch"$'\n'"$out"
+  assert_contains "$out" "notice: cannot establish" "the unknown environment should be reported"
+  assert_not_contains "$out" "CODEX_API_KEY" "a key only the caller holds must not be attributed to the worker"
+  [ ! -s "$case_dir/codex-catalogs" ] || fail "no store may be read as the worker's: $(cat "$case_dir/codex-catalogs")"
+
+  printf 'CODEX_HOME\n' > "$home/config/launch-env-allowlist"
+  printf 'scoped-source\n' > "$home/config/launch-env-tmux-session"
+  printf '#!/bin/sh\necho "CODEX_HOME=%s"\n' "$case_dir/scoped" > "$fb/tmux"
+  chmod +x "$fb/tmux"
+  out=$(spawn_orca_codex "$case_dir" "$id-scoped" gpt-bundled-only); status=$?
+  expect_code 1 "$status" "the named session's store is known, so an unlisted model must refuse"$'\n'"$out"
+  assert_contains "$out" "is not in the model catalog of the Codex account in $case_dir/scoped" \
+    "the refusal should name the store the session gives the worker"
+  assert_absent "$home/state/$id-scoped.meta" "a refused model must leave no task record"
+  pass "an unpinned Orca Codex launch is judged only on a store the worker is known to use"
+}
+
 test_orca_relaunch_is_refused_before_the_worktree_carveout_could_run() {
   local case_dir home proj wt id=orca-relaunch-a2 out status
   case_dir="$TMP_ROOT/relaunch"
@@ -879,6 +944,7 @@ test_orca_launch_file_delete_failure_keeps_terminal
 test_orca_pane_wins_launch_file_race_at_deadline
 test_orca_snapshot_keeps_raw_bytes_tmux_reports
 test_orca_fresh_spawn_enters_the_worktree_it_created
+test_orca_codex_model_check_needs_a_readable_worker_environment
 test_orca_relaunch_is_refused_before_the_worktree_carveout_could_run
 
 echo "# all fm-spawn-orca-worktree tests passed"

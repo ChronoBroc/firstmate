@@ -3004,6 +3004,32 @@ test_herdr_reclaim_adopts_a_pane_that_outlived_its_server() {
   pass "reclaim: a herdr pane that outlived its stopped server is adopted, never orphaned beside a new tab"
 }
 
+test_herdr_codex_model_check_does_not_judge_the_callers_store() {
+  local dir out rc id=rl-hmodel-${HERDR_RUN} model
+  for model in gpt-bundled-only gpt-account; do
+    herdr_case_or_skip "herdr-$model" "$id-$model" || {
+      echo "skip - herdr relaunch needs jq (the herdr adapter parses JSON with it)"
+      return 0
+    }
+    dir=$HERDR_CASE_DIR
+    fm_fake_codex_catalog "$dir/fakebin" "$dir/codex-catalogs"
+    cat > "$dir/fakebin/codex" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$dir/fakebin/codex-catalog' "\$@"
+SH
+    chmod +x "$dir/fakebin/codex"
+    fm_codex_account_catalog "$dir/caller"
+    out=$(CODEX_HOME="$dir/caller" run_control "$dir" "$id-$model" relaunch --harness codex --model "$model" --note "switch model"); rc=$?
+    expect_code 0 "$rc" "the caller's store must not refuse '$model' for a Herdr worker"$'\n'"$out"
+    assert_contains "$out" "notice: cannot establish which models the worker's Codex account offers" \
+      "'$model' must not pass silently on the caller's store"
+    assert_contains "$out" "backend=herdr" "the notice should name the backend that hides the environment"
+    [ ! -s "$dir/codex-catalogs" ] || fail "no store may be read as the worker's: $(cat "$dir/codex-catalogs")"
+    assert_contains "$(cat "$dir/fake/launched-command")" "--model '$model'" "the model should reach the replacement"
+  done
+  pass "fm-control relaunch: an unpinned Herdr Codex worker is never judged on the caller's store"
+}
+
 test_herdr_exit_reports_already_stopped_when_the_pane_outlived_its_server() {
   local dir out rc=0
   herdr_case_or_skip gone-herdr-exit rl72-${HERDR_RUN} || {
@@ -3683,6 +3709,7 @@ test_tmux_absence_proof_against_a_real_private_server
 test_reclaim_refuses_an_unreadable_endpoint
 test_herdr_relaunch_resumes_only_the_registered_pi_session
 test_herdr_reclaim_adopts_a_pane_that_outlived_its_server
+test_herdr_codex_model_check_does_not_judge_the_callers_store
 test_herdr_exit_reports_already_stopped_when_the_pane_outlived_its_server
 test_herdr_rebind_stays_in_the_recorded_session
 test_herdr_reclaim_refuses_an_agent_that_came_back

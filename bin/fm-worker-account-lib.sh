@@ -59,7 +59,8 @@
 # and overlays an account response that offers no visible model on the bundled
 # list. Both start with every bundled id in bundled order, so output starting
 # that way establishes nothing and, like an unreadable catalog, launches with a
-# notice. Only an account catalog that omits the exact id refuses.
+# notice. So does an unpinned launch on a backend whose worker environment
+# cannot be read. Only an account catalog that omits the exact id refuses.
 #
 # A pinned Claude launch also unsets the environment credentials Claude ranks
 # above the root's stored login, so an ambient API key or token cannot outrank
@@ -363,7 +364,9 @@ fm_worker_account_check() {
 # process's environment. A present <config-dir>/launch-env-allowlist drops every
 # name it does not list, as the launch does, and on Orca
 # <config-dir>/launch-env-tmux-session then names the one tmux session whose
-# local environment answers. The caller must have sourced bin/fm-backend.sh.
+# local environment answers. Returns 1 when the printed values are only this
+# process's own on a backend whose worker need not inherit them, so they do not
+# establish the worker's account. The caller must have sourced bin/fm-backend.sh.
 fm_worker_account_codex_pane_env() {
   local backend=$1 allowlist=$2/launch-env-allowlist selector=$2/launch-env-tmux-session
   local names='' from_tmux='' global='' session='' scoped='' name
@@ -402,17 +405,18 @@ fm_worker_account_codex_pane_env() {
   for name in $names; do
     [ -z "${!name:-}" ] || printf '%s=%s\n' "$name" "${!name}"
   done
+  [ "$backend" = tmux ]
 }
 
-# fm_worker_account_codex_model_check <model> <root> <executable> <backend> [<env-credential>]
+# fm_worker_account_codex_model_check <model> <root> <executable> <backend> [<unestablished>]
 # Returns 1 with one error when the catalog of the Codex account in <root>
 # (empty for ~/.codex) omits <model>; returns 0 when it lists it, when no model
 # is named, and, with a notice, when that account's own catalog cannot be
-# established. <env-credential> names a variable that signs an unpinned worker
-# in ahead of the store's login.
+# established. <unestablished> says why an unpinned worker's account is not
+# known to be the one in <root>, so no catalog is read.
 fm_worker_account_codex_model_check() {
-  local model=$1 root=$2 executable=$3 backend=$4 credential=${5:-}
-  local store=${2:-${HOME:-}/.codex} see='env -u CODEX_HOME codex debug models' own bundled verdict='' why='' rc=0 name
+  local model=$1 root=$2 executable=$3 backend=$4 why=${5:-}
+  local store=${2:-${HOME:-}/.codex} see='env -u CODEX_HOME codex debug models' own bundled verdict='' rc=0 name
   local -a launch=(env)
   [ -n "$model" ] && [ "$model" != default ] || return 0
   for name in $FM_WORKER_ACCOUNT_CODEX_SHED; do
@@ -426,9 +430,7 @@ fm_worker_account_codex_model_check() {
   fi
   if [ "$backend" = t3code ]; then
     why="T3's provider instance owns the account"
-  elif [ -n "$credential" ]; then
-    why="the worker's environment sets $credential, which outranks the login in $store"
-  else
+  elif [ -z "$why" ]; then
     own=$(fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${launch[@]}" "$executable" debug models 2>/dev/null </dev/null) || rc=$?
     if [ "$rc" -eq 124 ]; then
       why="'$see' did not answer within ${FM_WORKER_ACCOUNT_CHECK_SECONDS}s"
@@ -525,7 +527,7 @@ fm_worker_fable_account() {
 # before a relaunch stops the live agent.
 fm_worker_account_select() {
   local harness=$1 config=$2 model=$3 executable=$4 raw=${5:-} mate=${6:-} account=${7:-} backend=${8:-}
-  local selection declared root providers word provider='' selected_config setting listed count inherited
+  local selection declared root providers word provider='' selected_config setting listed count inherited environment
   fm_worker_account_request_valid "$account" || return 1
   if [ -n "$account" ] && [ "$harness" != claude ]; then
     echo "error: --account names one of config/claude-accounts and applies to Claude workers only, not $harness" >&2
@@ -594,12 +596,17 @@ fm_worker_account_select() {
       [ "$harness" = codex ] && [ -z "$raw" ] || return 0
       root=''
       word=''
-      while IFS= read -r inherited; do
-        case "$inherited" in
-        CODEX_HOME=*) root=${inherited#CODEX_HOME=} ;;
-        ?*=?*) word=${inherited%%=*} ;;
-        esac
-      done <<< "$(fm_worker_account_codex_pane_env "$backend" "$config")"
+      if environment=$(fm_worker_account_codex_pane_env "$backend" "$config"); then
+        while IFS= read -r inherited; do
+          case "$inherited" in
+          CODEX_HOME=*) root=${inherited#CODEX_HOME=} ;;
+          ?*=?*) word=${inherited%%=*} ;;
+          esac
+        done <<< "$environment"
+        [ -z "$word" ] || word="the worker's environment sets $word, which outranks the login in ${root:-${HOME:-}/.codex}"
+      else
+        word="Firstmate cannot read the environment an unpinned worker inherits on backend=$backend; config/codex-account would name its account"
+      fi
       fm_worker_account_codex_model_check "$model" "$root" "$executable" "$backend" "$word"
       return
     fi
