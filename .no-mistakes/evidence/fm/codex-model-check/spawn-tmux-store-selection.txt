@@ -1,0 +1,22 @@
+# tmux: real fm-spawn.sh + real codex-cli 0.179.0 on the machine's ChatGPT login, disposable lab home
+## config/codex-account = ordinary (pinned)
+$ fm-spawn.sh pin-refuse projects/demo --scout --harness codex --model gpt-5.5
+error: Codex model 'gpt-5.5' is not in the model catalog of the Codex account in ~/.codex, so Codex would refuse it and the worker would never start; that account offers: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-luna. Choose one of them or omit --model; see the full catalog with env -u CODEX_HOME codex debug models
+[exit 1] task record: none; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a 
+## tmux gives workers a signed-out CODEX_HOME: account catalog unknown
+$ fm-spawn.sh unknown-a projects/demo --scout --harness codex --model gpt-5.5
+notice: cannot establish which models the worker's Codex account offers ('CODEX_HOME=<lab>/codex-empty codex debug models' printed only the catalog bundled with Codex, not the account's own); launching with --model 'gpt-5.5' unvalidated
+spawned unknown-a harness=codex kind=scout window=firstmate:fm-unknown-a worktree=<lab>/pool/.treehouse/demo-c7e57d/3/demo
+[exit 0] task record: <lab>/state/unknown-a.meta; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a 
+## same, but launch-env-allowlist drops CODEX_HOME, so the worker runs on ~/.codex
+$ fm-spawn.sh allow-refuse projects/demo --scout --harness codex --model gpt-5.5
+error: Codex model 'gpt-5.5' is not in the model catalog of the Codex account in ~/.codex, so Codex would refuse it and the worker would never start; that account offers: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-luna. Choose one of them or omit --model; see the full catalog with env -u CODEX_HOME codex debug models
+[exit 1] task record: none; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a 
+## caller's own CODEX_HOME is not what the tmux worker gets
+$ fm-spawn.sh caller-refuse projects/demo --scout --harness codex --model gpt-5.5
+error: Codex model 'gpt-5.5' is not in the model catalog of the Codex account in ~/.codex, so Codex would refuse it and the worker would never start; that account offers: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-luna. Choose one of them or omit --model; see the full catalog with env -u CODEX_HOME codex debug models
+[exit 1] task record: none; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a 
+## no model named
+$ fm-spawn.sh nomodel-a projects/demo --scout --harness codex 
+spawned nomodel-a harness=codex kind=scout window=firstmate:fm-nomodel-a worktree=<lab>/pool/.treehouse/demo-c7e57d/4/demo
+[exit 0] task record: <lab>/state/nomodel-a.meta; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a firstmate:fm-nomodel-a 

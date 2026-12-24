@@ -1,0 +1,25 @@
+# Herdr 0.7.4 in an isolated config dir. The lab helper's prepare/provision refused (no default session running); fm-spawn started this named fm-lab session itself.
+## Herdr, no pin: worker account unknown
+$ fm-spawn.sh herdr-unknown projects/demo --scout --harness codex --model gpt-5.5 --backend herdr
+notice: cannot establish which models the worker's Codex account offers (Firstmate cannot read the environment an unpinned worker inherits on backend=herdr; config/codex-account would name its account); launching with --model 'gpt-5.5' unvalidated
+warning: herdr version 0.7.4 (protocol 16) is older than the 0.8.0 floor for presentation spaces, where projected cleanup can steal the active workspace; using the ordinary flat layout instead. Upgrade herdr to 0.8.0 or newer (herdr update) to restore the projection, or write "on" into config/herdr-presentation-spaces to force it on this release.
+🌳 Setting up worktree...
+🌳 Leased worktree at <lab>/pool/.treehouse/demo-c7e57d/5/demo. Run 'treehouse return <lab>/pool/.treehouse/demo-c7e57d/5/demo' to release it.
+spawned herdr-unknown harness=codex kind=scout window=fm-lab-codexmodel-66735-30138:w1:p2 worktree=<lab>/pool/.treehouse/demo-c7e57d/5/demo
+[exit 0] task record: <lab>/state/herdr-unknown.meta; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a firstmate:fm-nomodel-a 
+## Herdr, allowlist drops every Codex variable: worker is on ~/.codex
+$ fm-spawn.sh herdr-refuse projects/demo --scout --harness codex --model gpt-5.5 --backend herdr
+error: Codex model 'gpt-5.5' is not in the model catalog of the Codex account in ~/.codex, so Codex would refuse it and the worker would never start; that account offers: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-luna. Choose one of them or omit --model; see the full catalog with env -u CODEX_HOME codex debug models
+[exit 1] task record: none; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a firstmate:fm-nomodel-a 
+$ fm-spawn.sh herdr-ok projects/demo --scout --harness codex --model gpt-6.3-astra --backend herdr
+warning: herdr server version 0.7.4 (protocol 16) is older than the 0.8.0 floor for presentation spaces, where projected cleanup can steal the active workspace; using the ordinary flat layout instead. Upgrade herdr to 0.8.0 or newer (herdr update) to restore the projection, or write "on" into config/herdr-presentation-spaces to force it on this release.
+🌳 Setting up worktree...
+🌳 Leased worktree at <lab>/pool/.treehouse/demo-c7e57d/6/demo. Run 'treehouse return <lab>/pool/.treehouse/demo-c7e57d/6/demo' to release it.
+spawned herdr-ok harness=codex kind=scout window=fm-lab-codexmodel-66735-30138:w1:p3 worktree=<lab>/pool/.treehouse/demo-c7e57d/6/demo
+[exit 0] task record: <lab>/state/herdr-ok.meta; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a firstmate:fm-nomodel-a 
+## Herdr, pinned
+$ fm-spawn.sh herdr-pin projects/demo --scout --harness codex --model gpt-5.5 --backend herdr
+error: Codex model 'gpt-5.5' is not in the model catalog of the Codex account in ~/.codex, so Codex would refuse it and the worker would never start; that account offers: gpt-6.3-astra, gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna, gpt-5.6-luna. Choose one of them or omit --model; see the full catalog with env -u CODEX_HOME codex debug models
+[exit 1] task record: none; tmux windows: firstmate:zsh firstmate:fm-accept-a firstmate:fm-base-a firstmate:fm-unknown-a firstmate:fm-nomodel-a 
+## Herdr panes
+{"id":"cli:tab:list","result":{"tabs":[{"agent_status":"idle","focused":true,"label":"fm-herdr-unknown","number":2,"pane_count":1,"tab_id":"w1:t2","workspace_id":"w1"},{"agent_status":"idle","focused":false,"label":"fm-herdr-ok","number":3,"pane_count":1,"tab_id":"w1:t3","workspace_id":"w1"}],"type":"tab_list"}}
