@@ -89,7 +89,8 @@
 #              A replacement Claude, Codex, or Pi profile must also pass this home's
 #              worker account pin (bin/fm-worker-account-lib.sh) here, so a pin
 #              that no longer resolves or is signed out refuses before the old
-#              agent stops. Under a declared config/claude-accounts list, a
+#              agent stops, as does a model the Codex account's own catalog
+#              omits, pinned or not. Under a declared config/claude-accounts list, a
 #              Claude ship or scout keeps the account its record names, and
 #              only an explicit --account <entry> moves it to another
 #              declared one, checked here the same way.

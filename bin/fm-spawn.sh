@@ -549,7 +549,9 @@
 #   in this launching home, then falls back to its home-wide pin when absent.
 #   Pins are never inherited; remote per-mate overrides refuse locally.
 #   T3 Code refuses a pin because its provider instance owns the account.
-#   bin/fm-worker-account-lib.sh owns parsing, the check, and the shed list.
+#   With or without a pin, a canonical Codex launch that names a model also
+#   refuses here when the launch store's own model catalog omits it.
+#   bin/fm-worker-account-lib.sh owns parsing, both checks, and the shed list.
 # Claude account list (config/claude-accounts, --account <entry>):
 #   Opt-in and Claude-only. When the list is present, a Claude ship or scout
 #   spawn must name one declared entry with --account, chosen at intake, and

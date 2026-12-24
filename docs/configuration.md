@@ -1901,7 +1901,7 @@ Per [`AGENTS.md` section 4](../AGENTS.md#4-harness-and-runtime-dispatch), unmeas
 Pins are not inherited into secondmate homes: the secondmate's own workers read that home's `config/claude-account`, `config/codex-account`, and `config/pi-account` files independently.
 A remote secondmate is launched on its host from its own home's configuration, so create the file in that remote home.
 
-[`bin/fm-worker-account-lib.sh`](../bin/fm-worker-account-lib.sh) owns parsing, the sign-in check, and the full lists of credentials a Claude or Codex launch unsets; [runtime backend verification](verification/runtime-backends.md#worker-account-pin-sign-in-check) records the check against the real runners.
+[`bin/fm-worker-account-lib.sh`](../bin/fm-worker-account-lib.sh) owns parsing, the sign-in check, the Codex model check, and the full lists of credentials a Claude or Codex launch unsets; [runtime backend verification](verification/runtime-backends.md#worker-account-pin-sign-in-check) records both checks against the real runners.
 
 ### Several Claude accounts (config/claude-accounts)
 
