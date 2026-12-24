@@ -205,7 +205,7 @@ EOF
 }
 
 test_orca_codex_model_check_needs_a_readable_worker_environment() {
-  local case_dir home fb out status id=orca-model model
+  local case_dir home fb out status id=orca-model model name
   case_dir="$TMP_ROOT/model"
   home="$case_dir/home"
   mkdir -p "$home/projects" "$home/state" "$home/config"
@@ -235,6 +235,24 @@ SH
   assert_contains "$out" "notice: cannot establish" "the unknown environment should be reported"
   assert_not_contains "$out" "CODEX_API_KEY" "a key only the caller holds must not be attributed to the worker"
   [ ! -s "$case_dir/codex-catalogs" ] || fail "no store may be read as the worker's: $(cat "$case_dir/codex-catalogs")"
+
+  fm_codex_account_catalog "$case_dir/user-home/.codex"
+  for name in CODEX_HOME CODEX_API_KEY; do
+    printf 'OPENAI_API_KEY\n%s\n' "$name" > "$home/config/launch-env-allowlist"
+    out=$(spawn_orca_codex "$case_dir" "$id-lists-$name" gpt-bundled-only); status=$?
+    expect_code 0 "$status" "a forwarded $name leaves the worker's account unknown"$'\n'"$out"
+    assert_contains "$out" "notice: cannot establish" "a forwarded $name must not pass silently"
+  done
+  [ ! -s "$case_dir/codex-catalogs" ] || fail "no store may be read as the worker's: $(cat "$case_dir/codex-catalogs")"
+  printf 'OPENAI_API_KEY\n' > "$home/config/launch-env-allowlist"
+  out=$(spawn_orca_codex "$case_dir" "$id-filtered" gpt-bundled-only); status=$?
+  expect_code 1 "$status" "a launch that drops every Codex variable runs on ~/.codex, so an unlisted model must refuse"$'\n'"$out"
+  assert_contains "$out" "is not in the model catalog of the Codex account in $case_dir/user-home/.codex" \
+    "the refusal should name the default store"
+  assert_absent "$home/state/$id-filtered.meta" "a refused model must leave no task record"
+  out=$(spawn_orca_codex "$case_dir" "$id-filtered-listed" gpt-account); status=$?
+  expect_code 0 "$status" "a model ~/.codex offers should launch"$'\n'"$out"
+  assert_not_contains "$out" "notice: cannot establish" "the default store's catalog should answer"
 
   printf 'CODEX_HOME\n' > "$home/config/launch-env-allowlist"
   printf 'scoped-source\n' > "$home/config/launch-env-tmux-session"

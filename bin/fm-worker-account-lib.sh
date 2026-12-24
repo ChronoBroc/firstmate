@@ -59,8 +59,8 @@
 # and overlays an account response that offers no visible model on the bundled
 # list. Both start with every bundled id in bundled order, so output starting
 # that way establishes nothing and, like an unreadable catalog, launches with a
-# notice. So does an unpinned launch on a backend whose worker environment
-# cannot be read. Only an account catalog that omits the exact id refuses.
+# notice. So does an unpinned launch that can inherit a Codex variable from a
+# worker environment Firstmate cannot read. Only an account catalog that omits the exact id refuses.
 #
 # A pinned Claude launch also unsets the environment credentials Claude ranks
 # above the root's stored login, so an ambient API key or token cannot outrank
@@ -364,9 +364,11 @@ fm_worker_account_check() {
 # process's environment. A present <config-dir>/launch-env-allowlist drops every
 # name it does not list, as the launch does, and on Orca
 # <config-dir>/launch-env-tmux-session then names the one tmux session whose
-# local environment answers. Returns 1 when the printed values are only this
-# process's own on a backend whose worker need not inherit them, so they do not
-# establish the worker's account. The caller must have sourced bin/fm-backend.sh.
+# local environment answers. Returns 1 when some name can reach the worker but
+# its value here is only this process's own, on a backend whose worker need not
+# inherit it, so the worker's account is not established. An allowlist that
+# drops every name establishes ~/.codex on any backend. The caller must have
+# sourced bin/fm-backend.sh.
 fm_worker_account_codex_pane_env() {
   local backend=$1 allowlist=$2/launch-env-allowlist selector=$2/launch-env-tmux-session
   local names='' from_tmux='' global='' session='' scoped='' name
@@ -405,7 +407,7 @@ fm_worker_account_codex_pane_env() {
   for name in $names; do
     [ -z "${!name:-}" ] || printf '%s=%s\n' "$name" "${!name}"
   done
-  [ "$backend" = tmux ]
+  [ "$backend" = tmux ] || [ -z "$names" ]
 }
 
 # fm_worker_account_codex_model_check <model> <root> <executable> <backend> [<unestablished>]

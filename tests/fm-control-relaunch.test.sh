@@ -3027,7 +3027,25 @@ SH
     [ ! -s "$dir/codex-catalogs" ] || fail "no store may be read as the worker's: $(cat "$dir/codex-catalogs")"
     assert_contains "$(cat "$dir/fake/launched-command")" "--model '$model'" "the model should reach the replacement"
   done
-  pass "fm-control relaunch: an unpinned Herdr Codex worker is never judged on the caller's store"
+  herdr_case_or_skip herdr-filtered "$id-filtered"
+  dir=$HERDR_CASE_DIR
+  fm_fake_codex_catalog "$dir/fakebin" "$dir/codex-catalogs"
+  cat > "$dir/fakebin/codex" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != debug ] || exec '$dir/fakebin/codex-catalog' "\$@"
+SH
+  chmod +x "$dir/fakebin/codex"
+  fm_codex_account_catalog "$dir/user-home/.codex"
+  mkdir -p "$dir/home/config"
+  printf 'OPENAI_API_KEY\n' > "$dir/home/config/launch-env-allowlist"
+  cp "$dir/home/state/$id-filtered.meta" "$dir/meta-before"
+  out=$(CODEX_HOME="$dir/caller" run_control "$dir" "$id-filtered" relaunch --harness codex --model gpt-bundled-only --note "switch model"); rc=$?
+  expect_code 1 "$rc" "an allowlist that drops every Codex variable puts the worker on ~/.codex, so an unlisted model must refuse"$'\n'"$out"
+  assert_contains "$out" "is not in the model catalog of the Codex account in $dir/user-home/.codex" \
+    "the refusal should name the default store"
+  assert_absent "$dir/fake/launched-command" "a refused model must not launch a replacement"
+  cmp -s "$dir/meta-before" "$dir/home/state/$id-filtered.meta" || fail "a refused relaunch must leave the task record untouched"
+  pass "fm-control relaunch: an unpinned Herdr Codex worker is judged only on a store it is known to use"
 }
 
 test_herdr_exit_reports_already_stopped_when_the_pane_outlived_its_server() {
