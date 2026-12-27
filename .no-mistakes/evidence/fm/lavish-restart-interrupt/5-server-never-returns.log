@@ -1,0 +1,47 @@
+[23:44:48] scenario=gone firstmate=01MATZSWXB4ZV2M06ED0K7XHXP
+registered: lavish-88a013ccf1bfec7e (lavish, task=worker-1)
+armed: lavish-88a013ccf1bfec7e
+artifact: /private/tmp/fm-lab.EdFOIE/run-gone-fix/board.html
+owner-task: worker-1
+[23:44:52] server dies and its replacement crashes at startup (broken upgrade)
+[23:45:12] after 20s (still reconnecting):
+[23:45:12] OBSERVED worker inbox:
+  (empty)
+[23:45:12] OBSERVED first-mate wake queue:
+  (empty)
+[23:45:12] OBSERVED captured results:
+  (none)
+[23:45:12] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-88a013ccf1bfec7e      lavish       task:worker-1/listening 0 
+[23:45:12] polls so far: 5
+[23:45:59] surfaced after 67s
+[23:46:01] OBSERVED worker inbox:
+  --- 001.msg
+  | schema=fm-task-inbox.v1
+  | at=2026-12-27T05:45:59Z
+  | body-terminator=1
+  | --
+  | Lavish review feedback is captured for task worker-1 at /private/tmp/fm-lab.EdFOIE/run-gone-fix/home/state/procevent-inbox/lavish-88a013ccf1bfec7e.1.result. Read it with bin/fm-procevent-lavish.sh read /private/tmp/fm-lab.EdFOIE/run-gone-fix/home/state/procevent-inbox/lavish-88a013ccf1bfec7e.1.result, apply the round, and re-arm the board with the reply.
+[23:46:01] OBSERVED first-mate wake queue:
+  (empty)
+[23:46:01] OBSERVED captured results:
+  --- lavish-88a013ccf1bfec7e.1.result -> classified: unknown
+  | error: Lavish Editor server did not start
+  | code: SERVER_ERROR
+  | help[1]: Run `lavish-axi server --port 47435` to inspect server startup
+[23:46:01] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-88a013ccf1bfec7e      lavish       task:worker-1/round-open 1 
+[23:46:01] polls so far: 13
+[23:46:01] lavish-axi calls made:
+  | 23:44:49 <lab>/board.html
+  | 23:44:50 poll /private<lab>/board.html
+  | 23:44:55 poll /private<lab>/board.html
+  | 23:45:01 poll /private<lab>/board.html
+  | 23:45:06 poll /private<lab>/board.html
+  | 23:45:11 poll /private<lab>/board.html
+  | 23:45:16 poll /private<lab>/board.html
+  | 23:45:21 poll /private<lab>/board.html
+  | 23:45:27 poll /private<lab>/board.html
+  | 23:45:32 poll /private<lab>/board.html
+  | 23:45:37 poll /private<lab>/board.html
+  | 23:45:42 poll /private<lab>/board.html
+  | 23:45:48 poll /private<lab>/board.html
+  | 23:45:53 poll /private<lab>/board.html

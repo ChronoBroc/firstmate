@@ -1,0 +1,55 @@
+[23:46:11] scenario=upgrade firstmate=01MATZSWXB4ZV2M06ED0K7XHXP
+session:
+  file: /private/tmp/fm-lab.EdFOIE/run-upgrade-fix/board.html
+  url: "http://<tailnet-host>:47432/session/5e8b9586af8cb7b8"
+  status: opened
+self_paint_warning: "This artifact never paints its own page surface: no background on html/body/:root, no bg-* class or data-theme on html/body, and no stylesheet that could set one. Lavish injects no design system, so text that assumes a dark or light host surface can render invisible. Set an explicit background and readable text."
+[23:46:11] server health: {"ok":true,"app":"lavish-axi","version":"0.1.102","state_id":"8e7ac30dd7853478","process_id":"da4d0908-0293-4676-837d-16bd7e193d9f","state_dir":"/tmp/fm-lab.EdFOIE/run-upgrade-fix/lavish","hosts":["127.0.0.1","<tailnet-ip>"],"requested_hosts":["127.0.0.1","<tailnet-ip>"],"listeners":[]}
+registered: lavish-5e8b9586af8cb7b8 (lavish, task=worker-1)
+armed: lavish-5e8b9586af8cb7b8
+artifact: /private/tmp/fm-lab.EdFOIE/run-upgrade-fix/board.html
+owner-task: worker-1
+[23:46:14] UPGRADE: lavish-axi is now 0.1.103; opening another board replaces the server
+[23:46:26] server pid 34632 -> 43332; health: {"ok":true,"app":"lavish-axi","version":"0.1.103","state_id":"8e7ac30dd7853478","process_id":"47cebdac-eb63-4b75-8e2d-530ebf896375","state_dir":"/tmp/fm-lab.EdFOIE/run-upgrade-fix/lavish","hosts":["127.0.0.1","<tailnet-ip>"],"requested_hosts":["127.0.0.1","<tailnet-ip>"],"listeners":[{"key":"5e8b9586af8cb7b8","label":"agent-listener"}]}
+[23:46:26] OBSERVED worker inbox:
+  (empty)
+[23:46:26] OBSERVED first-mate wake queue:
+  (empty)
+[23:46:26] OBSERVED captured results:
+  (none)
+[23:46:27] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-5e8b9586af8cb7b8      lavish       task:worker-1/listening 0 
+[23:46:27] polls so far: 2
+[23:46:27] OBSERVED worker terminal:
+[23:46:27] captain sends feedback: Please tighten the intro
+  board HTTP 200
+[23:46:29] OBSERVED worker inbox:
+  --- 001.msg
+  | schema=fm-task-inbox.v1
+  | at=2026-12-27T05:46:27Z
+  | body-terminator=1
+  | --
+  | Lavish review feedback is captured for task worker-1 at /private/tmp/fm-lab.EdFOIE/run-upgrade-fix/home/state/procevent-inbox/lavish-5e8b9586af8cb7b8.1.result. Read it with bin/fm-procevent-lavish.sh read /private/tmp/fm-lab.EdFOIE/run-upgrade-fix/home/state/procevent-inbox/lavish-5e8b9586af8cb7b8.1.result, apply the round, and re-arm the board with the reply.
+[23:46:29] OBSERVED first-mate wake queue:
+  (empty)
+[23:46:29] OBSERVED captured results:
+  --- lavish-5e8b9586af8cb7b8.1.result -> classified: feedback
+  | session:
+  |   file: /private/tmp/fm-lab.EdFOIE/run-upgrade-fix/board.html
+  |   status: feedback
+  | prompts[1]{uid,prompt,selector,tag,text}:
+  |   "1",Please tighten the intro,h1,h1,Request docs
+  | next_step: "Apply the requested changes to /private/tmp/fm-lab.EdFOIE/run-upgrade-fix/board.html. Do not respond to the user just yet. If you are continuing to wait for feedback, run `lavish-axi poll /private/tmp/fm-lab.EdFOIE/run
+  | dom_snapshot: ""
+[23:46:29] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-5e8b9586af8cb7b8      lavish       task:worker-1/round-open 1 
+[23:46:29] polls so far: 2
+[23:46:29] OBSERVED worker terminal:
+  | : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'worker-1.inbox' steering inbox, read and act on each in numeric order, then mv each into i
+  | ts handled/.
+  | : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'worker-1.inbox' steering inbox, read and act on each in numeric order, then mv each into i
+  | ts handled/.
+[23:46:29] lavish-axi calls made:
+  | 23:46:11 <lab>/board.html
+  | 23:46:12 poll /private<lab>/board.html
+  | 23:46:14 --version
+  | 23:46:14 <lab>/other.html
+  | 23:46:18 poll /private<lab>/board.html

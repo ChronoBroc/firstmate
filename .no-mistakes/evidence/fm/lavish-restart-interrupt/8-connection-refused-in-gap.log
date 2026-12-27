@@ -1,0 +1,31 @@
+session:
+  file: /private/tmp/fm-lab.EdFOIE/run-refused/board.html
+  url: "http://<tailnet-host>:47441/session/5eebd8c9c2ca7003"
+  status: opened
+== raw lavish-axi poll, first dropped connection
+[lavish-axi] Long-polling for user feedback on /private/tmp/fm-lab.EdFOIE/run-refused/board.html. This stays silent until the user sends feedback, ends the session, or leaves every review window disconnected past the reconnect grace period - leave it running. Detected layout issues do NOT return this poll: they wait in the user's Layout issues inbox until the user queues them as ordinary feedback. If it gets killed or times out before feedback arrives, re-run `lavish-axi poll /private/tmp/fm-lab.EdFOIE/run-refused/board.html` - feedback remains queued until delivery. Poll delivery consumes the response, so read it completely.
+error: Lavish Editor server connection failed
+code: SERVER_ERROR
+help[2]: Run `lavish-axi server --verbose` or inspect `~/.lavish-axi/server.log` (`LAVISH_AXI_STATE_DIR/server.log` when set) for server startup or crash diagnostics,Re-run the last `lavish-axi poll <html-file>` command after the server is healthy
+== armed listener, two more dropped connections
+registered: lavish-5eebd8c9c2ca7003 (lavish)
+armed: lavish-5eebd8c9c2ca7003
+artifact: /private/tmp/fm-lab.EdFOIE/run-refused/board.html
+dropped poll connection
+dropped poll connection
+dropped poll connection
+forwarded poll
+wake queue while reconnecting: (empty)
+== captain sends feedback
+board HTTP 200
+wake queue: 1798350429	1	check	procevent:lavish-5eebd8c9c2ca7003:1	check: procevent lavish lavish-5eebd8c9c2ca7003 1
+-- lavish-5eebd8c9c2ca7003.1.result
+session:
+  file: /private/tmp/fm-lab.EdFOIE/run-refused/board.html
+  status: feedback
+prompts[1]{uid,prompt,selector,tag,text}:
+  "1",Real feedback,h1,h1,b
+next_step: "Apply the requested changes to /private/tmp/fm-lab.EdFOIE/run-refused/board.html. Do not respond to the user just yet. If you are continuing to wait
+dom_snapshot: ""
+retired: lavish-5eebd8c9c2ca7003
+/tmp/fm-lab.EdFOIE/tools/refused.sh: line 17: 90766 Terminated: 15          node $L/tools/proxy.mjs 47442 47441 3 $W/proxy.log

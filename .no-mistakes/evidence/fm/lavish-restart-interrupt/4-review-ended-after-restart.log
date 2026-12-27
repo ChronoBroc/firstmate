@@ -1,0 +1,30 @@
+[23:44:48] scenario=ended firstmate=01MATZSWXB4ZV2M06ED0K7XHXP
+registered: lavish-1d8b5025995ca4e4 (lavish, task=worker-1)
+armed: lavish-1d8b5025995ca4e4
+artifact: /private/tmp/fm-lab.EdFOIE/run-ended-fix/board.html
+owner-task: worker-1
+[23:44:51] RESTART (kill -9)
+[23:44:56] captain ends the review in the browser
+{"status":"ended"}
+[23:44:59] OBSERVED worker inbox:
+  --- 001.msg
+  | schema=fm-task-inbox.v1
+  | at=2026-12-27T05:44:57Z
+  | body-terminator=1
+  | --
+  | Lavish review result lavish-1d8b5025995ca4e4 sequence 1 is terminal at /private/tmp/fm-lab.EdFOIE/run-ended-fix/home/state/procevent-inbox/lavish-1d8b5025995ca4e4.1.result. Read it with bin/fm-procevent-lavish.sh read /private/tmp/fm-lab.EdFOIE/run-ended-fix/home/state/procevent-inbox/lavish-1d8b5025995ca4e4.1.result, stop and conclude the review, and do not re-arm the board. The board stays yours until you acknowledge this round with bin/fm-procevent.sh handled lavish-1d8b5025995ca4e4 1, which retires it.
+[23:44:59] OBSERVED first-mate wake queue:
+  (empty)
+[23:44:59] OBSERVED captured results:
+  --- lavish-1d8b5025995ca4e4.1.result -> classified: ended
+  | session:
+  |   file: /private/tmp/fm-lab.EdFOIE/run-ended-fix/board.html
+  |   status: ended
+  |   ended_by: user
+  | next_step: The user ended this Lavish Editor session. Stop polling /private/tmp/fm-lab.EdFOIE/run-ended-fix/board.html - do not run `lavish-axi /private/tmp/fm-lab.EdFOIE/run-ended-fix/board.html` to reopen it. Deliver any remaini
+[23:44:59] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-1d8b5025995ca4e4      lavish       task:worker-1/round-open 1 
+[23:44:59] polls so far: 2
+[23:44:59] lavish-axi calls made:
+  | 23:44:48 <lab>/board.html
+  | 23:44:50 poll /private<lab>/board.html
+  | 23:44:55 poll /private<lab>/board.html

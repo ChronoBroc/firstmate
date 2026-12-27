@@ -1,0 +1,45 @@
+[23:46:11] scenario=repeat firstmate=01MATZSWXB4ZV2M06ED0K7XHXP
+registered: lavish-6a6d66aafdbe33fe (lavish)
+armed: lavish-6a6d66aafdbe33fe
+artifact: /private/tmp/fm-lab.EdFOIE/run-repeat-fix/board.html
+[23:46:14] RESTART via stop (server pid 34624)
+server:
+  status: stopped
+  port: 47433
+[23:46:19] server pid now 46693, no human reopened it
+[23:46:19] RESTART via kill9 (server pid 46693)
+[23:46:24] server pid now 50239, no human reopened it
+[23:46:24] OBSERVED worker inbox:
+  (empty)
+[23:46:24] OBSERVED first-mate wake queue:
+  (empty)
+[23:46:24] OBSERVED captured results:
+  (none)
+[23:46:24] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-6a6d66aafdbe33fe      lavish       live       0 
+[23:46:24] polls so far: 3
+[23:46:24] RESTART, and feedback lands while no poll is attached
+[23:46:25] captain sends feedback: Queued during the gap
+  board HTTP 200
+[23:46:31] OBSERVED worker inbox:
+  (empty)
+[23:46:31] OBSERVED first-mate wake queue:
+  | 1798350388	1	check	procevent:lavish-6a6d66aafdbe33fe:1	check: procevent lavish lavish-6a6d66aafdbe33fe 1
+[23:46:31] OBSERVED captured results:
+  --- lavish-6a6d66aafdbe33fe.1.result -> classified: feedback
+  | session:
+  |   file: /private/tmp/fm-lab.EdFOIE/run-repeat-fix/board.html
+  |   status: feedback
+  | prompts[1]{uid,prompt,selector,tag,text}:
+  |   "1",Queued during the gap,h1,h1,Request docs
+  | next_step: "Apply the requested changes to /private/tmp/fm-lab.EdFOIE/run-repeat-fix/board.html. Do not respond to the user just yet. If you are continuing to wait for feedback, run `lavish-axi poll /private/tmp/fm-lab.EdFOIE/run-
+  | dom_snapshot: ""
+[23:46:31] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-6a6d66aafdbe33fe      lavish       none       1 
+[23:46:31] polls so far: 4
+[23:46:31] lavish-axi calls made:
+  | 23:46:11 <lab>/board.html
+  | 23:46:12 poll /private<lab>/board.html
+  | 23:46:14 stop
+  | 23:46:17 poll /private<lab>/board.html
+  | 23:46:23 poll /private<lab>/board.html
+  | 23:46:25 <lab>/board.html
+  | 23:46:28 poll /private<lab>/board.html

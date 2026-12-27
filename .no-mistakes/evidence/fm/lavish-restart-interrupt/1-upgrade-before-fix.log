@@ -1,0 +1,39 @@
+[23:44:48] scenario=upgrade firstmate=base
+session:
+  file: /private/tmp/fm-lab.EdFOIE/run-upgrade-base/board.html
+  url: "http://<tailnet-host>:47431/session/4a393cb7dc90c9ef"
+  status: opened
+self_paint_warning: "This artifact never paints its own page surface: no background on html/body/:root, no bg-* class or data-theme on html/body, and no stylesheet that could set one. Lavish injects no design system, so text that assumes a dark or light host surface can render invisible. Set an explicit background and readable text."
+[23:44:49] server health: {"ok":true,"app":"lavish-axi","version":"0.1.102","state_id":"b41acff19014a61f","process_id":"08fac0ab-da34-471d-b70e-b8d54bbb5006","state_dir":"/tmp/fm-lab.EdFOIE/run-upgrade-base/lavish","hosts":["127.0.0.1","<tailnet-ip>"],"requested_hosts":["127.0.0.1","<tailnet-ip>"],"listeners":[]}
+registered: lavish-4a393cb7dc90c9ef (lavish, task=worker-1)
+armed: lavish-4a393cb7dc90c9ef
+artifact: /private/tmp/fm-lab.EdFOIE/run-upgrade-base/board.html
+owner-task: worker-1
+[23:44:51] UPGRADE: lavish-axi is now 0.1.103; opening another board replaces the server
+[23:45:04] server pid 943 -> 12119; health: {"ok":true,"app":"lavish-axi","version":"0.1.103","state_id":"b41acff19014a61f","process_id":"9c86c512-c299-44bb-8a11-5d08a12dc48e","state_dir":"/tmp/fm-lab.EdFOIE/run-upgrade-base/lavish","hosts":["127.0.0.1","<tailnet-ip>"],"requested_hosts":["127.0.0.1","<tailnet-ip>"],"listeners":[]}
+[23:45:04] OBSERVED worker inbox:
+  --- 001.msg
+  | schema=fm-task-inbox.v1
+  | at=2026-12-27T05:44:52Z
+  | body-terminator=1
+  | --
+  | Lavish review feedback is captured for task worker-1 at /private/tmp/fm-lab.EdFOIE/run-upgrade-base/home/state/procevent-inbox/lavish-4a393cb7dc90c9ef.1.result. Read it with bin/fm-procevent-lavish.sh read /private/tmp/fm-lab.EdFOIE/run-upgrade-base/home/state/procevent-inbox/lavish-4a393cb7dc90c9ef.1.result, apply the round, and re-arm the board with the reply.
+[23:45:04] OBSERVED first-mate wake queue:
+  (empty)
+[23:45:04] OBSERVED captured results:
+  --- lavish-4a393cb7dc90c9ef.1.result -> classified: unknown
+  | error: Lavish Editor poll response was interrupted
+  | code: SERVER_ERROR
+  | help[2]: Run `lavish-axi server --verbose` or inspect `~/.lavish-axi/server.log` (`LAVISH_AXI_STATE_DIR/server.log` when set) for server startup or crash diagnostics,Re-run the last `lavish-axi poll <html-file>` command after the 
+[23:45:05] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-4a393cb7dc90c9ef      lavish       task:worker-1/round-open 1 
+[23:45:05] polls so far: 1
+[23:45:05] OBSERVED worker terminal:
+  | : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'worker-1.inbox' steering inbox, read and act on each in numeric order, then mv each into i
+  | ts handled/.
+  | : Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'worker-1.inbox' steering inbox, read and act on each in numeric order, then mv each into i
+  | ts handled/.
+[23:45:05] lavish-axi calls made:
+  | 23:44:48 <lab>/board.html
+  | 23:44:50 poll /private<lab>/board.html
+  | 23:44:51 --version
+  | 23:44:52 <lab>/other.html

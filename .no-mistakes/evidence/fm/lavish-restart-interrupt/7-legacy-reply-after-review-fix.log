@@ -1,0 +1,27 @@
+[23:44:48] scenario=legacyreply firstmate=01MATZSWXB4ZV2M06ED0K7XHXP
+[23:44:50] server health: {"ok":true,"app":"lavish-axi","version":"0.1.79","state_id":"afd88a1befa515ba","state_dir":"/tmp/fm-lab.EdFOIE/run-legacy-fix/lavish","hosts":["127.0.0.1","<tailnet-ip>"],"requested_hosts":["127.0.0.1","<tailnet-ip>"],"listeners":[]}
+[23:44:50] server is down and cannot start yet
+registered: lavish-6cf4ca2e925be2d1 (lavish, task=worker-1)
+armed: lavish-6cf4ca2e925be2d1
+artifact: /private/tmp/fm-lab.EdFOIE/run-legacy-fix/board.html
+owner-task: worker-1
+[23:44:59] server can start again
+[23:45:03] kill the server once more: the accepted reply must not be posted twice
+[23:45:07] OBSERVED board conversation:
+  agent replies on board: 1
+  | agent : Applied round one
+[23:45:07] OBSERVED worker inbox:
+  (empty)
+[23:45:07] OBSERVED first-mate wake queue:
+  (empty)
+[23:45:07] OBSERVED captured results:
+  (none)
+[23:45:07] listener: SOURCE                       ADAPTER      OWNER      PENDING lavish-6cf4ca2e925be2d1      lavish       task:worker-1/listening 0 
+[23:45:07] polls so far: 3
+[23:45:07] lavish-axi calls made:
+  | 23:44:49 <lab>/board.html
+  | 23:44:51 --version
+  | 23:44:52 --version
+  | 23:44:52 poll /private<lab>/board.html --agent-reply Applied round one
+  | 23:44:59 poll /private<lab>/board.html --agent-reply Applied round one
+  | 23:45:04 poll /private<lab>/board.html
