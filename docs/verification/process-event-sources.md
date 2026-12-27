@@ -27,6 +27,23 @@ Usage: lavish-axi poll <html-file> [--owner <label>] [--takeover] [--agent-reply
 The adapter uses `lavish-axi reply` under the source lock after arm eligibility and before listener registration on 0.1.80 and newer, and preserves poll-with-reply for older compatible versions.
 Its separate routing lookup reads the board's saved Lavish session; the adapter header owns that contract.
 
+### What a poll returns across a server restart
+
+Verified on 2026-12-26 on macOS (Darwin 27.0.0) with `lavish-axi` 0.1.103 against isolated servers with their own `LAVISH_AXI_STATE_DIR` and `LAVISH_AXI_PORT`.
+A poll held by a 0.1.102-labelled copy of the package was cut by the 0.1.103 command replacing that server, and it printed:
+
+```text
+error: Lavish Editor poll response was interrupted
+code: SERVER_ERROR
+help[2]: Run `lavish-axi server --verbose` or inspect `~/.lavish-axi/server.log` (`LAVISH_AXI_STATE_DIR/server.log` when set) for server startup or crash diagnostics,Re-run the last `lavish-axi poll <html-file>` command after the server is healthy
+```
+
+`lavish-axi stop` and killing the server process cut a held poll with the same bytes.
+The replacement server answered its health check again in about 0.2 seconds, and a new poll started the server itself when none was running.
+A server that disappeared between the health check and the poll request produced `error: Lavish Editor server connection failed` with the same `code` and `help[2]` lines.
+A server process that exited at startup produced `error: Lavish Editor server did not start`, `code: SERVER_ERROR`, and a one-entry `help[1]` line after 5 seconds.
+`tests/fm-procevent.test.sh` replays these responses through the adapter.
+
 ## Why an ended Lavish review is terminal
 
 Re-verified on 2026-08-01 against the same installed build.

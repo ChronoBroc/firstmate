@@ -45,8 +45,8 @@
 #            status. A declared nonempty block parsed as empty is incomplete.
 # poll       The registered listener command `arm` publishes, not a command to
 #            run in a conversational turn. It runs the published blocking poll
-#            and prints its response verbatim, absorbing only the one exact
-#            transient interruption described below. A staged reply still
+#            and prints its response verbatim, absorbing only the
+#            server-restart responses described below. A staged reply still
 #            present when it starts is posted before the long-poll: through
 #            `lavish-axi reply` when supported, otherwise through the legacy
 #            best-effort `poll --agent-reply` path.
@@ -126,20 +126,28 @@
 # after the server confirms acceptance. Older compatible versions retain the
 # legacy poll-with-reply path, without the synchronous handoff guarantee.
 #
-# BOUNDED QUIET RETRY, owned here and nowhere else. A live listener can be cut
-# short by the server with exactly this two-line response while the session's
-# marks remain available:
+# BOUNDED QUIET RETRY, owned here and nowhere else. A Lavish server restart, for
+# an upgrade or otherwise, cuts a live listener short while the session's marks
+# remain available. The poll then returns one of these errors, the first when
+# the waiting poll is cut, the others when a new poll lands in the gap:
 #
 #   error: Lavish Editor poll response was interrupted
-#   code: SERVER_ERROR
+#   error: Lavish Editor server connection failed
+#   error: Lavish Editor server did not start
 #
-# That is an internal retry, not news, so registering the raw poll made the
-# generic runner capture it and wake the whole fleet. `poll` therefore re-runs
-# the published poll up to POLL_RETRY_LIMIT times for that exact response, with
-# attempt starts at least POLL_RETRY_DELAY_DEFAULT seconds apart. The match is exact and
-# deliberately narrow: real feedback, ended and missing sessions, any other
-# SERVER_ERROR, and the same interruption still standing after the bound is
-# spent are all printed straight through and captured normally. The retry is a
+# each followed by `code: SERVER_ERROR` and, depending on the release, one
+# `help[N]: ...` line, and nothing else.
+#
+# That is a reconnect, not news, so `poll` re-runs the published poll, which
+# itself starts the server when none is running. It does so up to
+# POLL_RETRY_LIMIT times in a row, with attempt starts at least
+# POLL_RETRY_DELAY_DEFAULT seconds apart. A poll that was held for at least the
+# limit times the delay had reached a running server, so it restores the full
+# allowance and separate restarts over a long review never add up to the bound.
+# The match covers the whole response: real feedback, ended and missing
+# sessions, any other SERVER_ERROR, a response that merely contains or opens
+# with these lines, and a restart error still standing after the bound is spent
+# are all printed straight through and captured normally. The retry is a
 # Lavish fact, so the generic runner in bin/fm-procevent.sh stays
 # adapter-agnostic and learns nothing about it.
 #
@@ -273,7 +281,7 @@ cmd_arm() {
   else
     # This adapter's own listener command, which runs the plain blocking form
     # with no --timeout-ms so completion is a server event, and absorbs only
-    # the exact transient interruption.
+    # the server-restart responses.
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" register lavish "$id" \
       -- "${listener[@]}" || exit 1
   fi
@@ -318,7 +326,7 @@ cmd_retire() {
 }
 
 # The bounded quiet retry described in the header. The bound is a constant
-# because it is a property of the transient response, not an operator choice;
+# because it is a property of a server restart, not an operator choice;
 # only the delay takes an override, so a test can exercise the real bound
 # without waiting it out.
 POLL_RETRY_LIMIT=12
@@ -326,21 +334,20 @@ POLL_RETRY_DELAY_DEFAULT=5
 POLL_RETRY_DELAY_MIN=1
 POLL_RETRY_DELAY_MAX=60
 
-# Exit 0 only for the exact two-line interruption, and nothing else. The whole
-# response must be those two lines with those exact bytes: whitespace variants,
-# a longer response that merely opens with them, and any other SERVER_ERROR are
-# genuine errors this adapter must never swallow.
+# Exit 10 with the response staged, and print nothing, only when the whole
+# response is one of the restart errors in the header. Any other response is
+# printed verbatim, streamed from the first byte that rules a restart out, with
+# exit 0.
 poll_response_filter() {  # <response-file>
   perl -e '
     use strict;
     use warnings;
     my ($stage) = @ARGV;
-    my $expected = "error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n";
-    open my $staged, ">", $stage or exit 2;
+    my $limit = 4096;
+    my @restarts = map { "error: Lavish Editor $_\ncode: SERVER_ERROR\n" }
+      "poll response was interrupted", "server connection failed", "server did not start";
     binmode STDIN;
     binmode STDOUT;
-    binmode $staged;
-    my ($candidate, $streaming) = ("", 0);
     sub write_all {
       my ($handle, $bytes) = @_;
       my $offset = 0;
@@ -350,6 +357,27 @@ poll_response_filter() {  # <response-file>
         $offset += $written;
       }
     }
+    sub may_become_restart {
+      my ($bytes) = @_;
+      return 0 if length($bytes) > $limit;
+      for my $restart (@restarts) {
+        return 1 if index($restart, $bytes) == 0;
+        next unless index($bytes, $restart) == 0;
+        my $help = substr($bytes, length $restart);
+        return 1 if index("help[", $help) == 0;
+        return $help =~ /\Ahelp\[[0-9]*(?:\](?::(?: [^\n]*\n?)?)?)?\z/ ? 1 : 0;
+      }
+      return 0;
+    }
+    sub is_restart {
+      my ($bytes) = @_;
+      for my $restart (@restarts) {
+        next unless index($bytes, $restart) == 0;
+        return substr($bytes, length $restart) =~ /\A(?:help\[[0-9]+\]: [^\n]+\n)?\z/ ? 1 : 0;
+      }
+      return 0;
+    }
+    my ($candidate, $streaming) = ("", 0);
     while (1) {
       my $count = sysread STDIN, my $chunk, 65536;
       exit 2 unless defined $count;
@@ -358,21 +386,20 @@ poll_response_filter() {  # <response-file>
         write_all(*STDOUT, $chunk);
         next;
       }
-      my $room = length($expected) + 1 - length($candidate);
-      my $take = length($chunk) < $room ? length($chunk) : $room;
-      my $prefix = substr($chunk, 0, $take);
-      $candidate .= $prefix;
-      write_all($staged, $prefix);
-      my $matches_prefix = length($candidate) <= length($expected)
-        && substr($expected, 0, length($candidate)) eq $candidate;
-      if (!$matches_prefix) {
-        write_all(*STDOUT, $candidate);
-        write_all(*STDOUT, substr($chunk, $take));
-        $streaming = 1;
-      }
+      $candidate .= $chunk;
+      next if may_become_restart($candidate);
+      write_all(*STDOUT, $candidate);
+      $streaming = 1;
     }
-    exit 10 if !$streaming && $candidate eq $expected;
-    write_all(*STDOUT, $candidate) unless $streaming;
+    exit 0 if $streaming;
+    if (is_restart($candidate)) {
+      open my $staged, ">", $stage or exit 2;
+      binmode $staged;
+      write_all($staged, $candidate);
+      close $staged or exit 2;
+      exit 10;
+    }
+    write_all(*STDOUT, $candidate);
   ' "$1"
 }
 
@@ -404,6 +431,13 @@ poll_iteration_floor_wait() {
     my ($started, $floor) = @ARGV;
     my $remaining = $floor - (clock_gettime(CLOCK_MONOTONIC) - $started);
     sleep($remaining) if $remaining > 0;
+  ' "$1" "$2"
+}
+
+poll_was_held() {  # <iteration-started> <seconds>
+  perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e '
+    my ($started, $seconds) = @ARGV;
+    exit(clock_gettime(CLOCK_MONOTONIC) - $started >= $seconds ? 0 : 1);
   ' "$1" "$2"
 }
 
@@ -464,6 +498,9 @@ cmd_poll() {
     case "$filter_rc" in
       0) break ;;
       10)
+        if poll_was_held "$iteration_started" "$((POLL_RETRY_LIMIT * delay))"; then
+          attempt=0
+        fi
         if [ "$attempt" -lt "$POLL_RETRY_LIMIT" ]; then
           attempt=$((attempt + 1))
           poll_iteration_floor_wait "$iteration_started" "$delay" \
