@@ -733,13 +733,13 @@ HRETFAIL="$TMP_ROOT/hretfail"; new_home "$HRETFAIL"
 fm_test_track_procevent_home "$HRETFAIL"
 FAIL_RM_BIN=$(fm_fakebin "$TMP_ROOT/retire-fail-bin")
 REAL_RM=$(command -v rm)
-export REAL_RM
+export REAL_RM FAIL_RM_BIN
 cat > "$FAIL_RM_BIN/rm" <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do
   case "$arg" in */retire-fail-src.source) exit 1 ;; esac
 done
-exec "$REAL_RM" "$@"
+PATH=${PATH//"$FAIL_RM_BIN:"/} exec "$REAL_RM" "$@"
 SH
 chmod +x "$FAIL_RM_BIN/rm"
 pe_adapter "$HRETFAIL" register endnow retire-fail-src -- /bin/echo "one terminal payload" >/dev/null
@@ -1578,17 +1578,33 @@ for arg in "$@"; do
       ;;
   esac
 done
-if [ -n "${LAVISH_REPLY_LOG-}" ] && [ "${1-}" = poll ] && [ "${3-}" = --agent-reply ]; then
-  printf '%s\n' "$4" >> "$LAVISH_REPLY_LOG"
-fi
+RESTART_HELP='help[2]: Run `lavish-axi server --verbose` or inspect `~/.lavish-axi/server.log` (`LAVISH_AXI_STATE_DIR/server.log` when set) for server startup or crash diagnostics,Re-run the last `lavish-axi poll <html-file>` command after the server is healthy'
 read -r -a plan <<< "$LAVISH_SCRIPT"
 i=$((n - 1))
 [ "$i" -ge "${#plan[@]}" ] && i=$((${#plan[@]} - 1))
+case "${plan[$i]}" in
+  refused|not-started) ;;
+  *)
+    if [ -n "${LAVISH_REPLY_LOG-}" ] && [ "${1-}" = poll ] && [ "${3-}" = --agent-reply ]; then
+      printf '%s\n' "$4" >> "$LAVISH_REPLY_LOG"
+    fi ;;
+esac
 case "${plan[$i]}" in
   interrupt)
     printf 'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n'; exit 1 ;;
   near-interrupt)
     printf 'error: Lavish Editor poll response was interrupted \ncode: SERVER_ERROR\n'; exit 1 ;;
+  restart)
+    printf 'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n%s\n' "$RESTART_HELP"; exit 1 ;;
+  refused)
+    printf 'error: Lavish Editor server connection failed\ncode: SERVER_ERROR\n%s\n' "$RESTART_HELP"; exit 1 ;;
+  not-started)
+    printf 'error: Lavish Editor server did not start\ncode: SERVER_ERROR\nhelp[1]: Run `lavish-axi server --port 4387` to inspect server startup\n'; exit 1 ;;
+  held-restart)
+    sleep 12.5
+    printf 'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n%s\n' "$RESTART_HELP"; exit 1 ;;
+  verbatim)
+    cat "$LAVISH_VERBATIM"; exit 1 ;;
   other-server-error)
     printf 'error: Lavish Editor session store is unavailable\ncode: SERVER_ERROR\n'; exit 1 ;;
   feedback)
@@ -1650,6 +1666,67 @@ assert_grep 'ship it' "$(first_result "$HRETRY" "$retry_id")" \
   "the announced result is the captain's feedback, not the interruption"
 pass "a transient Lavish poll interruption is retried quietly and never announced"
 
+# --- end-user-aligned regression: a server restart is not news -----------------
+# The response shapes lavish-axi 0.1.103 returns around a real server restart:
+# the cut poll, a poll refused in the gap, and a server that is slow to start.
+HRESTART="$TMP_ROOT/hrestart"; new_home "$HRESTART"
+RESTART_ART="$TMP_ROOT/restart-board.html"
+printf '<h1>restart</h1>\n' > "$RESTART_ART"
+lavish_session "$RESTART_ART"
+restart_id=$("$ROOT/bin/fm-procevent-lavish.sh" source-id "$RESTART_ART")
+fm_test_track_procevent_home "$HRESTART"
+LAVISH_COUNT="$TMP_ROOT/restart-count"; LAVISH_SCRIPT="restart refused not-started interrupt feedback"
+PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HRESTART" \
+  "$ROOT/bin/fm-procevent-lavish.sh" arm "$RESTART_ART" >/dev/null
+wait_for "$HRESTART/state/.wake-queue" 200 || fail "feedback after a server restart produced no wake"
+assert_grep 'ship it' "$(first_result "$HRESTART" "$restart_id")" \
+  "the first result announced across a server restart is the captain's feedback"
+[ "$(cat "$LAVISH_COUNT")" = 5 ] \
+  || fail "the listener polled $(cat "$LAVISH_COUNT") times across the restart, not four reconnects plus the delivering poll"
+[ "$(count_results "$HRESTART" "$restart_id")" = 1 ] \
+  || fail "a server restart was captured: $(count_results "$HRESTART" "$restart_id") results instead of one"
+[ "$(wake_payloads "$HRESTART" | sort -u)" = "check: procevent lavish $restart_id 1" ] \
+  || fail "a server restart woke the fleet: $(wake_payloads "$HRESTART" | sort -u)"
+pass "a Lavish server restart is a quiet reconnect and later feedback still arrives"
+
+# Each case below is one listener with its own poll count, so the slow bounds
+# run side by side.
+restart_poll() {  # <name> <script>
+  PATH="$LAVISH_SCRIPTED_BIN:$PATH" LAVISH_COUNT="$TMP_ROOT/$1.count" LAVISH_SCRIPT="$2" \
+    LAVISH_VERBATIM="$TMP_ROOT/$1.in" \
+    "$ROOT/bin/fm-procevent-lavish.sh" poll "$RESTART_ART" > "$TMP_ROOT/$1.out" 2>/dev/null
+}
+restart_error=$'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n'
+printf '%shelp[1]: retry\nsession:\n  status: feedback\n' "$restart_error" > "$TMP_ROOT/restart-trailing.in"
+printf '%sdetail: disk full\n' "$restart_error" > "$TMP_ROOT/restart-detail.in"
+printf '%shelp[1]: retry' "$restart_error" > "$TMP_ROOT/restart-cut.in"
+printf 'error: Lavish Editor request failed: 500\ncode: SERVER_ERROR\nhelp[1]: retry\n' > "$TMP_ROOT/restart-other.in"
+printf 'session:\n  status: feedback\nprompts[1]{text}:\n  "error: Lavish Editor poll response was interrupted"\n' > "$TMP_ROOT/restart-quoted.in"
+restart_lookalikes='restart-trailing restart-detail restart-cut restart-other restart-quoted'
+restart_pids=''
+for name in $restart_lookalikes; do restart_poll "$name" "verbatim feedback" & restart_pids="$restart_pids $!"; done
+restart_poll restart-gone refused & restart_pids="$restart_pids $!"
+restart_poll restart-spread \
+  "restart restart restart restart restart restart restart restart restart restart restart held-restart restart restart feedback" &
+restart_pids="$restart_pids $!"
+for pid in $restart_pids; do wait "$pid" || true; done
+for name in $restart_lookalikes; do
+  cmp -s "$TMP_ROOT/$name.in" "$TMP_ROOT/$name.out" \
+    || fail "$name: a response that only resembles a restart was not printed verbatim"
+  [ "$(cat "$TMP_ROOT/$name.count")" = 1 ] || fail "$name: a response that only resembles a restart was retried"
+done
+pass "a response that only resembles a server restart surfaces verbatim at once"
+[ "$(cat "$TMP_ROOT/restart-gone.count")" = 13 ] \
+  || fail "a server that never returned was polled $(cat "$TMP_ROOT/restart-gone.count") times, not 13"
+assert_grep 'server connection failed' "$TMP_ROOT/restart-gone.out" "a server that never returns surfaces its error"
+assert_grep 'help[2]: Run' "$TMP_ROOT/restart-gone.out" "a server that never returns surfaces its whole error"
+pass "a server that never returns surfaces after the bound"
+assert_grep 'ship it' "$TMP_ROOT/restart-spread.out" \
+  "restarts separated by a held poll must not add up to the bound"
+[ "$(cat "$TMP_ROOT/restart-spread.count")" = 15 ] \
+  || fail "separated restarts took $(cat "$TMP_ROOT/restart-spread.count") polls instead of 15"
+pass "separate restarts over a long review never exhaust the retry bound"
+
 # --- end-user-aligned regression: a retried poll does not resubmit the reply ---
 # The worker hands its round reply to the adapter once. When the first poll of
 # that round comes back as the transient interruption, the adapter's own quiet
@@ -1677,6 +1754,25 @@ wait_for "$HREPLY/state/worker-9.inbox/001.msg" 200 \
   || fail "the round that delivered after quiet retries did not reach the worker inbox"
 unset LAVISH_REPLY_LOG
 pass "a staged worker reply is handed to the board once across quiet poll retries"
+
+# A poll that never reached the server delivered no reply, so the reconnect
+# still owes it to the board, exactly once.
+for unreached in refused not-started; do
+  UNREACHED_REPLY="$TMP_ROOT/unreached-$unreached-reply"
+  UNREACHED_LOG="$TMP_ROOT/unreached-$unreached-log"
+  UNREACHED_COUNT="$TMP_ROOT/unreached-$unreached-count"
+  printf 'applied across the gap\n' > "$UNREACHED_REPLY"
+  PATH="$LAVISH_SCRIPTED_BIN:$PATH" LAVISH_COUNT="$UNREACHED_COUNT" \
+    LAVISH_SCRIPT="$unreached $unreached interrupt feedback" LAVISH_REPLY_LOG="$UNREACHED_LOG" \
+    "$ROOT/bin/fm-procevent-lavish.sh" poll "$REPLY_ART" \
+    --agent-reply-file "$UNREACHED_REPLY" >/dev/null 2>&1 \
+    || fail "$unreached: the listener did not recover from the restart gap"
+  [ "$(cat "$UNREACHED_COUNT")" = 4 ] \
+    || fail "$unreached: the listener polled $(cat "$UNREACHED_COUNT") times instead of 4"
+  [ "$(cat "$UNREACHED_LOG" 2>/dev/null)" = 'applied across the gap' ] \
+    || fail "$unreached: the board did not receive the staged reply exactly once: $(cat "$UNREACHED_LOG" 2>/dev/null)"
+done
+pass "a staged worker reply survives polls that never reached the restarting server"
 
 # The other side of the same best-effort contract: posting a reply is allowed to
 # lose it, so a listener that starts with no staged reply - because a crash
@@ -1807,7 +1903,7 @@ assert_contains "$(wake_payloads "$HNEAR")" "procevent lavish $near_id 1" \
   "a whitespace variant of the interruption is captured and announced immediately"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HNEAR" \
   "$ROOT/bin/fm-procevent-lavish.sh" retire "$NEAR_ART" >/dev/null
-pass "only the literal two-line interruption enters the quiet retry policy"
+pass "a near-match of a restart response never enters the quiet retry policy"
 
 # The public arm boundary refuses invalid retry intervals before it publishes a
 # source registration, rather than arming a listener that can only fail later.
