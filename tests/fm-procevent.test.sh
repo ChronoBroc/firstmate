@@ -1578,13 +1578,17 @@ for arg in "$@"; do
       ;;
   esac
 done
-if [ -n "${LAVISH_REPLY_LOG-}" ] && [ "${1-}" = poll ] && [ "${3-}" = --agent-reply ]; then
-  printf '%s\n' "$4" >> "$LAVISH_REPLY_LOG"
-fi
 RESTART_HELP='help[2]: Run `lavish-axi server --verbose` or inspect `~/.lavish-axi/server.log` (`LAVISH_AXI_STATE_DIR/server.log` when set) for server startup or crash diagnostics,Re-run the last `lavish-axi poll <html-file>` command after the server is healthy'
 read -r -a plan <<< "$LAVISH_SCRIPT"
 i=$((n - 1))
 [ "$i" -ge "${#plan[@]}" ] && i=$((${#plan[@]} - 1))
+case "${plan[$i]}" in
+  refused|not-started) ;;
+  *)
+    if [ -n "${LAVISH_REPLY_LOG-}" ] && [ "${1-}" = poll ] && [ "${3-}" = --agent-reply ]; then
+      printf '%s\n' "$4" >> "$LAVISH_REPLY_LOG"
+    fi ;;
+esac
 case "${plan[$i]}" in
   interrupt)
     printf 'error: Lavish Editor poll response was interrupted\ncode: SERVER_ERROR\n'; exit 1 ;;
@@ -1750,6 +1754,25 @@ wait_for "$HREPLY/state/worker-9.inbox/001.msg" 200 \
   || fail "the round that delivered after quiet retries did not reach the worker inbox"
 unset LAVISH_REPLY_LOG
 pass "a staged worker reply is handed to the board once across quiet poll retries"
+
+# A poll that never reached the server delivered no reply, so the reconnect
+# still owes it to the board, exactly once.
+for unreached in refused not-started; do
+  UNREACHED_REPLY="$TMP_ROOT/unreached-$unreached-reply"
+  UNREACHED_LOG="$TMP_ROOT/unreached-$unreached-log"
+  UNREACHED_COUNT="$TMP_ROOT/unreached-$unreached-count"
+  printf 'applied across the gap\n' > "$UNREACHED_REPLY"
+  PATH="$LAVISH_SCRIPTED_BIN:$PATH" LAVISH_COUNT="$UNREACHED_COUNT" \
+    LAVISH_SCRIPT="$unreached $unreached interrupt feedback" LAVISH_REPLY_LOG="$UNREACHED_LOG" \
+    "$ROOT/bin/fm-procevent-lavish.sh" poll "$REPLY_ART" \
+    --agent-reply-file "$UNREACHED_REPLY" >/dev/null 2>&1 \
+    || fail "$unreached: the listener did not recover from the restart gap"
+  [ "$(cat "$UNREACHED_COUNT")" = 4 ] \
+    || fail "$unreached: the listener polled $(cat "$UNREACHED_COUNT") times instead of 4"
+  [ "$(cat "$UNREACHED_LOG" 2>/dev/null)" = 'applied across the gap' ] \
+    || fail "$unreached: the board did not receive the staged reply exactly once: $(cat "$UNREACHED_LOG" 2>/dev/null)"
+done
+pass "a staged worker reply survives polls that never reached the restarting server"
 
 # The other side of the same best-effort contract: posting a reply is allowed to
 # lose it, so a listener that starts with no staged reply - because a crash

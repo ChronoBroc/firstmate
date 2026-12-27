@@ -492,12 +492,14 @@ cmd_poll() {
       lavish-axi poll "$artifact" | poll_response_filter "$response"
     fi
     pipeline_status=("${PIPESTATUS[@]}")
-    reply_pending=0
     rc=${pipeline_status[0]}
     filter_rc=${pipeline_status[1]}
     case "$filter_rc" in
       0) break ;;
       10)
+        if grep -qxF 'error: Lavish Editor poll response was interrupted' "$response"; then
+          reply_pending=0
+        fi
         if poll_was_held "$iteration_started" "$((POLL_RETRY_LIMIT * delay))"; then
           attempt=0
         fi
