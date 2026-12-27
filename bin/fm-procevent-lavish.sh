@@ -147,7 +147,10 @@
 # The match covers the whole response: real feedback, ended and missing
 # sessions, any other SERVER_ERROR, a response that merely contains or opens
 # with these lines, and a restart error still standing after the bound is spent
-# are all printed straight through and captured normally. The retry is a
+# are all printed straight through and captured normally. On the legacy
+# poll-with-reply path, only the interrupted error shows that the server took
+# the request, so a retry after either other error carries the staged reply
+# again and a retry after the interruption does not. The retry is a
 # Lavish fact, so the generic runner in bin/fm-procevent.sh stays
 # adapter-agnostic and learns nothing about it.
 #
