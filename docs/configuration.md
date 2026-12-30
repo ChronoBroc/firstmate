@@ -1868,6 +1868,14 @@ The refusal names the variable; remove that assignment from the raw command, or 
 Before any worker endpoint, local copy, or task record exists, and before a relaunch stops the running worker, Firstmate asks the runner itself whether the pinned account is signed in: `claude auth status` for Claude, `codex login status` for Codex, and `pi auth check --provider <provider> --json --no-refresh` for Pi, falling back to `pi --list-models <provider>` for a provider an extension registers.
 The check runs with only `HOME`, `PATH`, `TMPDIR`, `USER`, `LOGNAME`, and the pinned root in its environment, so a credential variable in firstmate's own environment cannot answer for an empty root.
 
+At the same point, with or without a pin, a Codex launch that names a model is checked against the model catalog of the store it launches on, read with `codex debug models`.
+A model that account's own catalog omits refuses the launch, naming the model, the store, and the models the account offers.
+When the account's own catalog cannot be established, for example signed out, offline, on `backend=t3code`, or when an unpinned worker inherits a Codex credential variable, the launch proceeds with a notice.
+Without a pin, `CODEX_HOME` and those credential variables count only when they pass [`config/launch-env-allowlist`](#worker-launch-environment-configlaunch-env-allowlist), if that file exists; when it lists none of them, the worker launches on `~/.codex` and is checked there on every backend that accepts the file.
+Otherwise an unpinned launch is checked only where Firstmate can read the environment the worker inherits: on tmux, and on Orca with the [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session).
+On any other backend, such as Herdr, the worker's Codex account is then unknown, so the launch proceeds with the same notice; add `config/codex-account` to have the model checked there.
+A raw launch command, or a launch with no model, is not checked.
+
 A pinned Claude launch also unsets the environment credentials Claude ranks above a stored login, such as `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and the Bedrock and Vertex switches ([authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence)).
 A pinned Codex launch likewise unsets the variables that authenticate Codex from the environment instead of the stored login, `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, and the workload-identity pair `OPENAI_IDENTITY_TOKEN_FILE` and `OPENAI_FEDERATION_RULE_ID` ([environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables), [authentication](https://learn.chatgpt.com/docs/auth)); it leaves `OPENAI_API_KEY`, which Codex reads only as a custom provider's `env_key`.
 Pi ranks a root's stored logins above environment variables, so a pinned Pi launch unsets nothing.
@@ -1885,7 +1893,7 @@ Crewmates and scouts are unaffected, because they launch with hooks disabled.
 A malformed file, a root that is not a readable directory, or a signed-out account refuses the launch and names the file to fix; Firstmate never falls back to the ambient account and never changes a global login or copies a credential.
 The spawn prints the pin as `account=` (plus `account_provider=` for Pi) and records the same fields in the task record, so the session-start digest shows which account each worker launched on.
 
-Quota-array dispatch measures a native Codex candidate on the store its worker would launch on: [`bin/fm-codex-account-quota.sh`](../bin/fm-codex-account-quota.sh) runs `quota-axi --provider codex --profile-only` with `CODEX_HOME` set to the `config/codex-account` store (`~/.codex` for `ordinary`), else the `CODEX_HOME` the worker's pane inherits (on tmux, the destination session's then the global tmux environment, not the caller's own), else `~/.codex`.
+Quota-array dispatch measures a native Codex candidate on the store its worker would launch on: [`bin/fm-codex-account-quota.sh`](../bin/fm-codex-account-quota.sh) runs `quota-axi --provider codex --profile-only` with `CODEX_HOME` set to the `config/codex-account` store (`~/.codex` for `ordinary`), else the `CODEX_HOME` the worker inherits (on tmux, the destination session's then the global tmux environment, not the caller's own; ignored when `config/launch-env-allowlist` exists and does not list it), else `~/.codex`.
 It does not measure a pinned Claude store: a `config/claude-account` pin naming a Claude config directory is still scored against the `default` row.
 Treat that pinned store's quota as unmeasured.
 Per [`AGENTS.md` section 4](../AGENTS.md#4-harness-and-runtime-dispatch), unmeasured quota is disclosed uncertainty that keeps the candidate eligible, never a reason to drop it.
@@ -1893,7 +1901,7 @@ Per [`AGENTS.md` section 4](../AGENTS.md#4-harness-and-runtime-dispatch), unmeas
 Pins are not inherited into secondmate homes: the secondmate's own workers read that home's `config/claude-account`, `config/codex-account`, and `config/pi-account` files independently.
 A remote secondmate is launched on its host from its own home's configuration, so create the file in that remote home.
 
-[`bin/fm-worker-account-lib.sh`](../bin/fm-worker-account-lib.sh) owns parsing, the sign-in check, and the full lists of credentials a Claude or Codex launch unsets; [runtime backend verification](verification/runtime-backends.md#worker-account-pin-sign-in-check) records the check against the real runners.
+[`bin/fm-worker-account-lib.sh`](../bin/fm-worker-account-lib.sh) owns parsing, the sign-in check, the Codex model check, and the full lists of credentials a Claude or Codex launch unsets; [runtime backend verification](verification/runtime-backends.md#worker-account-pin-sign-in-check) records both checks against the real runners.
 
 ### Several Claude accounts (config/claude-accounts)
 

@@ -13,16 +13,13 @@
 #   otherwise, an inherited       that directory; the account column is `ambient`
 #   CODEX_HOME
 #   otherwise                     ~/.codex; the account column is `default`
-# An unpinned launch adds no CODEX_HOME, so the worker pane inherits it from
-# the backend that creates the pane, which bin/fm-backend.sh resolves as a
-# spawn does. On tmux that is the destination session's environment (the
-# current session inside tmux, else `firstmate`), then tmux's global
-# environment, since a pane does not inherit this process's own environment; a
-# variable tmux marks removed is no CODEX_HOME. With no tmux server running, or
-# on any other backend, the pane inherits this process's own CODEX_HOME, as a
-# server fm-spawn starts would.
 # and is read with
 #   CODEX_HOME=<root> quota-axi --provider codex --profile-only --json
+# An unpinned launch adds no CODEX_HOME, so the worker pane inherits it from
+# the backend that creates the pane, which bin/fm-backend.sh resolves as a
+# spawn does; fm_worker_account_codex_pane_env in bin/fm-worker-account-lib.sh
+# owns what that launch inherits, including the config/launch-env-allowlist
+# filter.
 # --profile-only reads only that store's credential file, so the row is that
 # store's own quota and never the default ~/.codex login's. QUOTA_AXI_SNAPSHOT
 # is removed from the read so a shared fixture cannot answer for the store.
@@ -121,45 +118,14 @@ done
 
 command -v jq >/dev/null 2>&1 || die "jq is required"
 
-# tmux_codex_home_entry <show-environment target args>: the CODEX_HOME entry
-# in that tmux environment (`CODEX_HOME=<dir>`, `-CODEX_HOME` when removed, or
-# empty when absent); fails when tmux cannot answer for that target.
-tmux_codex_home_entry() {
-  local env
-  env=$(tmux show-environment "$@" 2>/dev/null) || return 1
-  printf '%s\n' "$env" | awk '/^CODEX_HOME=/ || /^-CODEX_HOME$/ { print; exit }'
-}
-
-# inherited_codex_home: the CODEX_HOME a new unpinned worker pane inherits,
-# empty for none.
-inherited_codex_home() {
-  local global session entry
-  fm_backend_resolve 2>/dev/null
-  if [ "$FM_BACKEND_RESOLVED" = tmux ] && fm_backend_source tmux >/dev/null 2>&1 \
-      && global=$(tmux_codex_home_entry -g); then
-    if [ -n "${TMUX:-}" ]; then
-      session=$(fm_backend_tmux_own_session 2>/dev/null)
-    else
-      session=firstmate
-    fi
-    entry=
-    [ -z "$session" ] || entry=$(tmux_codex_home_entry -t "$session") || entry=
-    [ -n "$entry" ] || entry=$global
-    case "$entry" in
-    CODEX_HOME=*) printf '%s' "${entry#CODEX_HOME=}" ;;
-    esac
-  else
-    printf '%s' "${CODEX_HOME:-}"
-  fi
-}
-
 SELECTION=$(fm_worker_account_resolve codex "$CONFIG" config/codex-account) || exit 2
 if [ -n "$SELECTION" ]; then
   ACCOUNT=${SELECTION%%$'\t'*}
   STORE=${SELECTION#*$'\t'}
   STORE=${STORE%%$'\t'*}
 else
-  STORE=$(inherited_codex_home)
+  fm_backend_resolve 2>/dev/null
+  STORE=$(fm_worker_account_codex_pane_env "$FM_BACKEND_RESOLVED" "$CONFIG" | sed -n 's/^CODEX_HOME=//p')
   if [ -n "$STORE" ]; then
     ACCOUNT=ambient
   else

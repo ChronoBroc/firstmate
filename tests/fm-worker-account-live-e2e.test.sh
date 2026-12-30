@@ -14,6 +14,10 @@
 # environment, answers signed in, so the refusal is the check's own cleared
 # environment at work rather than a root the runner could never accept.
 #
+# The Codex model check in the same library reads `codex debug models`. An
+# empty Codex home has no account catalog, so real Codex must print its bundled
+# one there and the check must launch with a notice.
+#
 # It submits no prompt and spends no tokens, so the shared live gate runs it by
 # default wherever a runner is installed. Run it after every Claude, Codex, or
 # Pi upgrade and before trusting the "Worker account pin sign-in check" entry in
@@ -59,7 +63,7 @@ claude_live_cases() {
 # sign an empty home in, but it does take over from the home's stored login,
 # which is why a pinned launch sheds it.
 codex_live_cases() {
-  local version empty stored
+  local version empty stored bundled model out
   version=$(codex --version 2>/dev/null | head -1)
   empty="$TMP_ROOT/codex-empty"
   stored="$TMP_ROOT/codex-stored"
@@ -82,6 +86,17 @@ codex_live_cases() {
     fail "$version: the ordinary pin check accepted the caller's CODEX_HOME instead of the empty default home"
   fi
   pass "$version: the pin check accepts a signed-in Codex home and refuses an empty one, ignoring the caller's token and CODEX_HOME"
+
+  bundled=$(CODEX_HOME="$empty" codex debug models --bundled 2>/dev/null </dev/null | jq -r '.models[].slug' 2>/dev/null)
+  model=$(printf '%s\n' "$bundled" | head -1)
+  [ -n "$model" ] || fail "$version: codex debug models --bundled no longer prints a readable catalog, so no Codex model is checked before launch"
+  for model in "$model" fm-live-no-such-model; do
+    out=$(fm_worker_account_codex_model_check "$model" "$empty" codex tmux 2>&1) ||
+      fail "$version: the model check refused '$model' for a home with no account catalog: $out"
+    assert_contains "$out" "printed only the catalog bundled with Codex" \
+      "$version: a home with no account catalog must launch '$model' with the bundled-catalog notice"
+  done
+  pass "$version: the model check reports the bundled catalog of a signed-out home instead of trusting it"
   CHECKED="$CHECKED codex"
 }
 
