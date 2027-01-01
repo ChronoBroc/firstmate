@@ -3860,7 +3860,7 @@ MOCK
 
 test_crew_approval() {
   local dir url head scenario verdict rc expected args invocation search_path failures=''
-  for scenario in 3 1 2 127 signal timeout ambiguous gitlab forgejo auto override-error override-usage away missing old absent 0 override; do
+  for scenario in 3 1 2 127 signal timeout ambiguous gitlab forgejo auto repair missing old absent 0; do
     url=https://github.com/example/repo/pull/63
     head=$MR_HEAD
     case "$scenario" in
@@ -3876,9 +3876,7 @@ test_crew_approval() {
       gitlab|forgejo) ;;
       auto) args=(--attended-override -- --auto --squash) ;;
       missing) sed '/^project=/d' "$dir/state/task-x1.meta" > "$dir/meta"; mv "$dir/meta" "$dir/state/task-x1.meta"; verdict=0 ;;
-      override*) args=(--approval-override 'Merge this one now' --kind repair --shown "$MR_STALE_HEAD")
-        case "$scenario" in override) expected=0 ;; override-usage) verdict=2 ;; *) verdict=1 ;; esac ;;
-      away) touch "$dir/state/.afk"; args=(--approval-override 'Merge this one now'); expected=2 ;;
+      repair) args=(--kind repair --shown "$MR_STALE_HEAD") ;;
       *) verdict=$scenario ;;
     esac
     search_path=$BASE_PATH
@@ -3898,23 +3896,77 @@ test_crew_approval() {
     fi
     case "$scenario" in
       missing) assert_grep 'project' "$dir/output" 'missing project not diagnosed' ;;
-      away) assert_grep 'attended-only' "$dir/output" 'override accepted while away' ;;
       absent|old) ;;
       *)
         invocation="approval check $url --version $head --project project --task task-x1 --kind"
         case "$scenario" in
-          override*) invocation="$invocation repair --shown $MR_STALE_HEAD"; assert_grep 'Merge this one now' "$dir/output" 'missing quoted instruction' ;;
+          repair) invocation="$invocation repair --shown $MR_STALE_HEAD" ;;
           *) invocation="$invocation new" ;;
         esac
         [ "$(cat "$dir/approval.log")" = "$invocation" ] || fail "approval-$scenario: wrong or repeated check: $(cat "$dir/output")"
-        case "$verdict" in [0-9]*) assert_grep "crew verdict $verdict" "$dir/output" 'crew diagnostic lost' ;; esac ;;
+        case "$verdict" in [0-9]*) assert_grep "crew verdict $verdict" "$dir/output" 'crew diagnostic lost' ;; esac
+        [ "$verdict" != 3 ] || assert_grep "captain's yes has to be given on the questions page for this version" "$dir/output" 'missing yes not explained' ;;
     esac
   done
   [ -z "$failures" ] || fail "unexpected approval outcomes:$failures"
-  pass "crew approval binds each forge merge and only a quoted attended instruction waives a missing yes"
+  pass "crew approval binds each forge merge and no option waives a missing yes"
+}
+
+test_removed_approval_override_is_unknown() {
+  local dir url head forge verdict rc
+  for forge in github forgejo; do
+    for verdict in 0 3; do
+      case "$forge" in
+        github)
+          dir=$(make_case "removed-override-github-$verdict"); url=https://github.com/example/repo/pull/64; head=$MR_HEAD
+          add_gh_mocks "$dir" "$head"
+          mv "$dir/fakebin/gh" "$dir/fakebin/gh-known-flags"
+          cat > "$dir/fakebin/gh" <<'MOCK'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  case "$arg" in --approval-override*) echo "unknown flag: $arg" >&2; exit 1 ;; esac
+done
+exec "$0-known-flags" "$@"
+MOCK
+          chmod +x "$dir/fakebin/gh"
+          ;;
+        forgejo) dir=$(make_forgejo_case "removed-override-forgejo-$verdict"); url=$FJ_URL ;;
+      esac
+      mock_approval "$dir" "$verdict"
+      rc=0
+      run_pr_merge "$dir" task-x1 "$url" --approval-override 'Merge this one now' > "$dir/output" 2>&1 || rc=$?
+      expect_code 1 "$rc" "removed-override-$forge-$verdict: the removed option was accepted"
+      case "$forge-$verdict" in
+        github-0) assert_grep 'unknown flag: --approval-override' "$dir/output" 'removed option not named as unknown' ;;
+        github-3) assert_grep 'questions page' "$dir/output" 'removed option hid the missing yes' ;;
+        forgejo-*) assert_grep 'extra merge arguments are not yet supported' "$dir/output" 'removed option not refused' ;;
+      esac
+      if grep -Eq 'pr merge |/merge ' "$dir"/*.log; then
+        fail "removed-override-$forge-$verdict: a merge reached the forge"
+      fi
+    done
+  done
+  pass "the removed approval override is an unknown option and merges nothing"
+}
+
+test_github_queue_retry_keeps_approval_arguments() {
+  local dir rc=0
+  dir=$(make_case queue-retry-approval)
+  add_gh_mocks_merge_fails "$dir"
+  write_github_outcome "$dir" OPEN false false main
+  printf 'merge_method=MERGE\n' > "$dir/github-rules"
+  mock_approval "$dir" 0
+  run_pr_merge "$dir" task-x1 https://github.com/example/repo/pull/65 --kind ask-first --shown "$MR_STALE_HEAD" \
+    > "$dir/output" 2>&1 || rc=$?
+  expect_code 1 "$rc" "queue-retry-approval: an incompatible direct merge must fail"
+  assert_grep "task-x1 https://github.com/example/repo/pull/65 --kind ask-first --shown $MR_STALE_HEAD --attended-override -- --auto --merge" \
+    "$dir/output" "queue-retry-approval: the retry command lost the approval arguments"
+  pass "fm-pr-merge keeps the approval arguments in its merge queue retry"
 }
 
 test_crew_approval
+test_removed_approval_override_is_unknown
+test_github_queue_retry_keeps_approval_arguments
 
 test_github_updated_head_other_refusals_stop_waiting
 test_github_behind_update_refuses_concurrent_head_change

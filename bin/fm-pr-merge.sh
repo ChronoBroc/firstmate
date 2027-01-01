@@ -15,7 +15,6 @@
 # Usage:
 #   fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch]
 #     [--expected-head <full-sha>] [--kind new|repair|ask-first] [--shown <full-sha>]
-#     [--approval-override "<quoted instruction>"]
 #     [--allow-red <check>] [--allow-missing <check>] [--allow-no-pipeline]
 #     [-- <forge merge flags>]
 #   fm-pr-merge.sh -h | --help
@@ -114,7 +113,8 @@
 # the merge again once checks pass.
 # If the pull request remains open and the base branch has an effective
 # merge_queue rule, an attended refusal names the queue's configured merge
-# method and exact --attended-override -- --auto --<method> retry flags. While
+# method and exact --attended-override -- --auto --<method> retry flags, along
+# with any --kind and --shown the caller passed. While
 # the away-posture record exists, asynchronous merge requests are refused and
 # queue retry flags are not offered because they would outlive away authority.
 # An attended caller that already passed the configured method with --auto is
@@ -233,9 +233,9 @@
 # Absent crew or its explicit unknown-command diagnostic preserves existing
 # behavior. Otherwise every failure, including an unsupported URL or timeout
 # (30 seconds by default), refuses. Crew currently accepts github.com URLs only.
-# Only --approval-override with the exact instruction to merge this change
-# waives a missing approval (exit 3). It prints the words and is refused
-# while away. --attended-override never waives approval.
+# A missing approval (exit 3) always refuses: the captain's yes has to be given
+# on the questions page for this version, and no option here, including
+# --attended-override, replaces it.
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -325,7 +325,6 @@ ALLOW_MISSING=()
 EXPECTED_HEAD=
 APPROVAL_KIND=
 SHOWN=
-APPROVAL_OVERRIDE=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --attended-override)
@@ -386,16 +385,7 @@ while [ "$#" -gt 0 ]; do
       SHOWN=$2
       shift 2
       ;;
-    --approval-override)
-      [ -z "$APPROVAL_OVERRIDE" ] || { echo "error: --approval-override may be specified only once" >&2; exit 2; }
-      if [[ "${2:-}" = -* || ! "${2:-}" =~ [^[:space:]] ]]; then
-        echo "error: --approval-override requires the quoted instruction for this merge" >&2
-        exit 2
-      fi
-      APPROVAL_OVERRIDE=$2
-      shift 2
-      ;;
-    --kind=*|--shown=*|--approval-override=*)
+    --kind=*|--shown=*)
       echo "error: ${1%%=*} requires a separate argument" >&2
       exit 2
       ;;
@@ -1654,10 +1644,6 @@ require_current_away_authority() {
   FM_PR_AWAY_POSTURE=false
   if fm_afk_contract_away_present "$STATE"; then
     FM_PR_AWAY_POSTURE=true
-    if [ -n "$APPROVAL_OVERRIDE" ]; then
-      echo "error: --approval-override is attended-only" >&2
-      return 2
-    fi
     if [ "$PROVIDER" = github ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
       echo "error: --auto is attended-only; while the away-posture record exists only a synchronous merge may run under its authority lock" >&2
       return 2
@@ -1800,8 +1786,9 @@ github_report_queue_rules() {
         printf 'error: this run refuses even though the request for %s was accepted with the exact flags base branch %s requires (--auto --%s): the pull request has still not entered the merge queue, so no landed or queued outcome is proven; re-check the pull request'"'"'s merge queue state before retrying\n' \
           "$URL" "$FM_PR_GITHUB_BASE" "$queue_method" >&2
       else
-        printf 'error: base branch %s requires the merge queue; retry with: %s %s %s --attended-override -- --auto --%s\n' \
-          "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" "$queue_method" >&2
+        printf 'error: base branch %s requires the merge queue; retry with: %s %s %s%s%s --attended-override -- --auto --%s\n' \
+          "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" \
+          "${APPROVAL_KIND:+ --kind $APPROVAL_KIND}" "${SHOWN:+ --shown $SHOWN}" "$queue_method" >&2
       fi
       ;;
     conflicting)
@@ -1890,9 +1877,6 @@ forgejo_confirm_merged() {
 require_crew_approval() {
   local crew_bin project output rc=0
   local args=(approval)
-  if [ -n "$APPROVAL_OVERRIDE" ]; then
-    printf 'approval instruction for %s at %s: %s\n' "$URL" "$FM_PR_MERGE_HEAD" "$APPROVAL_OVERRIDE" >&2
-  fi
   crew_bin=$(type -P crew) || return 0
   project=$(awk '/^project=/ { n++; p=substr($0,9) } END { if (n==1) print p }' "$META") || project=
   while [[ "$project" = */ ]]; do project=${project%/}; done
@@ -1915,11 +1899,10 @@ require_crew_approval() {
     return 1
   fi
   [ "$rc" -ne 0 ] || return 0
-  if [ "$rc" -eq 3 ] && [ -n "$APPROVAL_OVERRIDE" ]; then
-    echo 'waiving missing crew approval for this merge only' >&2
-    return 0
-  fi
   echo "error: crew approval check refused $URL at $FM_PR_MERGE_HEAD (exit $rc)" >&2
+  if [ "$rc" -eq 3 ]; then
+    echo "error: the captain's yes has to be given on the questions page for this version" >&2
+  fi
   return 1
 }
 
