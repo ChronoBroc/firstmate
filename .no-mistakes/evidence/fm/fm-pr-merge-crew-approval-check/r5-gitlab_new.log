@@ -1,0 +1,11 @@
+# gitlab_new: GitLab, accepted limit
+
+$ fm-pr-merge.sh task-x1 https://gitlab.example/group/sub/repo/-/merge_requests/7
+armed: state/task-x1.check.sh
+verified: https://gitlab.example/group/sub/repo/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: give the pull request's address: https://github.com/<owner>/<repo>/pull/<number>
+help: crew help
+error: crew approval check refused https://gitlab.example/group/sub/repo/-/merge_requests/7 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 2)
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)

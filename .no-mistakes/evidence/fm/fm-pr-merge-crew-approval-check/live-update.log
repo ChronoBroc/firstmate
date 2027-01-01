@@ -1,0 +1,22 @@
+
+$ crew approval set payments result   (captain)
+payments: result
+The plan, and a look at the result: they agree on what we make, and when it is built they see it first and say go ahead. Small repairs go in without asking. Ask twice for each new thing.
+We always ask first, whatever they choose: spending money; letting someone in, or changing who sees what; anything about security, such as passwords and keys; deleting something you cannot get back.
+
+$ crew ask captain --pr … --version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   (first mate)
+asked the captain (question q1); the answer will reach you as a [crew] message. Carry on with anything that does not depend on it.
+
+$ crew questions answer q1 --choice 1   (captain)
+answered q1; nobody is running to take it, so it is only recorded
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63 --update-branch
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+not yet: the captain looks at each new thing in payments before it is added, and has not said yes to this version; their yes was for version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: if this one gives the same result, say so with --shown aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, else ask with crew ask captain --pr https://github.com/example/repo/pull/63 --version bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb and the choice "Yes, add it".
+error: crew approval check refused https://github.com/example/repo/pull/63 at bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb (exit 3)
+error: the captain's yes has to be given on the questions page for this version
+-> exit 1; forge merge submitted: 0; merged=no
+RESULT ok (refuse)

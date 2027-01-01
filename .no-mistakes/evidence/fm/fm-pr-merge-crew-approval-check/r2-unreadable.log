@@ -1,0 +1,15 @@
+# unreadable: stored choice corrupted
+$ crew approval set payments result
+payments: result
+The plan, and a look at the result: they agree on what we make, and when it is built they see it first and say go ahead. Small repairs go in without asking. Ask twice for each new thing.
+We always ask first, whatever they choose: spending money; letting someone in, or changing who sees what; anything about security, such as passwords and keys; deleting something you cannot get back.
+-> exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: the choice stored for payments cannot be read, so we cannot tell which yes this change needs. Do not merge it: ask the captain to choose again
+error: crew approval check refused https://github.com/example/repo/pull/63 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 1)
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)

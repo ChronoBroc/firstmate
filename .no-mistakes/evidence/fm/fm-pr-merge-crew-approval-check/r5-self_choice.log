@@ -1,0 +1,31 @@
+# self_choice: firstmate's own repo, empty projects/, stored choice: yes missing, then given
+$ crew approval set firstmate everything
+firstmate: everything
+Everything, before we add it: the plan, the result, and every repair and update too. Ask every time something changes.
+We always ask first, whatever they choose: spending money; letting someone in, or changing who sees what; anything about security, such as passwords and keys; deleting something you cannot get back.
+-> exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+not yet: the captain approves everything in firstmate before it is added, and has not said yes to this version; ask with crew ask captain --pr https://github.com/example/repo/pull/63 --version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and the choice "Yes, add it".
+error: crew approval check refused https://github.com/example/repo/pull/63 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 3)
+error: the captain's yes has to be given on the questions page for this version
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)
+$ CREW_NAME=firstmate crew ask captain Add the new page? --pr https://github.com/example/repo/pull/63 --version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --option Yes, add it --option No, change it
+asked the captain (question q1); the answer will reach you as a [crew] message. Carry on with anything that does not depend on it.
+-> exit 0
+$ crew questions answer q1 --choice 1
+answered q1; nobody is running to take it, so it is only recorded
+-> exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+yes: the captain said yes to this version.
+verified: https://github.com/example/repo/pull/63 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+-> exit 0
+forge merge calls: gh pr merge 63 --repo example/repo --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --squash
+RESULT PASS (wanted merge, got merge)

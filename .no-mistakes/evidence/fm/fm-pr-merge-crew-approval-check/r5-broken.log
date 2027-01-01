@@ -1,0 +1,16 @@
+# broken: project clone unreadable while a fork also matches
+$ crew approval set payments everything
+payments: everything
+Everything, before we add it: the plan, the result, and every repair and update too. Ask every time something changes.
+We always ask first, whatever they choose: spending money; letting someone in, or changing who sees what; anything about security, such as passwords and keys; deleting something you cannot get back.
+-> exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: say which project
+help: crew help
+error: cannot determine the crew project for https://github.com/example/repo/pull/63: <case>~/payments looks like a clone but could not be read, and it may be the project
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)

@@ -1,0 +1,11 @@
+# self_damaged: damaged projects/ entry beside a matching checkout
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: say which project
+help: crew help
+error: cannot determine the crew project for https://github.com/example/repo/pull/63: <case>~/payments looks like a clone but could not be read, and it may be the project
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)

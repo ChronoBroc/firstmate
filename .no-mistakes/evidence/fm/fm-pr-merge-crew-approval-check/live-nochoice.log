@@ -1,0 +1,11 @@
+
+$ crew approval payments
+payments: not chosen. It keeps what it has today, its yolo switch.
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+payments: not chosen. It keeps what it has today, its yolo switch, and crew asks for nothing more.
+verified: https://github.com/example/repo/pull/63 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+-> exit 0; forge merge submitted: 1; merged=yes
+RESULT ok (merge)

@@ -1,0 +1,22 @@
+# no: captain said no
+$ crew approval set payments result
+payments: result
+The plan, and a look at the result: they agree on what we make, and when it is built they see it first and say go ahead. Small repairs go in without asking. Ask twice for each new thing.
+We always ask first, whatever they choose: spending money; letting someone in, or changing who sees what; anything about security, such as passwords and keys; deleting something you cannot get back.
+-> exit 0
+$ CREW_NAME=firstmate crew ask captain Add the new page? --pr https://github.com/example/repo/pull/63 --version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --option Yes, add it --option No, change it
+asked the captain (question q1); the answer will reach you as a [crew] message. Carry on with anything that does not depend on it.
+-> exit 0
+$ crew questions answer q1 --choice 2
+answered q1; nobody is running to take it, so it is only recorded
+-> exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63 --kind repair
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+not yet: the captain did not say yes to this version. Change it first, then ask about the new one.
+error: crew approval check refused https://github.com/example/repo/pull/63 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 3)
+error: the captain's yes has to be given on the questions page for this version
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)

@@ -1,0 +1,11 @@
+# mate_fm: payments' own first mate merges firstmate's own PR, no stored choice
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: you are the first mate of payments, and this asks about firstmate
+help: crew help
+error: crew approval check refused https://github.com/example/repo/pull/63 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 2)
+-> exit 1
+forge merge calls: none
+RESULT FAIL (wanted merge, got refuse)

@@ -1,0 +1,17 @@
+(project-less home: projects/ is empty; the task's project is the firstmate repository itself)
+
+$ ls projects/ ; grep project= state/task-x1.meta
+project=<home>/firstmate
+
+$ crew approval check … --project firstmate
+firstmate: not chosen. It keeps what it has today, its yolo switch, and crew asks for nothing more.
+crew exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: say which project
+help: crew help
+error: cannot determine the crew project for https://github.com/example/repo/pull/63: no project in <case>~ has a remote for github.com/example/repo
+-> exit 1; forge merge submitted: 0; merged=no
+RESULT WRONG (wanted merge)

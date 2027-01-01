@@ -1,0 +1,8 @@
+# forgejo_old: Forgejo, older crew
+
+$ fm-pr-merge.sh task-x1 https://forgejo.example/fixture/repo/pulls/9
+armed: state/task-x1.check.sh
+verified: https://forgejo.example/fixture/repo/pulls/9 is open and mergeable, with a successful combined status at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+-> exit 0
+forge merge calls: none
+RESULT PASS (wanted merge, got merge)

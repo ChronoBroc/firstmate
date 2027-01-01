@@ -1,0 +1,14 @@
+# self_new: firstmate's own repo, empty projects/, no stored choice
+$ crew approval check https://github.com/example/repo/pull/63 --version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --project firstmate --task task-x1 --kind new
+firstmate: not chosen. It keeps what it has today, its yolo switch, and crew asks for nothing more.
+-> exit 0
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: say which project
+help: crew help
+error: cannot determine the crew project for https://github.com/example/repo/pull/63: no project in <case>~ has a remote for github.com/example/repo
+-> exit 1
+forge merge calls: none
+RESULT FAIL (wanted merge, got refuse)

@@ -1,0 +1,11 @@
+# forgejo_new: Forgejo, accepted limit
+
+$ fm-pr-merge.sh task-x1 https://forgejo.example/fixture/repo/pulls/9
+armed: state/task-x1.check.sh
+verified: https://forgejo.example/fixture/repo/pulls/9 is open and mergeable, with a successful combined status at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: give the pull request's address: https://github.com/<owner>/<repo>/pull/<number>
+help: crew help
+error: crew approval check refused https://forgejo.example/fixture/repo/pulls/9 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 2)
+-> exit 1
+forge merge calls: none
+RESULT PASS (wanted refuse, got refuse)

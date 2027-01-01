@@ -1,0 +1,9 @@
+ok - an adopted pull request is checked as the registered project, whichever clone adopted it
+ok - crew approval binds each forge merge and no option waives a missing yes
+ok - firstmate's own checkout is the project firstmate only when projects/ holds no match
+ok - fm-pr-merge keeps the approval arguments in its merge queue retry
+ok - the removed approval override is an unknown option and merges nothing
+ok - the pull request's repository names the one registered project crew is asked about
+ok - a registered clone that cannot be read refuses by name instead of yielding to another project
+ok - crew approval is asked once, about the head a branch update produced
+exit codes:  8 0 (count code)

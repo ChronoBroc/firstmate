@@ -1,0 +1,22 @@
+
+$ crew approval set payments result   (captain)
+payments: result
+The plan, and a look at the result: they agree on what we make, and when it is built they see it first and say go ahead. Small repairs go in without asking. Ask twice for each new thing.
+We always ask first, whatever they choose: spending money; letting someone in, or changing who sees what; anything about security, such as passwords and keys; deleting something you cannot get back.
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63 --kind ask-first
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+not yet: this is something we always ask about first, and the captain has not said yes to this version; ask with crew ask captain --pr https://github.com/example/repo/pull/63 --version aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and the choice "Yes, add it".
+error: crew approval check refused https://github.com/example/repo/pull/63 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 3)
+error: the captain's yes has to be given on the questions page for this version
+-> exit 1; forge merge submitted: 0; merged=no
+RESULT ok (refuse)
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63 --kind repair
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+yes: a small repair goes in without asking in payments.
+verified: https://github.com/example/repo/pull/63 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+-> exit 0; forge merge submitted: 1; merged=yes
+RESULT ok (merge)

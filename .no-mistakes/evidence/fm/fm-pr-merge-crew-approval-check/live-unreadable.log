@@ -1,0 +1,9 @@
+(stored choice corrupted)
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63 --kind repair
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+error: the choice stored for payments cannot be read, so we cannot tell which yes this change needs. Do not merge it: ask the captain to choose again
+error: crew approval check refused https://github.com/example/repo/pull/63 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exit 1)
+-> exit 1; forge merge submitted: 0; merged=no
+RESULT ok (refuse)

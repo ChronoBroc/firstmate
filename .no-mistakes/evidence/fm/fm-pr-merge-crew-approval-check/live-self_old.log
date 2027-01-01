@@ -1,0 +1,11 @@
+(project-less home: projects/ is empty; the task's project is the firstmate repository itself)
+
+$ ls projects/ ; grep project= state/task-x1.meta
+project=<home>/firstmate
+
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/63
+armed: state/task-x1.check.sh
+verified: https://github.com/example/repo/pull/63 is open and mergeable, with every unwaived required check reported and every unwaived check green at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+verified: https://github.com/example/repo/pull/63 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+-> exit 0; forge merge submitted: 1; merged=yes
+RESULT ok (merge)

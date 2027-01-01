@@ -1,0 +1,8 @@
+# gitlab_old: GitLab, older crew
+
+$ fm-pr-merge.sh task-x1 https://gitlab.example/group/sub/repo/-/merge_requests/7
+armed: state/task-x1.check.sh
+verified: https://gitlab.example/group/sub/repo/-/merge_requests/7 is open and mergeable, with a successful pipeline at head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+-> exit 0
+forge merge calls: glab mr merge 7 -R https://gitlab.example/group/sub/repo --sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --yes
+RESULT PASS (wanted merge, got merge)
