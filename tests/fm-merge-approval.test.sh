@@ -132,11 +132,12 @@ add_clone() {  # <dir> <origin>
   git -C "$1" remote add origin "$2"
 }
 
-in_case() {  # <case-dir> <script> [args...]
-  local dir=$1 script=$2
+in_case() {  # <case-dir> <script> [args...]; runs the case's own checkout when it has one
+  local dir=$1 script=$2 code_root=$ROOT
+  [ ! -d "$dir/checkout" ] || code_root=$dir/checkout
   shift 2
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/state" \
-    HOME="$dir/user-home" PATH="$dir/fakebin:$PATH" "$ROOT/bin/$script" "$@"
+  FM_ROOT_OVERRIDE="${NAMED_ROOT:-$code_root}" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/state" \
+    HOME="$dir/user-home" PATH="$dir/fakebin:$PATH" "$code_root/bin/$script" "$@"
 }
 
 # The whole search path by symlink, except crew.
@@ -326,6 +327,65 @@ MOCK
   pass "a registered clone that cannot be read refuses by name instead of yielding to another project"
 }
 
+# A home can work on firstmate itself without a clone of it in projects/. The
+# checkout's directory name differs from the fixed project name on purpose.
+test_own_checkout_is_the_firstmate_project() {
+  local dir projects scenario project named_root expected reason rc
+  for scenario in empty absent upstream unrelated-entry missing-yes unrelated-checkout nested-checkout \
+    root-override entry-wins damaged-entry unlistable; do
+    # Root can list any directory.
+    if [ "$scenario" = unlistable ] && [ "$(id -u)" = 0 ]; then continue; fi
+    dir=$(make_case "own-$scenario")
+    projects=$dir/home/projects
+    add_clone "$dir/checkout" "$GITHUB_REMOTE"
+    cp -R "$ROOT/bin" "$dir/checkout/bin"
+    project=firstmate
+    named_root=
+    expected=0
+    reason=
+    case "$scenario" in
+      absent) rmdir "$projects" ;;
+      upstream)
+        git -C "$dir/checkout" remote set-url origin https://github.com/contributor/repo.git
+        git -C "$dir/checkout" remote add upstream "$GITHUB_REMOTE" ;;
+      unrelated-entry) add_clone "$projects/billing" https://github.com/example/unrelated.git ;;
+      missing-yes) echo 3 > "$dir/verdict"; expected=1; reason='questions page' ;;
+      unrelated-checkout|root-override)
+        git -C "$dir/checkout" remote set-url origin https://github.com/example/unrelated.git
+        project=; expected=1; reason='has a remote for github.com/example/repo' ;;
+      nested-checkout)
+        rm -rf "$dir/checkout/.git"
+        add_clone "$dir" "$GITHUB_REMOTE"
+        project=; expected=1; reason='has a remote for github.com/example/repo' ;;
+      entry-wins)
+        add_clone "$projects/payments" https://github.com/contributor/repo.git
+        git -C "$projects/payments" remote add upstream "$GITHUB_REMOTE"
+        project=payments ;;
+      damaged-entry)
+        add_clone "$projects/payments" "$GITHUB_REMOTE"
+        echo '[broken' > "$projects/payments/.git/config"
+        project=; expected=1; reason="$projects/payments looks like a clone but could not be read" ;;
+      unlistable) chmod 311 "$projects"; project=; expected=1; reason="$projects could not be read" ;;
+    esac
+    if [ "$scenario" = root-override ]; then
+      named_root=$dir/named-root
+      add_clone "$named_root" "$GITHUB_REMOTE"
+      cp -R "$ROOT/bin" "$named_root/bin"
+    fi
+    rc=0
+    NAMED_ROOT=$named_root in_case "$dir" fm-pr-merge.sh task-x1 "$GITHUB_URL" > "$dir/output" 2>&1 || rc=$?
+    [ "$scenario" != unlistable ] || chmod 755 "$projects"
+    assert_outcome "$dir" "$expected" "$rc" "own-$scenario"
+    [ -z "$reason" ] || assert_grep "$reason" "$dir/output" "own-$scenario: the refusal was not explained"
+    if [ -n "$project" ]; then
+      assert_asked "$dir" "own-$scenario" "$GITHUB_URL --version $HEAD_SHA --project $project --task task-x1 --kind new"
+    else
+      assert_no_grep 'approval check' "$dir/approval.log" "own-$scenario: crew was asked about a guessed project"
+    fi
+  done
+  pass "firstmate's own checkout is the project firstmate only when projects/ holds no match"
+}
+
 test_adopted_pull_request_uses_the_registered_project() {
   local dir scenario project expected rc
   for scenario in nested second-clone no-match; do
@@ -401,6 +461,7 @@ test_queue_retry_keeps_approval_arguments() {
 test_only_exit_zero_merges
 test_repository_names_the_project
 test_unreadable_clone_refuses_by_name
+test_own_checkout_is_the_firstmate_project
 test_adopted_pull_request_uses_the_registered_project
 test_updated_head_is_checked_once
 test_removed_approval_override_is_unknown

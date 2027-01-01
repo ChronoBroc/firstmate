@@ -24,7 +24,12 @@
 #     cannot be searched, a dangling symlink, or a failing remote lookup;
 #   - entries whose origin is the repository win over entries that only have it
 #     as another remote;
-#   - no entry, or more than one left, refuses. There is no fallback name.
+#   - more than one left refuses;
+#   - no entry, once every entry could be read, leaves one exception: when the
+#     firstmate checkout this library runs from has a remote for the repository,
+#     the project is "firstmate". That fixed name is never taken from a
+#     directory, and neither FM_ROOT_OVERRIDE nor a task record moves the
+#     checkout. Anything else refuses.
 #
 # Sourced by bin/fm-pr-merge.sh. No side effects on source beyond its sourced
 # libraries.
@@ -35,14 +40,39 @@ _FM_MERGE_APPROVAL_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-role-lib.sh
 . "$_FM_MERGE_APPROVAL_LIB_DIR/fm-role-lib.sh"
 
+# Print the remote of the clone at <dir> that is <repository>, origin first, or
+# nothing when none is. Fails when <dir> is not the top of a readable clone.
+fm_merge_approval_matching_remote() {  # <dir> <normalized-repository>
+  local dir=$1 repository=$2 top remotes remote urls url match=
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ "$top" -ef "$dir" ] || return 1
+  remotes=$(git -C "$dir" remote 2>/dev/null) || return 1
+  while IFS= read -r remote; do
+    [ -n "$remote" ] || continue
+    urls=$(git -C "$dir" remote get-url --all "$remote" 2>/dev/null) || return 1
+    while IFS= read -r url; do
+      [ "$(fm_role_remote_identity "$url" "$dir" nolocal)" = "$repository" ] || continue
+      [ "$match" = origin ] || match=$remote
+    done <<< "$urls"
+  done <<< "$remotes"
+  printf '%s\n' "$match"
+}
+
 FM_MERGE_APPROVAL_PROJECT=
 FM_MERGE_APPROVAL_ERROR=
 fm_merge_approval_resolve_project() {  # <repository> <projects-dir>
-  local repository projects=$2 entry top remotes remote urls url match names
+  local repository projects=$2 checkout entry match names
   local matches=() others=()
   FM_MERGE_APPROVAL_PROJECT=
   FM_MERGE_APPROVAL_ERROR=
   repository=$(fm_role_scope_norm "$1")
+  # An unlistable directory would read as an empty one.
+  if [ -e "$projects" ] || [ -L "$projects" ]; then
+    if [ ! -d "$projects" ] || [ ! -r "$projects" ] || [ ! -x "$projects" ]; then
+      FM_MERGE_APPROVAL_ERROR="$projects could not be read"
+      return 1
+    fi
+  fi
   for entry in "$projects"/*; do
     if [ ! -e "$entry" ]; then
       [ -L "$entry" ] || continue
@@ -50,18 +80,7 @@ fm_merge_approval_resolve_project() {  # <repository> <projects-dir>
       continue
     fi
     FM_MERGE_APPROVAL_ERROR="$entry looks like a clone but could not be read, and it may be the project"
-    top=$(git -C "$entry" rev-parse --show-toplevel 2>/dev/null) || return 1
-    [ "$top" -ef "$entry" ] || return 1
-    remotes=$(git -C "$entry" remote 2>/dev/null) || return 1
-    match=
-    while IFS= read -r remote; do
-      [ -n "$remote" ] || continue
-      urls=$(git -C "$entry" remote get-url --all "$remote" 2>/dev/null) || return 1
-      while IFS= read -r url; do
-        [ "$(fm_role_remote_identity "$url" "$entry" nolocal)" = "$repository" ] || continue
-        [ "$match" = origin ] || match=$remote
-      done <<< "$urls"
-    done <<< "$remotes"
+    match=$(fm_merge_approval_matching_remote "$entry" "$repository") || return 1
     FM_MERGE_APPROVAL_ERROR=
     case "$match" in
       '') ;;
@@ -73,7 +92,12 @@ fm_merge_approval_resolve_project() {  # <repository> <projects-dir>
     matches=("${others[@]}")
   fi
   if [ "${#matches[@]}" -eq 0 ]; then
-    FM_MERGE_APPROVAL_ERROR="no project in $projects has a remote for $repository"
+    checkout=${_FM_MERGE_APPROVAL_LIB_DIR%/*}
+    if match=$(fm_merge_approval_matching_remote "$checkout" "$repository") && [ -n "$match" ]; then
+      FM_MERGE_APPROVAL_PROJECT=firstmate
+      return 0
+    fi
+    FM_MERGE_APPROVAL_ERROR="no project in $projects, nor the firstmate checkout $checkout, has a remote for $repository"
     return 1
   fi
   if [ "${#matches[@]}" -gt 1 ]; then
