@@ -47,6 +47,7 @@ make_case() {
   case_dir="$TMP_ROOT/$name"
   fakebin="$case_dir/fakebin"
   mkdir -p "$case_dir/state" "$case_dir/home/data" "$case_dir/home/config" "$fakebin"
+  mock_approval "$case_dir" old
   fm_git_init_commit "$case_dir/wt"
   git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
   fm_test_tasks_toml "$case_dir/home/.tasks.toml"
@@ -653,9 +654,9 @@ write_forgejo_status_json() {
   if [ "$total" = 0 ]; then
     printf '{"state":"","total_count":0,"statuses":[]}\n' > "$file"
   else
-    printf '{"state":"%s","total_count":%s,"statuses":[%s]}\n' "$state" "$total" \
-      "$(seq "$total" | sed "s/.*/{\"context\":\"ci-&\",\"status\":\"$state\"}/" | paste -sd, -)" \
-      > "$file"
+    jq -cn --arg state "$state" --argjson total "$total" '
+      {state: $state, total_count: $total,
+       statuses: [range(1; $total + 1) | {context: "ci-\(.)", status: $state}]}' > "$file"
   fi
 }
 
@@ -3840,6 +3841,81 @@ test_github_updated_head_other_refusals_stop_waiting() {
   pass "fm-pr-merge immediately refuses draft, closed, conflicting, or unreadable updated heads despite pending or missing checks"
 }
 
+mock_approval() {
+  cat > "$1/fakebin/crew" <<'MOCK'
+#!/usr/bin/env bash
+dir=${0%/fakebin/crew}
+echo "$*" >> "$dir/approval.log"
+case "$(cat "$dir/verdict")" in
+  old) printf '%s\n' 'error: unknown command: approval' 'help: crew help' >&2; exit 2 ;;
+  ambiguous) echo 'error: unknown command: approval check' >&2; exit 2 ;;
+  signal) kill -TERM "$$" ;;
+  timeout) exec sleep 60 ;;
+  *) echo "crew verdict $(cat "$dir/verdict")" >&2; exit "$(cat "$dir/verdict")" ;;
+esac
+MOCK
+  chmod +x "$1/fakebin/crew"
+  echo "$2" > "$1/verdict"
+}
+
+test_crew_approval() {
+  local dir url head scenario verdict rc expected args invocation search_path failures=''
+  for scenario in 3 1 2 127 signal timeout ambiguous gitlab forgejo auto override-error override-usage away missing old absent 0 override; do
+    url=https://github.com/example/repo/pull/63
+    head=$MR_HEAD
+    case "$scenario" in
+      gitlab) dir=$(make_gitlab_case approval-gitlab); url=$MR_URL ;;
+      forgejo) dir=$(make_forgejo_case approval-forgejo); url=$FJ_URL; head=$FJ_HEAD ;;
+      *) dir=$(make_case "approval-$scenario"); add_gh_mocks "$dir" "$head" ;;
+    esac
+    verdict=3
+    expected=1
+    args=()
+    case "$scenario" in
+      old|absent|0) verdict=$scenario; expected=0 ;;
+      gitlab|forgejo) ;;
+      auto) args=(--attended-override -- --auto --squash) ;;
+      missing) sed '/^project=/d' "$dir/state/task-x1.meta" > "$dir/meta"; mv "$dir/meta" "$dir/state/task-x1.meta"; verdict=0 ;;
+      override*) args=(--approval-override 'Merge this one now' --kind repair --shown "$MR_STALE_HEAD")
+        case "$scenario" in override) expected=0 ;; override-usage) verdict=2 ;; *) verdict=1 ;; esac ;;
+      away) touch "$dir/state/.afk"; args=(--approval-override 'Merge this one now'); expected=2 ;;
+      *) verdict=$scenario ;;
+    esac
+    search_path=$BASE_PATH
+    if [ "$scenario" = absent ]; then
+      rm "$dir/fakebin/crew"
+      mirror_path_without "$dir/no-crew" crew
+      search_path=$dir/no-crew
+    else
+      mock_approval "$dir" "$verdict"
+    fi
+    rc=0
+    PATH="$search_path" FM_PR_APPROVAL_TIMEOUT=2 run_pr_merge "$dir" task-x1 "$url" "${args[@]+"${args[@]}"}" > "$dir/output" 2>&1 || rc=$?
+    if [ "$rc" != "$expected" ] || { [ "$expected" != 0 ] && grep -Eq 'pr merge |mr merge |/merge ' "$dir"/*.log; }; then
+      failures="$failures $scenario(rc=$rc)"
+      cat "$dir/output" >&2
+      continue
+    fi
+    case "$scenario" in
+      missing) assert_grep 'project' "$dir/output" 'missing project not diagnosed' ;;
+      away) assert_grep 'attended-only' "$dir/output" 'override accepted while away' ;;
+      absent|old) ;;
+      *)
+        invocation="approval check $url --version $head --project project --task task-x1 --kind"
+        case "$scenario" in
+          override*) invocation="$invocation repair --shown $MR_STALE_HEAD"; assert_grep 'Merge this one now' "$dir/output" 'missing quoted instruction' ;;
+          *) invocation="$invocation new" ;;
+        esac
+        [ "$(cat "$dir/approval.log")" = "$invocation" ] || fail "approval-$scenario: wrong or repeated check: $(cat "$dir/output")"
+        case "$verdict" in [0-9]*) assert_grep "crew verdict $verdict" "$dir/output" 'crew diagnostic lost' ;; esac ;;
+    esac
+  done
+  [ -z "$failures" ] || fail "unexpected approval outcomes:$failures"
+  pass "crew approval binds each forge merge and only a quoted attended instruction waives a missing yes"
+}
+
+test_crew_approval
+
 test_github_updated_head_other_refusals_stop_waiting
 test_github_behind_update_refuses_concurrent_head_change
 test_github_zero_exit_queue_required_refuses_with_exact_retry
@@ -4229,11 +4305,13 @@ test_github_behind_updates_and_rechecks_before_merge() {
     "$case_dir/github-view.json" > "$case_dir/github-view-after-update.json"
   printf '%s\n' "$new_head" > "$case_dir/github-head-after-update"
 
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6178 --update-branch -- --merge \
+  mock_approval "$case_dir" 0
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6178 --update-branch --kind ask-first -- --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "github-behind-green: green updated head should merge: $(cat "$case_dir/stderr")"
   assert_grep "api --method PUT repos/example/repo/pulls/6178/update-branch -f expected_head_sha=$old_head" "$case_dir/gh.log" \
     "github-behind-green: the branch was not updated"
+  [ "$(cat "$case_dir/approval.log")" = "approval check https://github.com/example/repo/pull/6178 --version $new_head --project project --task task-x1 --kind ask-first" ] || fail "approval did not use updated head exactly once"
   assert_logged_gh_merge "$case_dir" 6178 example/repo --merge
   grep -qxF "pr_head=$new_head" "$case_dir/meta-at-merge" \
     || fail "github-behind-green: the updated head was not recorded before the merge"
