@@ -19,6 +19,9 @@
 # entry of <projects-dir> whose clone has a remote for that repository:
 #   - an entry counts only when it is the top of its own clone, or a symlink to
 #     one; a plain folder does not inherit the repository around it;
+#   - an entry that looks like a clone but cannot be read refuses and is named,
+#     because it may be the project: a .git git does not accept, a folder that
+#     cannot be searched, a dangling symlink, or a failing remote lookup;
 #   - entries whose origin is the repository win over entries that only have it
 #     as another remote;
 #   - no entry, or more than one left, refuses. There is no fallback name.
@@ -35,22 +38,31 @@ _FM_MERGE_APPROVAL_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_MERGE_APPROVAL_PROJECT=
 FM_MERGE_APPROVAL_ERROR=
 fm_merge_approval_resolve_project() {  # <repository> <projects-dir>
-  local repository projects=$2 entry top remote url match names
+  local repository projects=$2 entry top remotes remote urls url match names
   local matches=() others=()
   FM_MERGE_APPROVAL_PROJECT=
   FM_MERGE_APPROVAL_ERROR=
   repository=$(fm_role_scope_norm "$1")
   for entry in "$projects"/*; do
-    top=$(git -C "$entry" rev-parse --show-toplevel 2>/dev/null) || continue
-    [ "$top" -ef "$entry" ] || continue
+    if [ ! -e "$entry" ]; then
+      [ -L "$entry" ] || continue
+    elif [ ! -d "$entry" ] || { [ -x "$entry" ] && [ ! -e "$entry/.git" ] && [ ! -L "$entry/.git" ]; }; then
+      continue
+    fi
+    FM_MERGE_APPROVAL_ERROR="$entry looks like a clone but could not be read, and it may be the project"
+    top=$(git -C "$entry" rev-parse --show-toplevel 2>/dev/null) || return 1
+    [ "$top" -ef "$entry" ] || return 1
+    remotes=$(git -C "$entry" remote 2>/dev/null) || return 1
     match=
     while IFS= read -r remote; do
       [ -n "$remote" ] || continue
+      urls=$(git -C "$entry" remote get-url --all "$remote" 2>/dev/null) || return 1
       while IFS= read -r url; do
         [ "$(fm_role_remote_identity "$url" "$entry" nolocal)" = "$repository" ] || continue
         [ "$match" = origin ] || match=$remote
-      done <<< "$(git -C "$entry" remote get-url --all "$remote" 2>/dev/null)"
-    done <<< "$(git -C "$entry" remote 2>/dev/null)"
+      done <<< "$urls"
+    done <<< "$remotes"
+    FM_MERGE_APPROVAL_ERROR=
     case "$match" in
       '') ;;
       origin) matches+=("${entry##*/}") ;;

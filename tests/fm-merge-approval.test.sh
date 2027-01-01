@@ -282,6 +282,50 @@ test_repository_names_the_project() {
   pass "the pull request's repository names the one registered project crew is asked about"
 }
 
+# payments is the pull request's project and fork only has it as upstream, so
+# passing over an unreadable payments would ask crew about fork.
+test_unreadable_clone_refuses_by_name() {
+  local dir payments scenario expected rc
+  for scenario in config head remote-list remote-url dangling old-config plain-folder no-remotes; do
+    dir=$(make_case "unreadable-$scenario")
+    payments=$dir/home/projects/payments
+    add_clone "$dir/home" https://github.com/example/home.git
+    add_clone "$payments" "$GITHUB_REMOTE"
+    add_clone "$dir/home/projects/fork" https://github.com/contributor/repo.git
+    git -C "$dir/home/projects/fork" remote add upstream "$GITHUB_REMOTE"
+    expected=1
+    case "$scenario" in
+      config|old-config) echo '[broken' > "$payments/.git/config" ;;
+      head) rm "$payments/.git/HEAD" ;;
+      remote-list|remote-url)
+        cat > "$dir/fakebin/git" <<MOCK
+#!/usr/bin/env bash
+case "$scenario \$*" in
+  'remote-list -C $payments remote'|'remote-url -C $payments remote get-url '*) exit 128 ;;
+esac
+exec "$(type -P git)" "\$@"
+MOCK
+        chmod +x "$dir/fakebin/git" ;;
+      dangling) rm -rf "$payments"; ln -s "$dir/unmounted/payments" "$payments" ;;
+      plain-folder) mkdir "$dir/home/projects/notes"; expected=0 ;;
+      no-remotes) fm_git_init_commit "$dir/home/projects/notes"; expected=0 ;;
+    esac
+    if [ "$scenario" = old-config ]; then echo old > "$dir/verdict"; expected=0; fi
+    rc=0
+    in_case "$dir" fm-pr-merge.sh task-x1 "$GITHUB_URL" > "$dir/output" 2>&1 || rc=$?
+    assert_outcome "$dir" "$expected" "$rc" "unreadable-$scenario"
+    case "$scenario" in
+      old-config) assert_no_grep 'error:' "$dir/output" 'a crew without approval changed the merge' ;;
+      plain-folder|no-remotes)
+        assert_asked "$dir" "unreadable-$scenario" "$GITHUB_URL --version $HEAD_SHA --project payments --task task-x1 --kind new" ;;
+      *)
+        assert_grep "$payments looks like a clone but could not be read" "$dir/output" "unreadable-$scenario: the entry was not named"
+        assert_no_grep 'approval check' "$dir/approval.log" "unreadable-$scenario: crew was asked about another project" ;;
+    esac
+  done
+  pass "a registered clone that cannot be read refuses by name instead of yielding to another project"
+}
+
 test_adopted_pull_request_uses_the_registered_project() {
   local dir scenario project expected rc
   for scenario in nested second-clone no-match; do
@@ -356,6 +400,7 @@ test_queue_retry_keeps_approval_arguments() {
 
 test_only_exit_zero_merges
 test_repository_names_the_project
+test_unreadable_clone_refuses_by_name
 test_adopted_pull_request_uses_the_registered_project
 test_updated_head_is_checked_once
 test_removed_approval_override_is_unknown

@@ -28,6 +28,15 @@ Rules that hold across these modules:
 - A registration that never became the published owner carries no authority:
   it neither owns the home nor classifies a descendant as a background loop.
 
+## Merge approval
+
+The captain's recorded yes is asked of crew once, right before a forge merge.
+
+| Module | Owns | Depends on | Sourced or run by |
+|---|---|---|---|
+| `bin/fm-merge-approval-lib.sh` | Naming the one `projects/` entry a pull request's repository belongs to, the single `crew approval check` call with its fixed limit, the recognition of a crew without that command, and every approval refusal | `fm-role-lib.sh` for remote identity, `fm-timeout-lib.sh` for the limit, `crew` on `PATH` | `fm-pr-merge.sh` only, which owns the `--kind` and `--shown` options and the verified head |
+| `tests/fm-merge-approval.test.sh` | Approval behavior through the real `bin/fm-pr-merge.sh` on GitHub, GitLab and Forgejo, with its own forge and crew stand-ins | `tests/lib.sh`, `bin/fm-pr-merge.sh`, `bin/fm-pr-check.sh` for adoption | The test runner |
+
 ## Session ownership tests
 
 | Module | Owns | Depends on | Sourced or run by |
