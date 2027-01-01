@@ -14,7 +14,7 @@
 #
 # Usage:
 #   fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch]
-#     [--expected-head <full-sha>]
+#     [--expected-head <full-sha>] [--kind new|repair|ask-first] [--shown <full-sha>]
 #     [--allow-red <check>] [--allow-missing <check>] [--allow-no-pipeline]
 #     [-- <forge merge flags>]
 #   fm-pr-merge.sh -h | --help
@@ -113,7 +113,8 @@
 # the merge again once checks pass.
 # If the pull request remains open and the base branch has an effective
 # merge_queue rule, an attended refusal names the queue's configured merge
-# method and exact --attended-override -- --auto --<method> retry flags. While
+# method and exact --attended-override -- --auto --<method> retry flags, along
+# with any --kind and --shown the caller passed. While
 # the away-posture record exists, asynchronous merge requests are refused and
 # queue retry flags are not offered because they would outlive away authority.
 # An attended caller that already passed the configured method with --auto is
@@ -187,8 +188,8 @@
 # recorded as an `answer --release` before this entrypoint is invoked. While
 # an away record exists (a quiet-mode record is a present captain, so its
 # merges stay attended: bin/fm-afk-contract.sh mode) any green merge may
-# proceed under away authority:
-# the record's presence is the whole mechanical fact, and which merge the
+# proceed under away authority, which never replaces the crew approval check
+# described below: the record's presence is the whole mechanical fact, and which merge the
 # captain's away words meant is the supervision session's reading
 # (bin/fm-branch-prompt.sh "Postures"). An unreadable record refuses rather
 # than being skipped, neither posture releases a captain hold, and away
@@ -225,7 +226,15 @@
 # bin/fm-pr-check.sh adopt has given it a worker-less task record; every rule
 # above applies to it unchanged, and only the head proof at recording differs.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name>] [--allow-missing <check-name>] [--allow-no-pipeline] [-- <extra forge merge args>]
+# Immediately before submission, crew approval check receives the final
+# verified head (after any branch update), the project, the task id, --kind
+# (default new), and optional --shown (the previously approved 40-digit
+# lowercase hex commit giving the same result). Each option is given once.
+# bin/fm-merge-approval-lib.sh owns how the pull request's repository names the
+# project, which older crew installations are left alone, and what refuses.
+# A missing approval (exit 3) always refuses: the captain's yes has to be given
+# on the questions page for this version, and no option here, including
+# --attended-override, replaces it.
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -264,6 +273,8 @@ fm_main_write_require pr-merge
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
+# shellcheck source=bin/fm-merge-approval-lib.sh
+. "$SCRIPT_DIR/fm-merge-approval-lib.sh"
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2
@@ -311,6 +322,8 @@ ALLOW_NO_PIPELINE=false
 ALLOW_RED=()
 ALLOW_MISSING=()
 EXPECTED_HEAD=
+APPROVAL_KIND=
+SHOWN=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --attended-override)
@@ -355,6 +368,24 @@ while [ "$#" -gt 0 ]; do
       ;;
     --allow-no-pipeline=*)
       echo "error: --allow-no-pipeline takes no value" >&2
+      exit 2
+      ;;
+    --kind)
+      [ -z "$APPROVAL_KIND" ] || { echo "error: --kind may be specified only once" >&2; exit 2; }
+      case "${2:-}" in
+        new|repair|ask-first) APPROVAL_KIND=$2 ;;
+        *) echo "error: --kind requires new, repair or ask-first" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --shown)
+      [ -z "$SHOWN" ] || { echo "error: --shown may be specified only once" >&2; exit 2; }
+      [[ "${2:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "error: --shown requires a full lowercase 40-character commit sha" >&2; exit 2; }
+      SHOWN=$2
+      shift 2
+      ;;
+    --kind=*|--shown=*)
+      echo "error: ${1%%=*} requires a separate argument" >&2
       exit 2
       ;;
     --expected-head)
@@ -1754,8 +1785,9 @@ github_report_queue_rules() {
         printf 'error: this run refuses even though the request for %s was accepted with the exact flags base branch %s requires (--auto --%s): the pull request has still not entered the merge queue, so no landed or queued outcome is proven; re-check the pull request'"'"'s merge queue state before retrying\n' \
           "$URL" "$FM_PR_GITHUB_BASE" "$queue_method" >&2
       else
-        printf 'error: base branch %s requires the merge queue; retry with: %s %s %s --attended-override -- --auto --%s\n' \
-          "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" "$queue_method" >&2
+        printf 'error: base branch %s requires the merge queue; retry with: %s %s %s%s%s --attended-override -- --auto --%s\n' \
+          "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" \
+          "${APPROVAL_KIND:+ --kind $APPROVAL_KIND}" "${SHOWN:+ --shown $SHOWN}" "$queue_method" >&2
       fi
       ;;
     conflicting)
@@ -1893,20 +1925,40 @@ case "$PROVIDER" in
       fi
       exit 1
     fi
-    # The away record is locked first, so this last presence and authority read
-    # and the forge command below share one live-owner critical section.
-    hold_away_record_for_merge || exit 1
-    away_status=0
-    require_current_away_authority || away_status=$?
-    [ "$away_status" -eq 0 ] || exit "$away_status"
-    refuse_github_queue_while_away || exit 2
-    if [ "$FM_PR_GITHUB_BEHIND" = true ]; then
-      if [ "$UPDATE_BRANCH" != true ]; then
-        echo "error: $URL is behind its base; updating its source branch requires explicit --update-branch consent on this authorized merge request (the update remains if new checks prevent merging)" >&2
-        exit 1
-      fi
-      github_update_behind_branch || exit 1
+    ;;
+  gitlab)
+    gitlab_verify_mergeable || exit 1
+    ;;
+  forgejo)
+    forgejo_reject_unsupported_args "$@" || exit 1
+    forgejo_method=$(caller_merge_method "$@")
+    [ -n "$forgejo_method" ] || forgejo_method=$(forgejo_default_merge_style) || exit 1
+    forgejo_verify_mergeable || exit 1
+    ;;
+  *) echo "error: invalid PR merge request" >&2; exit 2 ;;
+esac
+
+# The away record is locked first, so this last presence and authority read
+# and the forge command below share one live-owner critical section.
+hold_away_record_for_merge || exit 1
+away_status=0
+require_current_away_authority || away_status=$?
+[ "$away_status" -eq 0 ] || exit "$away_status"
+if [ "$PROVIDER" = github ]; then
+  refuse_github_queue_while_away || exit 2
+  if [ "$FM_PR_GITHUB_BEHIND" = true ]; then
+    if [ "$UPDATE_BRANCH" != true ]; then
+      echo "error: $URL is behind its base; updating its source branch requires explicit --update-branch consent on this authorized merge request (the update remains if new checks prevent merging)" >&2
+      exit 1
     fi
+    github_update_behind_branch || exit 1
+  fi
+fi
+fm_merge_approval_require "$URL" "$PR_HOST/$PR_PATH" "$FM_PR_MERGE_HEAD" "$ID" \
+  "${APPROVAL_KIND:-new}" "$SHOWN" "${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}" || exit 1
+
+case "$PROVIDER" in
+  github)
     merge_status=0
     fm_main_write_require pr-merge
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
@@ -1951,17 +2003,10 @@ case "$PROVIDER" in
     fi
     ;;
   gitlab)
-    gitlab_verify_mergeable || exit 1
     # --sha binds the merge to the head this run verified, so a push that lands
     # in between is refused by GitLab instead of merged unverified. --yes only
     # skips the interactive confirmation, which no supervised run can answer;
     # the conditions above are what authorize the merge.
-    # The away record is locked first, so this last presence and authority read
-    # and the forge command below share one live-owner critical section.
-    hold_away_record_for_merge || exit 1
-    away_status=0
-    require_current_away_authority || away_status=$?
-    [ "$away_status" -eq 0 ] || exit "$away_status"
     merge_status=0
     gitlab_merge_args=()
     if [ "$FM_PR_AWAY_POSTURE" = true ]; then
@@ -1985,16 +2030,6 @@ case "$PROVIDER" in
     [ "$gitlab_confirm_rc" -eq 0 ] || exit 0
     ;;
   forgejo)
-    forgejo_reject_unsupported_args "$@" || exit 1
-    forgejo_method=$(caller_merge_method "$@")
-    [ -n "$forgejo_method" ] || forgejo_method=$(forgejo_default_merge_style) || exit 1
-    forgejo_verify_mergeable || exit 1
-    # The away record is locked first, so this last presence and authority
-    # read and the forge command below share one live-owner critical section.
-    hold_away_record_for_merge || exit 1
-    away_status=0
-    require_current_away_authority || away_status=$?
-    [ "$away_status" -eq 0 ] || exit "$away_status"
     # head_commit_id binds the merge to the head this run verified: Forgejo's
     # REST API rejects a mismatched value with "head out of date" (verified
     # against a real instance), matching --match-head-commit/--sha above. tea

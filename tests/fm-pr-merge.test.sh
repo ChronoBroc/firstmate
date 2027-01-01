@@ -47,6 +47,8 @@ make_case() {
   case_dir="$TMP_ROOT/$name"
   fakebin="$case_dir/fakebin"
   mkdir -p "$case_dir/state" "$case_dir/home/data" "$case_dir/home/config" "$fakebin"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "error: unknown command: approval" >&2' 'exit 2' > "$fakebin/crew"
+  chmod +x "$fakebin/crew"
   fm_git_init_commit "$case_dir/wt"
   git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
   fm_test_tasks_toml "$case_dir/home/.tasks.toml"
@@ -653,9 +655,9 @@ write_forgejo_status_json() {
   if [ "$total" = 0 ]; then
     printf '{"state":"","total_count":0,"statuses":[]}\n' > "$file"
   else
-    printf '{"state":"%s","total_count":%s,"statuses":[%s]}\n' "$state" "$total" \
-      "$(seq "$total" | sed "s/.*/{\"context\":\"ci-&\",\"status\":\"$state\"}/" | paste -sd, -)" \
-      > "$file"
+    jq -cn --arg state "$state" --argjson total "$total" '
+      {state: $state, total_count: $total,
+       statuses: [range(1; $total + 1) | {context: "ci-\(.)", status: $state}]}' > "$file"
   fi
 }
 
