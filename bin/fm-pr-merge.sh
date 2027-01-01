@@ -227,17 +227,11 @@
 # above applies to it unchanged, and only the head proof at recording differs.
 #
 # Immediately before submission, crew approval check receives the final
-# verified head (after any branch update), project name, task id,
-# --kind (default new), and optional --shown (the previously approved 40-digit
+# verified head (after any branch update), the project, the task id, --kind
+# (default new), and optional --shown (the previously approved 40-digit
 # lowercase hex commit giving the same result). Each option is given once.
-# Absent crew or its explicit unknown-command diagnostic preserves existing
-# behavior. Otherwise every failure, including an unsupported URL or reaching
-# the fixed 30-second limit, refuses. Crew currently accepts github.com URLs only.
-# The project name is the recorded project's clone, whatever directory or linked
-# worktree inside it was recorded: its entry under projects/, symlink or not,
-# else the clone's own directory name. A clone that cannot be determined, that
-# has two entries under projects/, or that has no remote for the pull request's
-# host and repository refuses.
+# bin/fm-merge-approval-lib.sh owns how the pull request's repository names the
+# project, which older crew installations are left alone, and what refuses.
 # A missing approval (exit 3) always refuses: the captain's yes has to be given
 # on the questions page for this version, and no option here, including
 # --attended-override, replaces it.
@@ -265,7 +259,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
-PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 fm_main_write_require pr-merge
@@ -282,8 +275,8 @@ fm_main_write_require pr-merge
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
-# shellcheck source=bin/fm-role-lib.sh
-. "$SCRIPT_DIR/fm-role-lib.sh"
+# shellcheck source=bin/fm-merge-approval-lib.sh
+. "$SCRIPT_DIR/fm-merge-approval-lib.sh"
 
 if [ "$#" -lt 2 ]; then
   echo "error: invalid PR merge request" >&2
@@ -1882,79 +1875,6 @@ forgejo_confirm_merged() {
   [ "$merged" = true ]
 }
 
-APPROVAL_PROJECT=
-APPROVAL_PROJECT_ERROR=
-resolve_approval_project() {
-  local recorded clone entry name='' expected remote url identity found=''
-  recorded=$(awk '/^project=/ { n++; p=substr($0,9) } END { if (n==1) print p }' "$META") || recorded=
-  if [ -z "$recorded" ]; then
-    APPROVAL_PROJECT_ERROR="$META does not record exactly one project"
-    return 1
-  fi
-  clone=$(git -C "$recorded" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || clone=
-  case "$clone" in
-    */.git) clone=${clone%/.git} ;;
-    *)
-      APPROVAL_PROJECT_ERROR="recorded project $recorded is not inside a git clone"
-      return 1
-      ;;
-  esac
-  for entry in "$PROJECTS"/*; do
-    [ "$entry" -ef "$clone" ] || continue
-    if [ -n "$name" ]; then
-      APPROVAL_PROJECT_ERROR="$clone is both $name and ${entry##*/} under $PROJECTS"
-      return 1
-    fi
-    name=${entry##*/}
-  done
-  [ -n "$name" ] || name=${clone##*/}
-  if ! [[ "$name" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$ ]]; then
-    APPROVAL_PROJECT_ERROR="crew accepts no project named $name"
-    return 1
-  fi
-  expected=$(fm_role_scope_norm "$PR_HOST/$PR_PATH")
-  while IFS= read -r remote; do
-    [ -n "$remote" ] || continue
-    while IFS= read -r url; do
-      identity=$(fm_role_remote_identity "$url" "$clone" nolocal)
-      if [ "$identity" = "$expected" ]; then
-        APPROVAL_PROJECT=$name
-        return 0
-      fi
-      [ -z "$identity" ] || found="${found:+$found, }$identity"
-    done <<< "$(git -C "$clone" remote get-url --all "$remote" 2>/dev/null)"
-  done <<< "$(git -C "$clone" remote 2>/dev/null)"
-  APPROVAL_PROJECT_ERROR="the pull request belongs to $expected, but the remotes of $clone are ${found:-not set}"
-  return 1
-}
-
-require_crew_approval() {
-  local crew_bin output rc=0
-  local args=(approval)
-  crew_bin=$(type -P crew) || return 0
-  if resolve_approval_project; then
-    args+=(check "$URL" --version "$FM_PR_MERGE_HEAD" --project "$APPROVAL_PROJECT" --task "$ID" --kind "${APPROVAL_KIND:-new}")
-    if [ -n "$SHOWN" ]; then args+=(--shown "$SHOWN"); fi
-  fi
-  output=$(fm_run_timed 30 "$crew_bin" "${args[@]}" 2>&1) || rc=$?
-  if [ "$rc" -eq 2 ]; then
-    case "$output" in
-      'error: unknown command: approval'|$'error: unknown command: approval\nhelp: crew help') return 0 ;;
-    esac
-  fi
-  if [ -n "$output" ]; then printf '%s\n' "$output" >&2; fi
-  if [ -z "$APPROVAL_PROJECT" ]; then
-    echo "error: cannot determine the crew project for $URL: $APPROVAL_PROJECT_ERROR" >&2
-    return 1
-  fi
-  [ "$rc" -ne 0 ] || return 0
-  echo "error: crew approval check refused $URL at $FM_PR_MERGE_HEAD (exit $rc)" >&2
-  if [ "$rc" -eq 3 ]; then
-    echo "error: the captain's yes has to be given on the questions page for this version" >&2
-  fi
-  return 1
-}
-
 # Record before either forge call. This arms the merge poll without claiming a
 # landed outcome, so even a provider read failure after a real merge cannot
 # leave teardown without the PR identity it needs to verify the result.
@@ -2036,7 +1956,8 @@ if [ "$PROVIDER" = github ]; then
     github_update_behind_branch || exit 1
   fi
 fi
-require_crew_approval || exit 1
+fm_merge_approval_require "$URL" "$PR_HOST/$PR_PATH" "$FM_PR_MERGE_HEAD" "$ID" \
+  "${APPROVAL_KIND:-new}" "$SHOWN" "${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}" || exit 1
 
 case "$PROVIDER" in
   github)

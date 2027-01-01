@@ -47,7 +47,8 @@ make_case() {
   case_dir="$TMP_ROOT/$name"
   fakebin="$case_dir/fakebin"
   mkdir -p "$case_dir/state" "$case_dir/home/data" "$case_dir/home/config" "$fakebin"
-  mock_approval "$case_dir" old
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "error: unknown command: approval" >&2' 'exit 2' > "$fakebin/crew"
+  chmod +x "$fakebin/crew"
   fm_git_init_commit "$case_dir/wt"
   git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
   fm_test_tasks_toml "$case_dir/home/.tasks.toml"
@@ -3841,247 +3842,6 @@ test_github_updated_head_other_refusals_stop_waiting() {
   pass "fm-pr-merge immediately refuses draft, closed, conflicting, or unreadable updated heads despite pending or missing checks"
 }
 
-mock_approval() {
-  cat > "$1/fakebin/crew" <<'MOCK'
-#!/usr/bin/env bash
-dir=${0%/fakebin/crew}
-echo "$*" >> "$dir/approval.log"
-case "$(cat "$dir/verdict")" in
-  old) printf '%s\n' 'error: unknown command: approval' 'help: crew help' >&2; exit 2 ;;
-  ambiguous) echo 'error: unknown command: approval check' >&2; exit 2 ;;
-  signal) kill -TERM "$$" ;;
-  timeout) exit 143 ;;
-  *) echo "crew verdict $(cat "$dir/verdict")" >&2; exit "$(cat "$dir/verdict")" ;;
-esac
-MOCK
-  chmod +x "$1/fakebin/crew"
-  echo "$2" > "$1/verdict"
-}
-
-add_project_clone() {
-  fm_git_init_commit "$1"
-  git -C "$1" remote add origin "$2"
-}
-
-# A GNU timeout stand-in whose bound fires only for crew, recording the limit.
-mock_crew_timeout() {
-  cat > "$1/fakebin/timeout" <<'MOCK'
-#!/usr/bin/env bash
-bound=$3
-case " $* " in
-  */fakebin/crew\ *) ;;
-  *) shift 3; exec "$@" ;;
-esac
-echo "$bound" > "${0%/fakebin/timeout}/crew-bound"
-shift 3
-"$@"
-exit 124
-MOCK
-  chmod +x "$1/fakebin/timeout"
-}
-
-test_crew_approval() {
-  local dir url head remote scenario verdict rc expected args invocation search_path failures=''
-  for scenario in 3 1 2 127 signal timeout ambiguous gitlab forgejo auto repair missing old absent 0; do
-    url=https://github.com/example/repo/pull/63
-    head=$MR_HEAD
-    case "$scenario" in
-      gitlab) dir=$(make_gitlab_case approval-gitlab); url=$MR_URL; remote=$MR_PROJECT_URL.git ;;
-      forgejo) dir=$(make_forgejo_case approval-forgejo); url=$FJ_URL; head=$FJ_HEAD; remote=https://$FJ_HOST/$FJ_OWNER/$FJ_REPO.git ;;
-      *) dir=$(make_case "approval-$scenario"); add_gh_mocks "$dir" "$head"; remote=https://github.com/example/repo.git ;;
-    esac
-    verdict=3
-    expected=1
-    args=()
-    case "$scenario" in
-      old|absent|0) verdict=$scenario; expected=0 ;;
-      gitlab|forgejo) ;;
-      auto) args=(--attended-override -- --auto --squash) ;;
-      missing) sed '/^project=/d' "$dir/state/task-x1.meta" > "$dir/meta"; mv "$dir/meta" "$dir/state/task-x1.meta"; verdict=0 ;;
-      repair) args=(--kind repair --shown "$MR_STALE_HEAD") ;;
-      timeout) verdict=timeout; mock_crew_timeout "$dir" ;;
-      *) verdict=$scenario ;;
-    esac
-    case "$scenario" in old|absent) ;; *) add_project_clone "$dir/project" "$remote" ;; esac
-    search_path=$BASE_PATH
-    if [ "$scenario" = absent ]; then
-      rm "$dir/fakebin/crew"
-      mirror_path_without "$dir/no-crew" crew
-      search_path=$dir/no-crew
-    else
-      mock_approval "$dir" "$verdict"
-    fi
-    rc=0
-    PATH="$search_path" FM_PR_APPROVAL_TIMEOUT=--help run_pr_merge "$dir" task-x1 "$url" "${args[@]+"${args[@]}"}" > "$dir/output" 2>&1 || rc=$?
-    if [ "$rc" != "$expected" ] || { [ "$expected" != 0 ] && grep -Eq 'pr merge |mr merge |/merge ' "$dir"/*.log; }; then
-      failures="$failures $scenario(rc=$rc)"
-      cat "$dir/output" >&2
-      continue
-    fi
-    case "$scenario" in
-      missing) assert_grep 'project' "$dir/output" 'missing project not diagnosed' ;;
-      absent|old) ;;
-      *)
-        invocation="approval check $url --version $head --project project --task task-x1 --kind"
-        case "$scenario" in
-          repair) invocation="$invocation repair --shown $MR_STALE_HEAD" ;;
-          *) invocation="$invocation new" ;;
-        esac
-        [ "$(cat "$dir/approval.log")" = "$invocation" ] || fail "approval-$scenario: wrong or repeated check: $(cat "$dir/output")"
-        if [ "$scenario" = timeout ]; then
-          [ "$(cat "$dir/crew-bound")" = 30 ] || fail "the approval limit was not the fixed 30 seconds: $(cat "$dir/crew-bound")"
-          assert_grep '(exit 124)' "$dir/output" 'timeout not reported'
-        fi
-        case "$verdict" in [0-9]*) assert_grep "crew verdict $verdict" "$dir/output" 'crew diagnostic lost' ;; esac
-        [ "$verdict" != 3 ] || assert_grep "captain's yes has to be given on the questions page for this version" "$dir/output" 'missing yes not explained' ;;
-    esac
-  done
-  [ -z "$failures" ] || fail "unexpected approval outcomes:$failures"
-  pass "crew approval binds each forge merge and no option waives a missing yes"
-}
-
-test_crew_approval_names_the_pull_requests_project() {
-  local dir clone project scenario verdict rc expected url=https://github.com/example/repo/pull/66
-  for scenario in nested worktree symlink symlink-target upstream mismatch wrong-host aliases no-clone old-mismatch; do
-    dir=$(make_case "approval-project-$scenario")
-    add_gh_mocks "$dir" "$MR_HEAD"
-    mkdir -p "$dir/home/projects"
-    clone=$dir/home/projects/payments
-    project=$clone
-    verdict=0
-    expected=0
-    case "$scenario" in symlink*) clone=$dir/elsewhere/checkout ;; esac
-    add_project_clone "$clone" https://github.com/example/repo.git
-    case "$scenario" in
-      nested) mkdir "$clone/src"; project=$clone/src ;;
-      worktree) git -C "$clone" worktree add -q --detach "$dir/slot"; project=$dir/slot ;;
-      symlink) ln -s "$clone" "$project" ;;
-      symlink-target) ln -s "$clone" "$project"; project=$clone ;;
-      upstream)
-        git -C "$clone" remote set-url origin git@github.com:contributor/repo.git
-        git -C "$clone" remote add upstream git@github.com:Example/Repo.git
-        ;;
-      mismatch) git -C "$clone" remote set-url origin https://github.com/example/unrelated.git; expected=1 ;;
-      wrong-host) git -C "$clone" remote set-url origin https://git.example/example/repo.git; expected=1 ;;
-      aliases) ln -s "$clone" "$dir/home/projects/billing"; expected=1 ;;
-      no-clone) rm -rf "$clone/.git"; expected=1 ;;
-      old-mismatch) git -C "$clone" remote set-url origin https://github.com/example/unrelated.git; verdict=old ;;
-    esac
-    fm_write_meta "$dir/state/task-x1.meta" "window=fm-task-x1" "worktree=$dir/wt" \
-      "project=$project" "kind=ship" "mode=no-mistakes"
-    mock_approval "$dir" "$verdict"
-    rc=0
-    run_pr_merge "$dir" task-x1 "$url" > "$dir/output" 2>&1 || rc=$?
-    expect_code "$expected" "$rc" "approval-project-$scenario: $(cat "$dir/output")"
-    if [ "$expected" = 1 ]; then
-      assert_no_grep 'pr merge ' "$dir/gh.log" "approval-project-$scenario: a merge reached the forge"
-      assert_no_grep 'approval check' "$dir/approval.log" "approval-project-$scenario: crew was asked about a guessed project"
-    fi
-    case "$scenario" in
-      mismatch)
-        assert_grep 'github.com/example/repo,' "$dir/output" 'pull request repository not named'
-        assert_grep 'github.com/example/unrelated' "$dir/output" 'clone repository not named'
-        ;;
-      wrong-host) assert_grep 'git.example/example/repo' "$dir/output" 'clone host not named' ;;
-      aliases) assert_grep 'billing and payments' "$dir/output" 'ambiguous names not listed' ;;
-      no-clone) assert_grep 'not inside a git clone' "$dir/output" 'missing clone not diagnosed' ;;
-      old-mismatch) assert_no_grep 'error:' "$dir/output" 'a crew without approval changed the merge' ;;
-      *)
-        [ "$(cat "$dir/approval.log")" = "approval check $url --version $MR_HEAD --project payments --task task-x1 --kind new" ] \
-          || fail "approval-project-$scenario: wrong project: $(cat "$dir/approval.log")"
-        ;;
-    esac
-  done
-  pass "crew approval names the clone that belongs to the pull request, or refuses"
-}
-
-test_crew_approval_checks_adopted_project() {
-  local dir scenario rc expected
-  for scenario in nested mismatch; do
-    dir=$(make_adopt_case "approval-adopted-$scenario")
-    rm -rf "$dir/project"
-    add_project_clone "$dir/home/projects/payments" https://github.com/example/repo.git
-    mkdir "$dir/home/projects/payments/src"
-    expected=0
-    if [ "$scenario" = mismatch ]; then
-      git -C "$dir/home/projects/payments" remote set-url origin https://github.com/example/unrelated.git
-      expected=1
-    fi
-    run_pr_check_in_case "$dir" adopt ext-176 "$ADOPT_URL" --project "$dir/home/projects/payments/src" \
-      > "$dir/output" 2>&1 || fail "approval-adopted-$scenario: adoption failed: $(cat "$dir/output")"
-    mock_approval "$dir" 0
-    rc=0
-    run_pr_merge "$dir" ext-176 "$ADOPT_URL" > "$dir/output" 2>&1 || rc=$?
-    expect_code "$expected" "$rc" "approval-adopted-$scenario: $(cat "$dir/output")"
-    if [ "$scenario" = nested ]; then
-      assert_grep '--project payments --task ext-176' "$dir/approval.log" 'adopted nested directory changed the project name'
-    else
-      assert_no_grep 'pr merge ' "$dir/gh.log" 'an adopted pull request merged on an unrelated clone'
-    fi
-  done
-  pass "crew approval checks an adopted pull request against its own clone"
-}
-
-test_removed_approval_override_is_unknown() {
-  local dir url head forge verdict rc
-  for forge in github forgejo; do
-    for verdict in 0 3; do
-      case "$forge" in
-        github)
-          dir=$(make_case "removed-override-github-$verdict"); url=https://github.com/example/repo/pull/64; head=$MR_HEAD
-          add_gh_mocks "$dir" "$head"
-          add_project_clone "$dir/project" https://github.com/example/repo.git
-          mv "$dir/fakebin/gh" "$dir/fakebin/gh-known-flags"
-          cat > "$dir/fakebin/gh" <<'MOCK'
-#!/usr/bin/env bash
-for arg in "$@"; do
-  case "$arg" in --approval-override*) echo "unknown flag: $arg" >&2; exit 1 ;; esac
-done
-exec "$0-known-flags" "$@"
-MOCK
-          chmod +x "$dir/fakebin/gh"
-          ;;
-        forgejo) dir=$(make_forgejo_case "removed-override-forgejo-$verdict"); url=$FJ_URL ;;
-      esac
-      mock_approval "$dir" "$verdict"
-      rc=0
-      run_pr_merge "$dir" task-x1 "$url" --approval-override 'Merge this one now' > "$dir/output" 2>&1 || rc=$?
-      expect_code 1 "$rc" "removed-override-$forge-$verdict: the removed option was accepted"
-      case "$forge-$verdict" in
-        github-0) assert_grep 'unknown flag: --approval-override' "$dir/output" 'removed option not named as unknown' ;;
-        github-3) assert_grep 'questions page' "$dir/output" 'removed option hid the missing yes' ;;
-        forgejo-*) assert_grep 'extra merge arguments are not yet supported' "$dir/output" 'removed option not refused' ;;
-      esac
-      if grep -Eq 'pr merge |/merge ' "$dir"/*.log; then
-        fail "removed-override-$forge-$verdict: a merge reached the forge"
-      fi
-    done
-  done
-  pass "the removed approval override is an unknown option and merges nothing"
-}
-
-test_github_queue_retry_keeps_approval_arguments() {
-  local dir rc=0
-  dir=$(make_case queue-retry-approval)
-  add_gh_mocks_merge_fails "$dir"
-  write_github_outcome "$dir" OPEN false false main
-  printf 'merge_method=MERGE\n' > "$dir/github-rules"
-  add_project_clone "$dir/project" https://github.com/example/repo.git
-  mock_approval "$dir" 0
-  run_pr_merge "$dir" task-x1 https://github.com/example/repo/pull/65 --kind ask-first --shown "$MR_STALE_HEAD" \
-    > "$dir/output" 2>&1 || rc=$?
-  expect_code 1 "$rc" "queue-retry-approval: an incompatible direct merge must fail"
-  assert_grep "task-x1 https://github.com/example/repo/pull/65 --kind ask-first --shown $MR_STALE_HEAD --attended-override -- --auto --merge" \
-    "$dir/output" "queue-retry-approval: the retry command lost the approval arguments"
-  pass "fm-pr-merge keeps the approval arguments in its merge queue retry"
-}
-
-test_crew_approval
-test_crew_approval_names_the_pull_requests_project
-test_crew_approval_checks_adopted_project
-test_removed_approval_override_is_unknown
-test_github_queue_retry_keeps_approval_arguments
-
 test_github_updated_head_other_refusals_stop_waiting
 test_github_behind_update_refuses_concurrent_head_change
 test_github_zero_exit_queue_required_refuses_with_exact_retry
@@ -4471,14 +4231,11 @@ test_github_behind_updates_and_rechecks_before_merge() {
     "$case_dir/github-view.json" > "$case_dir/github-view-after-update.json"
   printf '%s\n' "$new_head" > "$case_dir/github-head-after-update"
 
-  add_project_clone "$case_dir/project" https://github.com/example/repo.git
-  mock_approval "$case_dir" 0
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6178 --update-branch --kind ask-first -- --merge \
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6178 --update-branch -- --merge \
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "github-behind-green: green updated head should merge: $(cat "$case_dir/stderr")"
   assert_grep "api --method PUT repos/example/repo/pulls/6178/update-branch -f expected_head_sha=$old_head" "$case_dir/gh.log" \
     "github-behind-green: the branch was not updated"
-  [ "$(cat "$case_dir/approval.log")" = "approval check https://github.com/example/repo/pull/6178 --version $new_head --project project --task task-x1 --kind ask-first" ] || fail "approval did not use updated head exactly once"
   assert_logged_gh_merge "$case_dir" 6178 example/repo --merge
   grep -qxF "pr_head=$new_head" "$case_dir/meta-at-merge" \
     || fail "github-behind-green: the updated head was not recorded before the merge"
