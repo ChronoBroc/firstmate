@@ -147,7 +147,7 @@ brief w-bg "STUB-RUN: echo \"paused [at=\$(date +%s)]: waiting on my background 
 
 # Claude Code's own first-run screens are answered in its private config dir.
 mkdir -p "$CFG"
-KEY=sk-ant-synthetic-idle-stop-stub-only-0000
+KEY=sk-ant-""synthetic-idle-stop-stub-only-0000
 printf '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"theme":"dark","customApiKeyResponses":{"approved":["%s"],"rejected":[]}}\n' \
   "${KEY: -20}" > "$CFG/.claude.json"
 

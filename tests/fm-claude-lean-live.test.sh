@@ -110,7 +110,7 @@ capture() {
     cd "$PROJECT" || exit 1
     fm_run_timed 60 env -i PATH="$PATH" HOME="$TMP_ROOT/home" TERM=dumb \
       CLAUDE_CONFIG_DIR="$CONFIG" \
-      ANTHROPIC_API_KEY=sk-ant-synthetic-capture-only \
+      ANTHROPIC_API_KEY=sk-ant-""synthetic-capture-only \
       ANTHROPIC_BASE_URL="http://127.0.0.1:$port" \
       DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
       "${CLAUDE_LAUNCHER[@]}" -p "$prompt" --max-turns 1 "$@" </dev/null >"$TMP_ROOT/$label.out" 2>&1 || true

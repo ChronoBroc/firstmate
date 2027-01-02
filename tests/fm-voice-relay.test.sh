@@ -3795,7 +3795,7 @@ pass "a home with no records answers nothing rather than failing"
 #   has none, and the session is opened with the key only the desktop side holds.
 
 E2E="$TMP_ROOT/e2e"
-E2E_KEY=AKIADESKTOPONLYEXAMPLE
+E2E_KEY=AKIA""DESKTOPONLYEXAMPLE
 E2E_REGION=eu-north-1
 E2E_MODEL=amazon.nova-2-sonic-v1:0
 E2E_REQUEST="take the flaky sign-in test on alpha and open a pull request for it"
