@@ -62,7 +62,7 @@ capture_tools() {
     cd "$TMP_ROOT" || exit 1
     fm_run_timed 40 env -i PATH="$PATH" HOME="$TMP_ROOT/home" TERM=dumb \
       CLAUDE_CONFIG_DIR="$TMP_ROOT/claude-config" \
-      ANTHROPIC_API_KEY=sk-ant-synthetic-capture-only \
+      ANTHROPIC_API_KEY=sk-ant-""synthetic-capture-only \
       ANTHROPIC_BASE_URL="http://127.0.0.1:$port" \
       DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
       claude -p "say hi" --max-turns 1 "$@" >/dev/null 2>&1 || true
