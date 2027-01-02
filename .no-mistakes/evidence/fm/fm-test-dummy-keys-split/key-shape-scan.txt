@@ -1,0 +1,43 @@
+git grep over each commit (stand-in patterns; the PC's own check is not in this repo)
+== cf536f08 sk-ant- followed by >=16 chars
+cf536f08:tests/fm-claude-board-answer-handoff-live.test.sh:90:sk-ant-synthetic-stub-only
+cf536f08:tests/fm-claude-busy-progress-live.test.sh:85:sk-ant-synthetic-stub-only
+cf536f08:tests/fm-claude-lean-live.test.sh:113:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-claude-tool-exclude-live.test.sh:65:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-idle-stop-live-e2e.test.sh:150:sk-ant-synthetic-idle-stop-stub-only-0000
+cf536f08:tests/fm-worker-account-live-e2e.test.sh:48:sk-ant-fm-live-synthetic
+cf536f08:tests/fm-worker-account-live-e2e.test.sh:50:sk-ant-fm-live-synthetic
+cf536f08:tests/fm-worker-account-live-e2e.test.sh:53:sk-ant-fm-live-synthetic
+== cf536f08 sk-ant- followed by >=18 chars
+cf536f08:tests/fm-claude-board-answer-handoff-live.test.sh:90:sk-ant-synthetic-stub-only
+cf536f08:tests/fm-claude-busy-progress-live.test.sh:85:sk-ant-synthetic-stub-only
+cf536f08:tests/fm-claude-lean-live.test.sh:113:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-claude-tool-exclude-live.test.sh:65:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-idle-stop-live-e2e.test.sh:150:sk-ant-synthetic-idle-stop-stub-only-0000
+== cf536f08 sk-ant- followed by >=20 chars
+cf536f08:tests/fm-claude-lean-live.test.sh:113:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-claude-tool-exclude-live.test.sh:65:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-idle-stop-live-e2e.test.sh:150:sk-ant-synthetic-idle-stop-stub-only-0000
+== cf536f08 sk-ant- followed by >=22 chars
+cf536f08:tests/fm-claude-lean-live.test.sh:113:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-claude-tool-exclude-live.test.sh:65:sk-ant-synthetic-capture-only
+cf536f08:tests/fm-idle-stop-live-e2e.test.sh:150:sk-ant-synthetic-idle-stop-stub-only-0000
+== cf536f08 sk-ant- followed by >=24 chars
+cf536f08:tests/fm-idle-stop-live-e2e.test.sh:150:sk-ant-synthetic-idle-stop-stub-only-0000
+== cf536f08 AKIA + 16
+cf536f08:tests/fm-voice-relay.test.sh:3798:AKIADESKTOPONLYEXAMP
+== cf536f08 GitHub / Slack / Google / OpenAI shapes
+== bbaffa7a sk-ant- followed by >=16 chars
+bbaffa7a:tests/fm-claude-board-answer-handoff-live.test.sh:90:sk-ant-synthetic-stub-only
+bbaffa7a:tests/fm-claude-busy-progress-live.test.sh:85:sk-ant-synthetic-stub-only
+bbaffa7a:tests/fm-worker-account-live-e2e.test.sh:48:sk-ant-fm-live-synthetic
+bbaffa7a:tests/fm-worker-account-live-e2e.test.sh:50:sk-ant-fm-live-synthetic
+bbaffa7a:tests/fm-worker-account-live-e2e.test.sh:53:sk-ant-fm-live-synthetic
+== bbaffa7a sk-ant- followed by >=18 chars
+bbaffa7a:tests/fm-claude-board-answer-handoff-live.test.sh:90:sk-ant-synthetic-stub-only
+bbaffa7a:tests/fm-claude-busy-progress-live.test.sh:85:sk-ant-synthetic-stub-only
+== bbaffa7a sk-ant- followed by >=20 chars
+== bbaffa7a sk-ant- followed by >=22 chars
+== bbaffa7a sk-ant- followed by >=24 chars
+== bbaffa7a AKIA + 16
+== bbaffa7a GitHub / Slack / Google / OpenAI shapes

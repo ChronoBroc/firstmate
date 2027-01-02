@@ -1,0 +1,2 @@
+ok - Claude Code 2.1.358 (Claude Code): --disallowedTools removes exactly the excluded tool's schema from the model request
+exit=0

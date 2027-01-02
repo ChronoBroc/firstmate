@@ -1,0 +1,6 @@
+credential forms loaded: 9
+check: crew 593ec116 runner_eligible, unmodified
+before the change (cf536f08) -> REFUSED: tests/fm-claude-lean-live.test.sh: content shaped like an Anthropic key
+after the change (bbaffa7a) -> ACCEPTED (seed 5e5dce47302c) 
+after + planted unsplit Anthropic-shaped key -> REFUSED: tests/planted.sh: content shaped like an Anthropic key
+after + planted unsplit AWS-shaped key -> REFUSED: tests/planted.sh: content shaped like an AWS access key

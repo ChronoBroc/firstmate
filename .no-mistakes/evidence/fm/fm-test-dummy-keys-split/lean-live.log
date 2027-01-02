@@ -1,0 +1,7 @@
+ok - Claude Code 2.1.358 (Claude Code): a lean session lists only allowlisted skills
+ok - Claude Code 2.1.358 (Claude Code): a lean claude -p session carries no MCP tool (the interactive easel connection is not exercised here)
+ok - Claude Code 2.1.358 (Claude Code): a lean session drops the removed built-in tools and keeps the ones workers use
+ok - Claude Code 2.1.358 (Claude Code): a lean session still invokes an allowlisted skill
+ok - Claude Code 2.1.358 (Claude Code): a lean session no longer invokes a dropped skill
+ok - Claude Code 2.1.358 (Claude Code): the lean request is 30717 bytes against 52994 for the full one
+exit=0
